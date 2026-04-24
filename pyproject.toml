@@ -52,7 +52,7 @@ line-length = 88
 target-version = "py312"
 
 [tool.importlinter]
-root_packages = ["infrastructure","data","strategy","risk","execution"]
+root_packages = ["infrastructure","data","strategy","risk","execution","ml","core"]
 
 [[tool.importlinter.contracts]]
 name = "data cannot import strategy/risk/execution"
@@ -71,3 +71,9 @@ name = "risk cannot import execution"
 type = "forbidden"
 source_modules = ["risk"]
 forbidden_modules = ["execution"]
+
+[[tool.importlinter.contracts]]
+name = "ml cannot import strategy/risk/execution"
+type = "forbidden"
+source_modules = ["ml"]
+forbidden_modules = ["strategy", "risk", "execution"]
