@@ -1,0 +1,51 @@
+{
+  "environment": {
+    "mode": "paper",
+    "log_level": "INFO"
+  },
+  "exchange": {
+    "name": "binance",
+    "testnet": true,
+    "markets": ["BTC/USDT"],
+    "rate_limit_per_second": 10
+  },
+  "trading": {
+    "initial_balance": 10000.0,
+    "portfolio_mode": false
+  },
+  "risk": {
+    "max_position_size": 0.02,
+    "max_daily_drawdown": 0.05,
+    "position_sizing_method": "atr",
+    "atr_multiplier": 2.0,
+    "require_stop_loss": true,
+    "circuit_breaker_enabled": true
+  },
+  "strategies": {
+    "active_strategies": ["ema_cross"],
+    "strategy_config": {
+      "ema_cross": {
+        "fast_period": 9,
+        "slow_period": 21,
+        "timeframe": "1h"
+      }
+    }
+  },
+  "backtest": {
+    "start_date": "2024-01-01",
+    "end_date": "2024-06-01",
+    "timeframe": "1h",
+    "commission": 0.001,
+    "simulated_latency_ms": 0,
+    "random_seed": 42
+  },
+  "cache": {
+    "enabled": true,
+    "ttl_seconds": 300
+  },
+  "notifications": {
+    "discord": {
+      "enabled": false
+    }
+  }
+}
