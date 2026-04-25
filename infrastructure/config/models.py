@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+"""Pydantic v2 configuration models for the N1V2 trading framework.
+
+``N1V2Config`` is the single root model consumed by every other module.
+Sub-models are grouped by namespace (exchange, trading, risk, ml, …) and
+provide strong typing, validation, and mode-aware checks.
+"""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from infrastructure.config.defaults import (
+    DEFAULT_API_API_KEY,
+    DEFAULT_API_ENABLED,
+    DEFAULT_API_HOST,
+    DEFAULT_API_PORT,
+    DEFAULT_BACKTEST_END_DATE,
+    DEFAULT_BACKTEST_INITIAL_CAPITAL,
+    DEFAULT_BACKTEST_SLIPPAGE_PCT,
+    DEFAULT_BACKTEST_START_DATE,
+    DEFAULT_CACHE_MAX_SIZE,
+    DEFAULT_CACHE_TTL_SECONDS,
+    DEFAULT_EXCHANGE_API_KEY,
+    DEFAULT_EXCHANGE_API_SECRET,
+    DEFAULT_EXCHANGE_BASE_URL,
+    DEFAULT_EXCHANGE_MAX_RETRIES,
+    DEFAULT_EXCHANGE_TIMEOUT_MS,
+    DEFAULT_ML_CONFIDENCE_THRESHOLD,
+    DEFAULT_ML_DATA_PATH,
+    DEFAULT_ML_MAX_INFERENCE_MS,
+    DEFAULT_ML_MODEL_PATH,
+    DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD,
+    DEFAULT_NOTIFIER_COOLDOWN_SECONDS,
+    DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL,
+    DEFAULT_NOTIFIER_ENABLED,
+    DEFAULT_OBSERVABILITY_LOG_LEVEL,
+    DEFAULT_OBSERVABILITY_OTEL_ENABLED,
+    DEFAULT_OBSERVABILITY_OTEL_ENDPOINT,
+    DEFAULT_OBSERVABILITY_PROMETHEUS_ENABLED,
+    DEFAULT_OBSERVABILITY_PROMETHEUS_PORT,
+    DEFAULT_OPTIMIZER_ENABLED,
+    DEFAULT_OPTIMIZER_MAX_ITERATIONS,
+    DEFAULT_OPTIMIZER_SEARCH_STRATEGY,
+    DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS,
+    DEFAULT_PORTFOLIO_TRACKING_ENABLED,
+    DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT,
+    DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK,
+    DEFAULT_RISK_MAX_DRAWDOWN_PCT,
+    DEFAULT_RISK_MAX_POSITION_SIZE_PCT,
+    DEFAULT_SECURITY_MAX_INPUT_LENGTH,
+    DEFAULT_SECURITY_SANITIZE_INPUTS,
+    DEFAULT_TRADING_MAX_OPEN_POSITIONS,
+    DEFAULT_TRADING_MODE,
+    DEFAULT_TRADING_SYMBOLS,
+    DEFAULT_TRADING_TIMEFRAME,
+)
+from infrastructure.enums import Timeframe, TradingMode
+from infrastructure.exceptions import ConfigError
+
+
+class ExchangeConfig(BaseModel):
+    """Exchange connection settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    api_key: str = DEFAULT_EXCHANGE_API_KEY
+    api_secret: str = DEFAULT_EXCHANGE_API_SECRET
+    base_url: str = DEFAULT_EXCHANGE_BASE_URL
+    timeout_ms: int = DEFAULT_EXCHANGE_TIMEOUT_MS
+    max_retries: int = DEFAULT_EXCHANGE_MAX_RETRIES
+
+
+class TradingConfig(BaseModel):
+    """Runtime trading parameters."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    mode: TradingMode = DEFAULT_TRADING_MODE
+    symbols: list[str] = DEFAULT_TRADING_SYMBOLS
+    timeframe: Timeframe = DEFAULT_TRADING_TIMEFRAME
+    max_open_positions: int = DEFAULT_TRADING_MAX_OPEN_POSITIONS
+
+
+class RiskConfig(BaseModel):
+    """Risk limits and circuit-breaker thresholds."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    max_drawdown_pct: Decimal = DEFAULT_RISK_MAX_DRAWDOWN_PCT
+    max_position_size_pct: Decimal = DEFAULT_RISK_MAX_POSITION_SIZE_PCT
+    circuit_breaker_loss_streak: int = DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK
+    circuit_breaker_drawdown_pct: Decimal = DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT
+
+
+class MLConfig(BaseModel):
+    """ML subsystem configuration."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data_path: str = DEFAULT_ML_DATA_PATH
+    model_path: str = DEFAULT_ML_MODEL_PATH
+    max_inference_ms: int = DEFAULT_ML_MAX_INFERENCE_MS
+    confidence_threshold: float = DEFAULT_ML_CONFIDENCE_THRESHOLD
+    regime_confidence_threshold: float = DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD
+
+
+class BacktestConfig(BaseModel):
+    """Backtest-specific parameters."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    start_date: datetime | None = DEFAULT_BACKTEST_START_DATE
+    end_date: datetime | None = DEFAULT_BACKTEST_END_DATE
+    initial_capital: Decimal = DEFAULT_BACKTEST_INITIAL_CAPITAL
+    slippage_pct: Decimal = DEFAULT_BACKTEST_SLIPPAGE_PCT
+
+    @field_validator("start_date", "end_date")
+    @classmethod
+    def _ensure_utc(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return v
+        if v.tzinfo is None:
+            raise ValueError("datetime must be timezone-aware")
+        if v.tzinfo != timezone.utc:
+            raise ValueError("datetime must be in UTC")
+        return v
+
+
+class ObservabilityConfig(BaseModel):
+    """Logging, metrics, and tracing controls."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    log_level: str = DEFAULT_OBSERVABILITY_LOG_LEVEL
+    prometheus_enabled: bool = DEFAULT_OBSERVABILITY_PROMETHEUS_ENABLED
+    prometheus_port: int = DEFAULT_OBSERVABILITY_PROMETHEUS_PORT
+    otel_enabled: bool = DEFAULT_OBSERVABILITY_OTEL_ENABLED
+    otel_endpoint: str = DEFAULT_OBSERVABILITY_OTEL_ENDPOINT
+
+
+class NotifierConfig(BaseModel):
+    """Notification channel settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    discord_webhook_url: str = DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL
+    cooldown_seconds: int = DEFAULT_NOTIFIER_COOLDOWN_SECONDS
+    enabled: bool = DEFAULT_NOTIFIER_ENABLED
+
+
+class ApiConfig(BaseModel):
+    """Internal REST API settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = DEFAULT_API_ENABLED
+    host: str = DEFAULT_API_HOST
+    port: int = DEFAULT_API_PORT
+    api_key: str = DEFAULT_API_API_KEY
+
+
+class SecurityConfig(BaseModel):
+    """Input-sanitisation and bounds."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    sanitize_inputs: bool = DEFAULT_SECURITY_SANITIZE_INPUTS
+    max_input_length: int = DEFAULT_SECURITY_MAX_INPUT_LENGTH
+
+
+class CacheConfig(BaseModel):
+    """In-memory / ephemeral cache settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS
+    max_size: int = DEFAULT_CACHE_MAX_SIZE
+
+
+class PortfolioConfig(BaseModel):
+    """Portfolio tracking and snapshot behaviour."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    tracking_enabled: bool = DEFAULT_PORTFOLIO_TRACKING_ENABLED
+    snapshot_interval_seconds: int = DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS
+
+
+class OptimizerConfig(BaseModel):
+    """Strategy-optimiser hyper-parameters."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = DEFAULT_OPTIMIZER_ENABLED
+    max_iterations: int = DEFAULT_OPTIMIZER_MAX_ITERATIONS
+    search_strategy: str = DEFAULT_OPTIMIZER_SEARCH_STRATEGY
+
+
+class N1V2Config(BaseModel):
+    """Root configuration object — imported by every layer."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    exchange: ExchangeConfig = Field(default_factory=ExchangeConfig)
+    trading: TradingConfig = Field(default_factory=TradingConfig)
+    risk: RiskConfig = Field(default_factory=RiskConfig)
+    ml: MLConfig = Field(default_factory=MLConfig)
+    backtest: BacktestConfig = Field(default_factory=BacktestConfig)
+    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    notifier: NotifierConfig = Field(default_factory=NotifierConfig)
+    api: ApiConfig = Field(default_factory=ApiConfig)
+    security: SecurityConfig = Field(default_factory=SecurityConfig)
+    cache: CacheConfig = Field(default_factory=CacheConfig)
+    portfolio: PortfolioConfig = Field(default_factory=PortfolioConfig)
+    optimizer: OptimizerConfig = Field(default_factory=OptimizerConfig)
+
+    def validate_for_mode(self, mode: TradingMode) -> None:
+        """Fail-fast validation rules that depend on the trading mode.
+
+        Raises:
+            ConfigError: When a mode-specific requirement is violated.
+        """
+        if mode == TradingMode.LIVE:
+            if not self.exchange.api_key:
+                raise ConfigError("exchange.api_key is required for LIVE mode")
+            if not self.exchange.api_secret:
+                raise ConfigError("exchange.api_secret is required for LIVE mode")
+            if self.risk.circuit_breaker_loss_streak <= 0:
+                raise ConfigError(
+                    "risk.circuit_breaker_loss_streak must be > 0 for LIVE mode"
+                )
+
+        elif mode == TradingMode.BACKTEST:
+            if self.backtest.start_date is None:
+                raise ConfigError("backtest.start_date is required for BACKTEST mode")
+            if self.backtest.end_date is None:
+                raise ConfigError("backtest.end_date is required for BACKTEST mode")
+            if self.backtest.start_date >= self.backtest.end_date:
+                raise ConfigError(
+                    "backtest.start_date must be before backtest.end_date"
+                )
+
+        elif mode == TradingMode.PAPER:
+            if not self.exchange.base_url:
+                raise ConfigError("exchange.base_url is required for PAPER mode")

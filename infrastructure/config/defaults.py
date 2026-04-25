@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+"""Safe default constants for the N1V2 configuration system.
+
+This module contains **only** plain Python constants so that it can be imported
+by ``models.py`` without creating a circular dependency.  No Pydantic, no N1V2
+internal imports, and no side-effects.
+
+All financial defaults are expressed as ``Decimal``-compatible strings so that
+Pydantic v2 can coerce them automatically.
+"""
+
+# ---------------------------------------------------------------------------
+# Exchange
+# ---------------------------------------------------------------------------
+DEFAULT_EXCHANGE_API_KEY: str = ""
+DEFAULT_EXCHANGE_API_SECRET: str = ""
+DEFAULT_EXCHANGE_BASE_URL: str = ""
+DEFAULT_EXCHANGE_TIMEOUT_MS: int = 30_000
+DEFAULT_EXCHANGE_MAX_RETRIES: int = 3
+
+# ---------------------------------------------------------------------------
+# Trading
+# ---------------------------------------------------------------------------
+DEFAULT_TRADING_MODE: str = "paper"
+DEFAULT_TRADING_SYMBOLS: list[str] = ["BTC/USDT"]
+DEFAULT_TRADING_TIMEFRAME: str = "1h"
+DEFAULT_TRADING_MAX_OPEN_POSITIONS: int = 5
+
+# ---------------------------------------------------------------------------
+# Risk
+# ---------------------------------------------------------------------------
+DEFAULT_RISK_MAX_DRAWDOWN_PCT: str = "0.05"
+DEFAULT_RISK_MAX_POSITION_SIZE_PCT: str = "0.02"
+DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK: int = 3
+DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT: str = "0.10"
+
+# ---------------------------------------------------------------------------
+# ML
+# ---------------------------------------------------------------------------
+DEFAULT_ML_DATA_PATH: str = "data/ml"
+DEFAULT_ML_MODEL_PATH: str = "models"
+DEFAULT_ML_MAX_INFERENCE_MS: int = 50
+DEFAULT_ML_CONFIDENCE_THRESHOLD: float = 0.6
+DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD: float = 0.6
+
+# ---------------------------------------------------------------------------
+# Backtest
+# ---------------------------------------------------------------------------
+DEFAULT_BACKTEST_START_DATE: None = None
+DEFAULT_BACKTEST_END_DATE: None = None
+DEFAULT_BACKTEST_INITIAL_CAPITAL: str = "10000.00"
+DEFAULT_BACKTEST_SLIPPAGE_PCT: str = "0.001"
+
+# ---------------------------------------------------------------------------
+# Observability
+# ---------------------------------------------------------------------------
+DEFAULT_OBSERVABILITY_LOG_LEVEL: str = "INFO"
+DEFAULT_OBSERVABILITY_PROMETHEUS_ENABLED: bool = False
+DEFAULT_OBSERVABILITY_PROMETHEUS_PORT: int = 9090
+DEFAULT_OBSERVABILITY_OTEL_ENABLED: bool = False
+DEFAULT_OBSERVABILITY_OTEL_ENDPOINT: str = ""
+
+# ---------------------------------------------------------------------------
+# Notifier
+# ---------------------------------------------------------------------------
+DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = ""
+DEFAULT_NOTIFIER_COOLDOWN_SECONDS: int = 60
+DEFAULT_NOTIFIER_ENABLED: bool = False
+
+# ---------------------------------------------------------------------------
+# API
+# ---------------------------------------------------------------------------
+DEFAULT_API_ENABLED: bool = True
+DEFAULT_API_HOST: str = "0.0.0.0"
+DEFAULT_API_PORT: int = 8000
+DEFAULT_API_API_KEY: str = ""
+
+# ---------------------------------------------------------------------------
+# Security
+# ---------------------------------------------------------------------------
+DEFAULT_SECURITY_SANITIZE_INPUTS: bool = True
+DEFAULT_SECURITY_MAX_INPUT_LENGTH: int = 1024
+
+# ---------------------------------------------------------------------------
+# Cache
+# ---------------------------------------------------------------------------
+DEFAULT_CACHE_TTL_SECONDS: int = 300
+DEFAULT_CACHE_MAX_SIZE: int = 1000
+
+# ---------------------------------------------------------------------------
+# Portfolio
+# ---------------------------------------------------------------------------
+DEFAULT_PORTFOLIO_TRACKING_ENABLED: bool = True
+DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS: int = 60
+
+# ---------------------------------------------------------------------------
+# Optimizer
+# ---------------------------------------------------------------------------
+DEFAULT_OPTIMIZER_ENABLED: bool = False
+DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 100
+DEFAULT_OPTIMIZER_SEARCH_STRATEGY: str = "random"
