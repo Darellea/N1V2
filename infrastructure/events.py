@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
+from infrastructure.enums import Timeframe, TradingMode
 from infrastructure.exceptions import EventError
+from infrastructure.types import OHLCV
 from infrastructure.observability.logger import get_logger
 
 logger = get_logger(__name__)
@@ -19,6 +21,11 @@ EVENT_CIRCUIT_BREAKER_CLOSE = "circuit_breaker.close"
 EVENT_REGIME_CHANGED = "regime.changed"
 EVENT_ML_PREDICTION = "ml.prediction"
 EVENT_SHUTDOWN = "shutdown"
+EVENT_NEW_BAR = "bar.new"
+EVENT_COMPONENT_UNHEALTHY = "component.unhealthy"
+EVENT_COMPONENT_FAILED = "component.failed"
+EVENT_BOT_SHUTDOWN_REQUESTED = "bot.shutdown_requested"
+EVENT_BOT_SHUTDOWN = "bot.shutdown"
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,56 @@ class Event:
         offset = self.timestamp.utcoffset()
         if offset is None or offset != timedelta(0):
             raise EventError("Event timestamp must be in UTC")
+
+
+# ---------------------------------------------------------------------------
+# Domain event dataclasses
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NewBarEvent:
+    """Emitted for each historical bar during backtest replay or live bar."""
+
+    symbol: str
+    timeframe: Timeframe
+    bar: OHLCV
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class ComponentUnhealthy:
+    """Emitted when a monitored component becomes unhealthy."""
+
+    component_name: str
+    status: str
+    restart_count: int
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class ComponentFailed:
+    """Emitted when a component exceeds its restart limit."""
+
+    component_name: str
+    reason: str
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class BotShutdownRequested:
+    """Emitted to request a graceful bot shutdown."""
+
+    reason: str
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class BotShutdown:
+    """Emitted once the bot has fully stopped."""
+
+    mode: TradingMode
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class EventBus:

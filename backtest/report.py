@@ -1,0 +1,350 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+from dataclasses import dataclass, field, asdict
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.exceptions import BacktestError
+
+from backtest.simulator import BacktestResult
+
+logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class BacktestReport:
+    """Immutable backtest report with computed performance metrics."""
+
+    total_return_pct: Decimal
+    max_drawdown_pct: Decimal
+    sharpe_ratio: Decimal
+    sortino_ratio: Decimal
+    total_trades: int
+    win_rate: Decimal
+    avg_win: Decimal
+    avg_loss: Decimal
+    profit_factor: Decimal
+    equity_curve: list[Decimal]
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        if self.created_at.tzinfo is None:
+            raise ValueError("BacktestReport.created_at must be timezone-aware (UTC)")
+
+
+def _to_json_safe(obj: object) -> object:
+    """Convert dataclass to JSON-safe dict with ``Decimal`` as ``str``."""
+    if isinstance(obj, Decimal):
+        return str(obj)
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    if isinstance(obj, Path):
+        return str(obj)
+    if isinstance(obj, list):
+        return [_to_json_safe(item) for item in obj]
+    return obj
+
+
+class BacktestReportGenerator:
+    """Computes performance metrics from a ``BacktestResult`` and writes
+    output files (CSV, JSON, HTML).
+    """
+
+    def __init__(self, config: N1V2Config) -> None:
+        self._report_dir = Path(config.backtest.report_dir)
+        self._report_dir.mkdir(parents=True, exist_ok=True)
+
+    async def generate(self, result: BacktestResult) -> BacktestReport:
+        """Compute all metrics from *result* and write output files.
+
+        Args:
+            result: The result of a completed backtest run.
+
+        Returns:
+            A ``BacktestReport`` with all computed metrics.
+
+        Raises:
+            BacktestError: If ``result.snapshots`` is empty.
+        """
+        if not result.snapshots:
+            raise BacktestError(
+                "Cannot generate report: result.snapshots is empty",
+                retryable=False,
+            )
+
+        snapshots = result.snapshots
+        equity_curve = [s.equity for s in snapshots]
+
+        total_return_pct = self._compute_total_return(equity_curve)
+        max_drawdown_pct = self._compute_max_drawdown(equity_curve)
+        sharpe_ratio = self._compute_sharpe(equity_curve)
+        sortino_ratio = self._compute_sortino(equity_curve)
+
+        # Derive trade stats from equity curve — wins/losses estimated as
+        # positive/negative equity deltas between snapshots.
+        deltas = [
+            equity_curve[i + 1] - equity_curve[i]
+            for i in range(len(equity_curve) - 1)
+        ]
+        wins = [d for d in deltas if d > Decimal("0")]
+        losses = [d for d in deltas if d < Decimal("0")]
+        total_trades = len(wins) + len(losses)
+
+        if total_trades == 0:
+            win_rate = Decimal("0")
+            avg_win = Decimal("0")
+            avg_loss = Decimal("0")
+            profit_factor = Decimal("0")
+        else:
+            win_rate = Decimal(len(wins)) / Decimal(total_trades)
+            avg_win = sum(wins) / Decimal(len(wins)) if wins else Decimal("0")
+            avg_loss = sum(losses) / Decimal(len(losses)) if losses else Decimal("0")
+            sum_wins = sum(wins)
+            sum_losses = abs(sum(losses))
+            profit_factor = (
+                Decimal("Inf")
+                if sum_losses == Decimal("0") and sum_wins > Decimal("0")
+                else (
+                    sum_wins / sum_losses if sum_losses > Decimal("0") else Decimal("0")
+                )
+            )
+
+        report = BacktestReport(
+            total_return_pct=total_return_pct,
+            max_drawdown_pct=max_drawdown_pct,
+            sharpe_ratio=sharpe_ratio,
+            sortino_ratio=sortino_ratio,
+            total_trades=total_trades,
+            win_rate=win_rate,
+            avg_win=avg_win,
+            avg_loss=avg_loss,
+            profit_factor=profit_factor,
+            equity_curve=equity_curve,
+        )
+
+        await self._write_outputs(result, report)
+        return report
+
+    # ------------------------------------------------------------------
+    # Metric computations (all Decimal, pure Python)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _compute_total_return(equity_curve: list[Decimal]) -> Decimal:
+        initial = equity_curve[0]
+        final = equity_curve[-1]
+        if initial == Decimal("0"):
+            return Decimal("0")
+        return (final - initial) / initial * Decimal("100")
+
+    @staticmethod
+    def _compute_max_drawdown(equity_curve: list[Decimal]) -> Decimal:
+        peak = equity_curve[0]
+        max_dd = Decimal("0")
+        for equity in equity_curve:
+            if equity > peak:
+                peak = equity
+            drawdown = (peak - equity) / peak * Decimal("100") if peak > Decimal("0") else Decimal("0")
+            if drawdown > max_dd:
+                max_dd = drawdown
+        return max_dd
+
+    @staticmethod
+    def _compute_sharpe(equity_curve: list[Decimal]) -> Decimal:
+        """Annualised Sharpe ratio.
+
+        Uses ``float`` internally for the mean/std calculation (standard
+        financial practice), then converts the result to ``Decimal``.
+        """
+        if len(equity_curve) < 2:
+            return Decimal("0")
+        returns = [
+            float((equity_curve[i + 1] - equity_curve[i]) / equity_curve[i])
+            for i in range(len(equity_curve) - 1)
+            if equity_curve[i] != Decimal("0")
+        ]
+        if not returns:
+            return Decimal("0")
+        mean_r = sum(returns) / len(returns)
+        variance = sum((r - mean_r) ** 2 for r in returns) / len(returns)
+        std = math.sqrt(variance)
+        if std == 0.0:
+            return Decimal("0")
+        sharpe = mean_r / std * math.sqrt(252)
+        return Decimal(str(round(sharpe, 6)))
+
+    @staticmethod
+    def _compute_sortino(equity_curve: list[Decimal]) -> Decimal:
+        """Annualised Sortino ratio (downside deviation only).
+
+        Uses ``float`` internally for the mean/std calculation, then
+        converts the result to ``Decimal``.
+        """
+        if len(equity_curve) < 2:
+            return Decimal("0")
+        returns = [
+            float((equity_curve[i + 1] - equity_curve[i]) / equity_curve[i])
+            for i in range(len(equity_curve) - 1)
+            if equity_curve[i] != Decimal("0")
+        ]
+        if not returns:
+            return Decimal("0")
+        mean_r = sum(returns) / len(returns)
+        negative = [r for r in returns if r < 0]
+        if not negative:
+            return Decimal("0")
+        downside_var = sum(r ** 2 for r in negative) / len(returns)
+        downside_std = math.sqrt(downside_var)
+        if downside_std == 0.0:
+            return Decimal("0")
+        sortino = mean_r / downside_std * math.sqrt(252)
+        return Decimal(str(round(sortino, 6)))
+
+    # ------------------------------------------------------------------
+    # Output writers
+    # ------------------------------------------------------------------
+
+    async def _write_outputs(
+        self,
+        result: BacktestResult,
+        report: BacktestReport,
+    ) -> None:
+        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        csv_path = self._report_dir / f"backtest_{timestamp}.csv"
+        json_path = self._report_dir / f"backtest_{timestamp}.json"
+        html_path = self._report_dir / f"backtest_{timestamp}.html"
+
+        # CSV — one row per bar with equity and drawdown
+        csv_lines = ["bar_index,equity,drawdown_pct"]
+        peak = result.snapshots[0].equity if result.snapshots else Decimal("0")
+        for idx, snap in enumerate(result.snapshots):
+            if snap.equity > peak:
+                peak = snap.equity
+            dd = (
+                (peak - snap.equity) / peak * Decimal("100")
+                if peak > Decimal("0")
+                else Decimal("0")
+            )
+            csv_lines.append(f"{idx},{snap.equity},{dd}")
+
+        await asyncio_to_thread_write(csv_path, "\n".join(csv_lines))
+
+        # JSON — full report with Decimal as str
+        json_data = {
+            "result": {
+                "snapshots": [
+                    {
+                        "balance": str(s.balance),
+                        "equity": str(s.equity),
+                        "used_margin": str(s.used_margin),
+                        "free_margin": str(s.free_margin),
+                        "timestamp": s.timestamp.isoformat(),
+                    }
+                    for s in result.snapshots
+                ],
+                "start": result.start.isoformat(),
+                "end": result.end.isoformat(),
+                "symbols": result.symbols,
+                "timeframes": result.timeframes,
+                "total_bars": result.total_bars,
+                "created_at": result.created_at.isoformat(),
+            },
+            "report": asdict(report),
+        }
+        await asyncio_to_thread_write(
+            json_path,
+            json.dumps(json_data, default=_to_json_safe, indent=2),
+        )
+
+        # HTML — inline CSS only
+        html = self._build_html(result, report)
+        await asyncio_to_thread_write(html_path, html)
+
+        logger.info(
+            "backtest_report_written",
+            csv=str(csv_path),
+            json=str(json_path),
+            html=str(html_path),
+            total_return_pct=str(report.total_return_pct),
+            sharpe_ratio=str(report.sharpe_ratio),
+            sortino_ratio=str(report.sortino_ratio),
+            max_drawdown_pct=str(report.max_drawdown_pct),
+            total_trades=report.total_trades,
+            win_rate=str(report.win_rate),
+            profit_factor=str(report.profit_factor),
+        )
+
+    def _build_html(
+        self,
+        result: BacktestResult,
+        report: BacktestReport,
+    ) -> str:
+        rows = "\n".join(
+            f"<tr><td>{i}</td><td>{s.equity}</td><td>{(s.timestamp.isoformat())}</td></tr>"
+            for i, s in enumerate(result.snapshots)
+        )
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Backtest Report — {result.start.date()} to {result.end.date()}</title>
+<style>
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #f5f7fa; color: #1a1a2e; padding: 2rem; }}
+h1 {{ font-size: 1.5rem; margin-bottom: 0.5rem; }}
+h2 {{ font-size: 1.2rem; margin: 1.5rem 0 0.5rem; color: #16213e; }}
+.summary {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 2rem; }}
+.card {{ background: #fff; border-radius: 8px; padding: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }}
+.card .label {{ font-size: 0.75rem; text-transform: uppercase; color: #6c757d; margin-bottom: 0.25rem; }}
+.card .value {{ font-size: 1.25rem; font-weight: 600; }}
+.positive {{ color: #28a745; }}
+.negative {{ color: #dc3545; }}
+table {{ width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }}
+th, td {{ padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid #e9ecef; }}
+th {{ background: #16213e; color: #fff; font-size: 0.8rem; text-transform: uppercase; }}
+tr:hover {{ background: #f8f9fa; }}
+</style>
+</head>
+<body>
+<h1>Backtest Report</h1>
+<p style="color:#6c757d;">{result.start.date()} → {result.end.date()} &middot; {result.total_bars} bars &middot; {", ".join(result.symbols)} ({", ".join(result.timeframes)})</p>
+
+<h2>Summary Metrics</h2>
+<div class="summary">
+<div class="card"><div class="label">Total Return</div><div class="value {'positive' if report.total_return_pct >= 0 else 'negative'}">{report.total_return_pct:.2f}%</div></div>
+<div class="card"><div class="label">Max Drawdown</div><div class="value negative">{report.max_drawdown_pct:.2f}%</div></div>
+<div class="card"><div class="label">Sharpe Ratio</div><div class="value">{report.sharpe_ratio}</div></div>
+<div class="card"><div class="label">Sortino Ratio</div><div class="value">{report.sortino_ratio}</div></div>
+<div class="card"><div class="label">Total Trades</div><div class="value">{report.total_trades}</div></div>
+<div class="card"><div class="label">Win Rate</div><div class="value">{report.win_rate:.2%}</div></div>
+<div class="card"><div class="label">Avg Win</div><div class="value positive">{report.avg_win}</div></div>
+<div class="card"><div class="label">Avg Loss</div><div class="value negative">{report.avg_loss}</div></div>
+<div class="card"><div class="label">Profit Factor</div><div class="value">{report.profit_factor}</div></div>
+</div>
+
+<h2>Equity Curve</h2>
+<table>
+<thead><tr><th>Bar</th><th>Equity</th><th>Timestamp</th></tr></thead>
+<tbody>
+{rows}
+</tbody>
+</table>
+</body>
+</html>"""
+
+
+async def asyncio_to_thread_write(path: Path, content: str) -> None:
+    """Write *content* to *path* in a thread to avoid blocking the event loop."""
+
+    def _write() -> None:
+        path.write_text(content, encoding="utf-8")
+
+    await asyncio.to_thread(_write)

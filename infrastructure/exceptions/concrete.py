@@ -210,6 +210,13 @@ class EventError(InfrastructureError):
     retryable: bool = False
 
 
+class BacktestError(InfrastructureError):
+    """Backtest simulation or orchestration failure."""
+
+    error_code: ErrorCode = ErrorCode.BACKTEST_ERROR
+    retryable: bool = False
+
+
 class ConfigurationError(N1V2Error):
     """Wiring / composition-root configuration failure.
 

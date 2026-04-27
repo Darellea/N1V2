@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from infrastructure.exceptions.error_codes import ErrorCode
 from infrastructure.exceptions.concrete import (
+    BacktestError,
     CacheError,
     CircuitBreakerOpenError,
     ConfigError,
@@ -61,6 +62,7 @@ __all__ = [
     "FillError",
     "RateLimitError",
     # infrastructure
+    "BacktestError",
     "ConfigError",
     "CacheError",
     "EventError",
