@@ -30,6 +30,8 @@ from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
 from infrastructure.types import AccountSnapshot, OHLCV
 
+from portfolio.tracker import PortfolioTracker
+
 from core.watchdog import (
     ComponentWatchdog,
     EVENT_BOT_SHUTDOWN_REQUESTED,
@@ -87,6 +89,7 @@ class BotEngine:
         live_feed: LiveDataFeed | None,
         watchdog: ComponentWatchdog,
         health_registry: HealthRegistry,
+        portfolio_tracker: PortfolioTracker,
         circuit_breaker: CircuitBreaker | None = None,
     ) -> None:
         self._mode = mode
@@ -103,6 +106,7 @@ class BotEngine:
         self._live_feed = live_feed
         self._watchdog = watchdog
         self._health_registry = health_registry
+        self._portfolio_tracker = portfolio_tracker
         self._circuit_breaker = circuit_breaker
 
         self._shutdown_event = asyncio.Event()
@@ -138,6 +142,9 @@ class BotEngine:
 
         # Start watchdog monitoring
         await self._watchdog.start()
+
+        # Start portfolio tracker
+        await self._portfolio_tracker.start()
 
         logger.info(
             "bot_started",
@@ -283,13 +290,7 @@ class BotEngine:
 
         try:
             # 1. Build signal context
-            account = AccountSnapshot(
-                balance=Decimal("0"),
-                equity=Decimal("0"),
-                used_margin=Decimal("0"),
-                free_margin=Decimal("0"),
-                timestamp=datetime.now(UTC),
-            )
+            account = await self._portfolio_tracker.snapshot()
 
             # Get ML prediction
             dummy_signal = TradingSignal(
@@ -371,13 +372,7 @@ class BotEngine:
         """Evaluate risk, size position, compute stops, submit order."""
         try:
             # 1. Risk evaluation
-            account = AccountSnapshot(
-                balance=Decimal("0"),
-                equity=Decimal("0"),
-                used_margin=Decimal("0"),
-                free_margin=Decimal("0"),
-                timestamp=datetime.now(UTC),
-            )
+            account = await self._portfolio_tracker.snapshot()
             decision = await self._risk_manager.evaluate(signal, account)
             if not decision.approved:
                 return
@@ -450,6 +445,9 @@ class BotEngine:
                 correlation_id="bot-shutdown",
             ),
         )
+
+        # Stop portfolio tracker
+        await self._portfolio_tracker.stop()
 
         # Stop watchdog
         await self._watchdog.stop()

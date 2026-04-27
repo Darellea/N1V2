@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import SignalType
+from infrastructure.events import (
+    EVENT_ORDER_FILLED,
+    EVENT_PORTFOLIO_RECONCILIATION_WARNING,
+    Event,
+    EventBus,
+    PortfolioReconciliationWarning,
+)
+from infrastructure.exceptions import PortfolioError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import AccountSnapshot, ExecutionReport, StopLevels
+
+from portfolio.snapshot import AccountSnapshotBuilder, PortfolioSnapshot, Position
+
+logger = structlog.get_logger(__name__)
+
+
+class PortfolioTracker:
+    """Tracks open positions, cash, and P&L for the trading system.
+
+    Provides a real-time view of the portfolio state and reconciles
+    against the exchange on a configurable interval.
+    """
+
+    def __init__(
+        self,
+        config: N1V2Config,
+        event_bus: EventBus,
+        client: Any | None = None,  # noqa: ANN401 — BaseExchangeClient or None
+    ) -> None:
+        self._config = config
+        self._event_bus = event_bus
+        self._client = client
+
+        self._positions: dict[str, Position] = {}
+        self._cash: Decimal = config.portfolio.initial_cash
+        self._realized_pnl: Decimal = Decimal("0")
+        self._peak_equity: Decimal = config.portfolio.initial_cash
+        self._last_reconciliation: datetime = datetime.now(UTC)
+
+        self._lock = asyncio.Lock()
+        self._recon_task: asyncio.Task[None] | None = None
+        self._running = False
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def open_position(
+        self,
+        report: ExecutionReport,
+        signal: TradingSignal,
+        stops: StopLevels,
+    ) -> None:
+        """Open a new position from a fill report.
+
+        Deducts ``fill_price * quantity + fee`` from ``_cash``.
+        Raises ``PortfolioError`` if a position already exists for the symbol.
+        """
+        async with self._lock:
+            if report.symbol in self._positions:
+                raise PortfolioError(
+                    f"Position already open for {report.symbol}",
+                )
+
+            side = signal.signal_type
+            if side not in (SignalType.LONG, SignalType.SHORT):
+                raise PortfolioError(
+                    f"Cannot open position with signal type {side!r}",
+                )
+
+            entry_price = report.filled_price
+            quantity = report.filled_quantity
+            fee = report.fee
+
+            # Deduct cost from cash
+            cost = entry_price * quantity + fee
+            self._cash -= cost
+
+            unrealized = Position.compute_unrealized_pnl(
+                side=side,
+                entry_price=entry_price,
+                current_price=entry_price,
+                quantity=quantity,
+            )
+
+            position = Position(
+                symbol=report.symbol,
+                side=side,
+                quantity=quantity,
+                entry_price=entry_price,
+                current_price=entry_price,
+                unrealized_pnl=unrealized,
+                stop_loss=stops.stop_loss,
+                take_profit=stops.take_profit,
+                opened_at=report.timestamp,
+            )
+            self._positions[report.symbol] = position
+
+            logger.info(
+                "position_opened",
+                symbol=report.symbol,
+                side=side.value,
+                quantity=str(quantity),
+                entry_price=str(entry_price),
+            )
+
+    async def close_position(self, symbol: str, fill_price: Decimal, fee: Decimal) -> Decimal:
+        """Close an open position.
+
+        Computes realized P&L, updates ``_cash``, removes the position.
+        Returns the realized P&L.
+        Raises ``PortfolioError`` if no position is open for *symbol*.
+        """
+        async with self._lock:
+            position = self._positions.pop(symbol, None)
+            if position is None:
+                raise PortfolioError(f"No open position for {symbol}")
+
+            # Realized P&L = (fill_price - entry_price) * quantity for LONG, negated for SHORT
+            if position.side is SignalType.LONG:
+                realized = (fill_price - position.entry_price) * position.quantity
+            else:
+                realized = (position.entry_price - fill_price) * position.quantity
+
+            realized_after_fee = realized - fee
+            self._realized_pnl += realized_after_fee
+            self._cash += fill_price * position.quantity - fee
+
+            logger.info(
+                "position_closed",
+                symbol=symbol,
+                side=position.side.value,
+                quantity=str(position.quantity),
+                entry_price=str(position.entry_price),
+                realized_pnl=str(realized_after_fee),
+            )
+
+            return realized_after_fee
+
+    async def update_prices(self, prices: dict[str, Decimal]) -> None:
+        """Update current prices on all open positions.
+
+        Recomputes ``unrealized_pnl`` via ``dataclasses.replace()``.
+        """
+        async with self._lock:
+            for symbol, price in prices.items():
+                pos = self._positions.get(symbol)
+                if pos is None:
+                    continue
+
+                new_unrealized = Position.compute_unrealized_pnl(
+                    side=pos.side,
+                    entry_price=pos.entry_price,
+                    current_price=price,
+                    quantity=pos.quantity,
+                )
+                self._positions[symbol] = replace(
+                    pos,
+                    current_price=price,
+                    unrealized_pnl=new_unrealized,
+                )
+
+    async def snapshot(self) -> AccountSnapshot:
+        """Build and return the current ``AccountSnapshot``."""
+        async with self._lock:
+            positions = tuple(self._positions.values())
+            total_unrealized = sum(p.unrealized_pnl for p in positions)
+            equity = self._cash + total_unrealized
+
+            if equity > self._peak_equity:
+                self._peak_equity = equity
+
+            portfolio_snapshot = PortfolioSnapshot(
+                positions=positions,
+                equity=equity,
+                cash=self._cash,
+                total_unrealized_pnl=total_unrealized,
+                total_realized_pnl=self._realized_pnl,
+                open_position_count=len(positions),
+                timestamp=datetime.now(UTC),
+            )
+
+            return AccountSnapshotBuilder.build(portfolio_snapshot)
+
+    async def reconcile(self) -> None:
+        """Reconcile tracked positions against the exchange.
+
+        If ``client`` is ``None``, returns immediately.
+        Fetches open positions from the exchange via ``asyncio.to_thread()``,
+        compares against ``_positions``, logs discrepancies.
+        Does **not** auto-correct — logs only and emits
+        ``PortfolioReconciliationWarning`` event on mismatch.
+        """
+        if self._client is None:
+            return
+
+        async with self._lock:
+            try:
+                # Fetch positions from exchange (blocking call via to_thread)
+                exchange_positions: dict[str, dict[str, Any]] = (
+                    await asyncio.to_thread(self._fetch_exchange_positions)
+                )
+
+                for symbol, tracked_pos in list(self._positions.items()):
+                    exchange_data = exchange_positions.get(symbol)
+                    if exchange_data is None:
+                        # Position tracked locally but not on exchange
+                        expected_qty = tracked_pos.quantity
+                        actual_qty = Decimal("0")
+                        await self._emit_reconciliation_warning(
+                            symbol=symbol,
+                            expected_qty=expected_qty,
+                            actual_qty=actual_qty,
+                        )
+                        continue
+
+                    exchange_qty = Decimal(str(exchange_data.get("size", "0")))
+                    if exchange_qty != tracked_pos.quantity:
+                        await self._emit_reconciliation_warning(
+                            symbol=symbol,
+                            expected_qty=tracked_pos.quantity,
+                            actual_qty=exchange_qty,
+                        )
+
+                self._last_reconciliation = datetime.now(UTC)
+
+            except Exception:  # noqa: BLE001 — never crash
+                logger.exception("portfolio_reconciliation_error")
+
+    async def start(self) -> None:
+        """Start the background reconciliation loop and subscribe to fills."""
+        self._running = True
+
+        # Subscribe to ExecutionReport events for auto-update on fill
+        await self._event_bus.subscribe(EVENT_ORDER_FILLED, self._on_order_filled)
+
+        # Start background reconciliation loop
+        interval = self._config.portfolio.reconciliation_interval_seconds
+        self._recon_task = asyncio.create_task(self._reconciliation_loop(interval))
+
+        logger.info(
+            "portfolio_tracker_started",
+            reconciliation_interval_seconds=interval,
+        )
+
+    async def stop(self) -> None:
+        """Stop the background reconciliation loop."""
+        self._running = False
+        if self._recon_task is not None:
+            self._recon_task.cancel()
+            try:
+                await self._recon_task
+            except asyncio.CancelledError:
+                pass
+            self._recon_task = None
+
+        logger.info("portfolio_tracker_stopped")
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    async def _on_order_filled(self, event: Event) -> None:
+        """Handle ``ExecutionReport`` events from the event bus."""
+        report: ExecutionReport = event.payload
+        # The tracker only updates prices on fill events — position
+        # management is done via explicit open_position/close_position calls.
+        async with self._lock:
+            pos = self._positions.get(report.symbol)
+            if pos is None:
+                return
+            new_unrealized = Position.compute_unrealized_pnl(
+                side=pos.side,
+                entry_price=pos.entry_price,
+                current_price=report.filled_price,
+                quantity=pos.quantity,
+            )
+            self._positions[report.symbol] = replace(
+                pos,
+                current_price=report.filled_price,
+                unrealized_pnl=new_unrealized,
+            )
+
+    async def _reconciliation_loop(self, interval: int) -> None:
+        """Background loop that calls ``reconcile()`` periodically."""
+        while self._running:
+            await asyncio.sleep(interval)
+            await self.reconcile()
+
+    def _fetch_exchange_positions(self) -> dict[str, dict[str, Any]]:
+        """Synchronous call to fetch positions from the exchange client.
+
+        Returns a dict keyed by symbol with position data.
+        """
+        if not hasattr(self._client, "fetch_positions"):
+            return {}
+        # The exchange client's fetch_positions is a blocking ccxt call
+        raw = self._client.fetch_positions()  # type: ignore[union-attr]
+        result: dict[str, dict[str, Any]] = {}
+        for item in raw:
+            sym: str = item.get("symbol", "")
+            result[sym] = item
+        return result
+
+    async def _emit_reconciliation_warning(
+        self,
+        symbol: str,
+        expected_qty: Decimal,
+        actual_qty: Decimal,
+    ) -> None:
+        """Log and emit a ``PortfolioReconciliationWarning`` event."""
+        logger.warning(
+            "portfolio_reconciliation_mismatch",
+            symbol=symbol,
+            expected_qty=str(expected_qty),
+            actual_qty=str(actual_qty),
+        )
+        warning = PortfolioReconciliationWarning(
+            symbol=symbol,
+            expected_qty=expected_qty,
+            actual_qty=actual_qty,
+        )
+        await self._event_bus.publish(
+            Event(
+                name=EVENT_PORTFOLIO_RECONCILIATION_WARNING,
+                payload=warning,
+                timestamp=datetime.now(UTC),
+                correlation_id="portfolio-reconciliation",
+            ),
+        )

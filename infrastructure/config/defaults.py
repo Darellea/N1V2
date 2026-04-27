@@ -104,6 +104,8 @@ DEFAULT_CACHE_MAX_SIZE: int = 1000
 # ---------------------------------------------------------------------------
 DEFAULT_PORTFOLIO_TRACKING_ENABLED: bool = True
 DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS: int = 60
+DEFAULT_PORTFOLIO_INITIAL_CASH: str = "10000"
+DEFAULT_PORTFOLIO_RECONCILIATION_INTERVAL_SECONDS: int = 60
 
 # ---------------------------------------------------------------------------
 # Execution

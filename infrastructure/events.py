@@ -26,6 +26,7 @@ EVENT_COMPONENT_UNHEALTHY = "component.unhealthy"
 EVENT_COMPONENT_FAILED = "component.failed"
 EVENT_BOT_SHUTDOWN_REQUESTED = "bot.shutdown_requested"
 EVENT_BOT_SHUTDOWN = "bot.shutdown"
+EVENT_PORTFOLIO_RECONCILIATION_WARNING = "portfolio.reconciliation_warning"
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,16 @@ class BotShutdown:
     """Emitted once the bot has fully stopped."""
 
     mode: TradingMode
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class PortfolioReconciliationWarning:
+    """Emitted when a live portfolio reconciliation detects a mismatch."""
+
+    symbol: str
+    expected_qty: Decimal
+    actual_qty: Decimal
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 

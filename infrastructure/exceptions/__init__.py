@@ -21,6 +21,7 @@ from infrastructure.exceptions.concrete import (
     MLModelLoadError,
     N1V2Error,
     OrderError,
+    PortfolioError,
     RateLimitError,
     RiskCalculationError,
     RiskError,
@@ -67,6 +68,7 @@ __all__ = [
     "CacheError",
     "EventError",
     "ConfigurationError",
+    "PortfolioError",
     # ml
     "MLInferenceError",
     "MLFeatureError",

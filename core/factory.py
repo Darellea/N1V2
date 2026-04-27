@@ -48,6 +48,8 @@ from strategy.signals.filter import MLConfidenceFilter
 from core.watchdog import ComponentWatchdog
 from core.bot_engine import BotEngine
 
+from portfolio.tracker import PortfolioTracker
+
 logger = structlog.get_logger(__name__)
 
 
@@ -244,7 +246,19 @@ class BotFactory:
         self._container.register("executor", lambda: executor)
         logger.info("wired", component=f"{type(executor).__name__}", mode=mode.value)
 
-        # 13. Watchdog
+        # 13. Portfolio tracker
+        portfolio_client: BybitClient | None = exchange_client
+        if mode != TradingMode.LIVE:
+            portfolio_client = None
+        portfolio_tracker = PortfolioTracker(
+            config=config,
+            event_bus=event_bus,
+            client=portfolio_client,
+        )
+        self._container.register("portfolio_tracker", lambda: portfolio_tracker)
+        logger.info("wired", component="PortfolioTracker", mode=mode.value)
+
+        # 14. Watchdog
         watchdog = ComponentWatchdog(
             registry=health_registry,
             event_bus=event_bus,
@@ -253,7 +267,7 @@ class BotFactory:
         self._container.register("watchdog", lambda: watchdog)
         logger.info("wired", component="ComponentWatchdog", mode=mode.value)
 
-        # 14. BotEngine
+        # 15. BotEngine
         bot_engine = BotEngine(
             mode=mode,
             config=config,
@@ -269,6 +283,7 @@ class BotFactory:
             live_feed=live_feed,
             watchdog=watchdog,
             health_registry=health_registry,
+            portfolio_tracker=portfolio_tracker,
             circuit_breaker=circuit_breaker,
         )
         self._container.register("bot_engine", lambda: bot_engine)

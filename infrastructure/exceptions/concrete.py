@@ -229,6 +229,18 @@ class ConfigurationError(N1V2Error):
 
 
 # -----------------------------------------------------------------------------
+# Portfolio layer
+# -----------------------------------------------------------------------------
+
+
+class PortfolioError(InfrastructureError):
+    """Portfolio operation failure — invalid position, missing symbol, etc."""
+
+    error_code: ErrorCode = ErrorCode.PORTFOLIO_ERROR
+    retryable: bool = False
+
+
+# -----------------------------------------------------------------------------
 # ML layer
 # -----------------------------------------------------------------------------
 
