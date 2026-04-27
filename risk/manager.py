@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import SignalType
+from infrastructure.exceptions import RiskCalculationError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import AccountSnapshot, OHLCV, RiskDecision, StopLevels
+
+from risk.circuit_breaker import CircuitBreaker
+from risk.interfaces import PositionSizerProtocol, RiskManagerInterface, StopCalculatorProtocol
+
+logger = structlog.get_logger()
+
+
+class RiskManager(RiskManagerInterface):
+    """Default risk manager implementation.
+
+    Implements the full ``RiskManagerInterface`` contract.  Exceptions from
+    sizer / stop-calculator / circuit-breaker are caught and converted to
+    safe defaults — the risk layer never propagates exceptions.
+    """
+
+    def __init__(
+        self,
+        sizer: PositionSizerProtocol,
+        stop_calculator: StopCalculatorProtocol,
+        circuit_breaker: CircuitBreaker,
+        config: N1V2Config,
+    ) -> None:
+        self._sizer = sizer
+        self._stop_calculator = stop_calculator
+        self._circuit_breaker = circuit_breaker
+        self._config = config
+
+    async def evaluate(
+        self,
+        signal: TradingSignal,
+        account: AccountSnapshot,
+    ) -> RiskDecision:
+        try:
+            # 1. Circuit breaker check
+            is_tripped, trip_reason = await self._circuit_breaker.check(account)
+            if is_tripped:
+                decision = RiskDecision(
+                    approved=False,
+                    reason=trip_reason,
+                    max_position_size=Decimal("0"),
+                    risk_score=1.0,
+                )
+                self._log_decision(signal, decision)
+                return decision
+
+            # 2. ML confidence check
+            ml_prediction_str = signal.metadata.get("ml_prediction", {})
+            if isinstance(ml_prediction_str, dict):
+                ml_prediction = ml_prediction_str
+            else:
+                ml_prediction = {}
+
+            confidence = Decimal(str(ml_prediction.get("confidence", "0.0")))
+            if confidence < self._config.risk.min_ml_confidence:
+                decision = RiskDecision(
+                    approved=False,
+                    reason=(
+                        f"ML confidence {confidence} below threshold "
+                        f"{self._config.risk.min_ml_confidence}"
+                    ),
+                    max_position_size=Decimal("0"),
+                    risk_score=float(confidence),
+                )
+                self._log_decision(signal, decision)
+                return decision
+
+            # 3. HOLD signal rejection
+            if signal.signal_type == SignalType.NEUTRAL:
+                decision = RiskDecision(
+                    approved=False,
+                    reason="Signal type is HOLD/NEUTRAL — no trade",
+                    max_position_size=Decimal("0"),
+                    risk_score=0.0,
+                )
+                self._log_decision(signal, decision)
+                return decision
+
+            # All checks passed
+            decision = RiskDecision(
+                approved=True,
+                reason="All risk checks passed",
+                max_position_size=self._config.risk.max_position_size_pct,
+                risk_score=0.0,
+            )
+            self._log_decision(signal, decision)
+            return decision
+
+        except Exception:  # noqa: BLE001 — risk layer never propagates
+            logger.exception("Risk evaluation failed unexpectedly")
+            return RiskDecision(
+                approved=False,
+                reason="Risk evaluation internal error",
+                max_position_size=Decimal("0"),
+                risk_score=1.0,
+            )
+
+    async def size_position(
+        self,
+        signal: TradingSignal,
+        account: AccountSnapshot,
+        decision: RiskDecision,
+    ) -> Decimal:
+        try:
+            return await self._sizer.calculate(signal, account, decision)
+        except RiskCalculationError:
+            logger.warning(
+                "Position sizing rejected",
+                strategy_id=signal.strategy_id,
+                symbol=signal.symbol,
+            )
+            return Decimal("0")
+        except Exception:  # noqa: BLE001 — risk layer never propagates
+            logger.exception("Unexpected position sizing error")
+            return Decimal("0")
+
+    async def compute_stops(
+        self,
+        signal: TradingSignal,
+        bars: list[OHLCV],
+    ) -> StopLevels:
+        try:
+            return await self._stop_calculator.calculate(signal, bars)
+        except RiskCalculationError:
+            logger.warning(
+                "Stop calculation failed, using default 2 % stop",
+                strategy_id=signal.strategy_id,
+                symbol=signal.symbol,
+            )
+            entry = signal.current_price
+            return StopLevels(
+                stop_loss=entry * Decimal("0.98"),
+                take_profit=entry * Decimal("1.02"),
+            )
+        except Exception:  # noqa: BLE001 — risk layer never propagates
+            logger.exception("Unexpected stop calculation error")
+            entry = signal.current_price
+            return StopLevels(
+                stop_loss=entry * Decimal("0.98"),
+                take_profit=entry * Decimal("1.02"),
+            )
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _log_decision(
+        self,
+        signal: TradingSignal,
+        decision: RiskDecision,
+    ) -> None:
+        """Structured log entry for every ``evaluate()`` call."""
+        logger.info(
+            "Risk decision",
+            strategy_id=signal.strategy_id,
+            symbol=signal.symbol,
+            signal_type=signal.signal_type.value,
+            approved=decision.approved,
+            reason=decision.reason,
+        )

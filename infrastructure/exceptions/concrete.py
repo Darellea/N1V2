@@ -153,6 +153,13 @@ class RiskSizingError(RiskError):
     retryable: bool = False
 
 
+class RiskCalculationError(RiskSizingError):
+    """Invalid input or failure during a risk calculation (sizing, stops, etc.)."""
+
+    error_code: ErrorCode = ErrorCode.RISK_SIZING_ERROR
+    retryable: bool = False
+
+
 # -----------------------------------------------------------------------------
 # Execution layer
 # -----------------------------------------------------------------------------

@@ -20,6 +20,7 @@ from infrastructure.exceptions.concrete import (
     N1V2Error,
     OrderError,
     RateLimitError,
+    RiskCalculationError,
     RiskError,
     RiskEvaluationError,
     RiskSizingError,
@@ -53,6 +54,7 @@ __all__ = [
     "RiskEvaluationError",
     "CircuitBreakerOpenError",
     "RiskSizingError",
+    "RiskCalculationError",
     # execution
     "OrderError",
     "FillError",
