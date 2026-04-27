@@ -5,6 +5,7 @@ from infrastructure.exceptions.concrete import (
     CacheError,
     CircuitBreakerOpenError,
     ConfigError,
+    ConfigurationError,
     DataError,
     DataFetchError,
     DataParseError,
@@ -63,6 +64,7 @@ __all__ = [
     "ConfigError",
     "CacheError",
     "EventError",
+    "ConfigurationError",
     # ml
     "MLInferenceError",
     "MLFeatureError",

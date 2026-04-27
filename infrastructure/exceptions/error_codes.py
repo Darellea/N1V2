@@ -39,6 +39,7 @@ class ErrorCode(IntEnum):
     CONFIG_ERROR = 5001
     CACHE_ERROR = 5002
     EVENT_ERROR = 5003
+    CONFIGURATION_ERROR = 5004
 
     # ML layer (6000–6999)
     ML_INFERENCE_ERROR = 6001

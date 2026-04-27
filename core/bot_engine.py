@@ -1,0 +1,500 @@
+from __future__ import annotations
+
+"""
+NOTE: The following domain events must exist in ``infrastructure/events.py``:
+    - ``NewBarEvent``
+    - ``BotShutdown``
+    - ``BotShutdownRequested``
+
+These are NOT defined in this file.  They must be added to
+``infrastructure/events.py`` before runtime.  This file imports their
+event-name constants from :mod:`events` (or uses string literals for
+subscription).  The ``BotEngine`` subscribes to ``BotShutdownRequested``
+on its own event bus to trigger a graceful stop.
+"""
+
+import asyncio
+import signal
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+import structlog
+from structlog.contextvars import bind_contextvars, clear_contextvars
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import SignalType, Timeframe, TradingMode
+from infrastructure.events import Event, EventBus
+from infrastructure.exceptions import N1V2Error
+from infrastructure.observability.health import HealthRegistry
+from infrastructure.signals import TradingSignal
+from infrastructure.types import AccountSnapshot, OHLCV
+
+from core.watchdog import (
+    ComponentWatchdog,
+    EVENT_BOT_SHUTDOWN_REQUESTED,
+    EVENT_COMPONENT_FAILED,
+    EVENT_COMPONENT_UNHEALTHY,
+)
+
+from data.cache import OHLCVCache
+from data.feed import LiveDataFeed
+from data.loader import ParquetDataLoader
+
+from execution.interfaces import BaseExecutor
+
+from ml.serving.predictor import MLPredictor
+
+from risk.circuit_breaker import CircuitBreaker
+from risk.manager import RiskManager
+
+from strategy.base import BaseStrategy
+from strategy.context import SignalContextBuilder
+from strategy.signals.combiner import SignalCombiner
+from strategy.signals.filter import MLConfidenceFilter
+
+logger = structlog.get_logger(__name__)
+
+# ---------------------------------------------------------------------------
+# Domain event names for the trading loop
+# ---------------------------------------------------------------------------
+
+EVENT_NEW_BAR = "bar.new"
+EVENT_BOT_SHUTDOWN = "bot.shutdown"
+
+
+class BotEngine:
+    """Composition root that owns the full trading lifecycle.
+
+    The :meth:`start` method enters a trading loop that differs slightly
+    between LIVE/PAPER (event-driven) and BACKTEST (historical bar
+    iteration).  :meth:`stop` performs a graceful shutdown.
+    """
+
+    def __init__(
+        self,
+        mode: TradingMode,
+        config: N1V2Config,
+        event_bus: EventBus,
+        strategies: list[BaseStrategy],
+        risk_manager: RiskManager,
+        executor: BaseExecutor,
+        signal_combiner: SignalCombiner,
+        ml_confidence_filter: MLConfidenceFilter,
+        ml_predictor: MLPredictor,
+        data_loader: ParquetDataLoader | None,
+        data_cache: OHLCVCache | None,
+        live_feed: LiveDataFeed | None,
+        watchdog: ComponentWatchdog,
+        health_registry: HealthRegistry,
+        circuit_breaker: CircuitBreaker | None = None,
+    ) -> None:
+        self._mode = mode
+        self._config = config
+        self._event_bus = event_bus
+        self._strategies = strategies
+        self._risk_manager = risk_manager
+        self._executor = executor
+        self._signal_combiner = signal_combiner
+        self._ml_confidence_filter = ml_confidence_filter
+        self._ml_predictor = ml_predictor
+        self._data_loader = data_loader
+        self._data_cache = data_cache
+        self._live_feed = live_feed
+        self._watchdog = watchdog
+        self._health_registry = health_registry
+        self._circuit_breaker = circuit_breaker
+
+        self._shutdown_event = asyncio.Event()
+        self._running = False
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    async def start(self) -> None:
+        """Entry point — validate config, start watchdog, enter trading loop."""
+        self._config.validate_for_mode(self._mode)
+
+        bind_contextvars(trading_mode=self._mode.value, mode=self._mode.value)
+
+        self._shutdown_event.clear()
+        self._running = True
+
+        # Subscribe to BotShutdownRequested for external shutdown triggers
+        await self._event_bus.subscribe(
+            EVENT_BOT_SHUTDOWN_REQUESTED,
+            self._on_shutdown_requested,
+        )
+
+        # Register signal handlers for graceful termination
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                loop.add_signal_handler(sig, lambda s=sig: asyncio.create_task(self._signal_handler(s)))
+            except (NotImplementedError, ValueError):
+                # Windows: add_signal_handler not supported
+                pass
+
+        # Start watchdog monitoring
+        await self._watchdog.start()
+
+        logger.info(
+            "bot_started",
+            mode=self._mode.value,
+            strategy_count=len(self._strategies),
+            symbols=self._config.strategy.symbols,
+        )
+
+        try:
+            if self._mode == TradingMode.BACKTEST:
+                await self._backtest_loop()
+            else:
+                await self._live_paper_loop()
+        except asyncio.CancelledError:
+            logger.info("bot_loop_cancelled")
+        finally:
+            await self._shutdown()
+
+    async def stop(self) -> None:
+        """Request a graceful shutdown — finishes current cycle then stops."""
+        self._shutdown_event.set()
+        logger.info("bot_stop_requested")
+
+    # ------------------------------------------------------------------
+    # Trading loops
+    # ------------------------------------------------------------------
+
+    async def _live_paper_loop(self) -> None:
+        """Event-driven loop for LIVE and PAPER modes.
+
+        Subscribes to ``NewBarEvent`` and runs the full pipeline on each bar.
+        """
+        bar_queue: asyncio.Queue[list[OHLCV]] = asyncio.Queue()
+
+        async def _on_new_bar(bars: list[OHLCV]) -> None:
+            await bar_queue.put(bars)
+
+        await self._event_bus.subscribe(EVENT_NEW_BAR, _on_new_bar)
+
+        while not self._shutdown_event.is_set():
+            try:
+                bars = await asyncio.wait_for(
+                    bar_queue.get(),
+                    timeout=1.0,
+                )
+                if bars:
+                    await self._process_bars(bars)
+            except asyncio.TimeoutError:
+                continue
+            except Exception:  # noqa: BLE001 — per-cycle, never crash loop
+                logger.exception("live_paper_cycle_error")
+
+    async def _backtest_loop(self) -> None:
+        """Historical bar iteration for BACKTEST mode.
+
+        Iterates bars from ``data_loader`` for each symbol/timeframe in config
+        and emits ``NewBarEvent`` internally so that the pipeline is identical
+        to LIVE/PAPER.
+        """
+        if self._data_loader is None:
+            raise N1V2Error(
+                "BACKTEST mode requires a ParquetDataLoader",
+                error_code=self._config_error_code(),
+                retryable=False,
+            )
+
+        symbols = self._config.strategy.symbols
+        timeframes = self._config.strategy.timeframes
+        start = self._config.backtest.start_date
+        end = self._config.backtest.end_date
+
+        if start is None or end is None:
+            raise N1V2Error(
+                "BACKTEST mode requires backtest.start_date and backtest.end_date",
+                error_code=self._config_error_code(),
+                retryable=False,
+            )
+
+        for symbol in symbols:
+            for timeframe in timeframes:
+                logger.info(
+                    "backtest_iterating",
+                    symbol=symbol,
+                    timeframe=timeframe.value,
+                    start=start.isoformat(),
+                    end=end.isoformat(),
+                )
+
+                bars = await self._data_loader.fetch(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    start=start,
+                    end=end,
+                )
+
+                if not bars:
+                    logger.warning(
+                        "backtest_no_data",
+                        symbol=symbol,
+                        timeframe=timeframe.value,
+                    )
+                    continue
+
+                # Emit NewBarEvent internally for each bar
+                for i in range(len(bars)):
+                    if self._shutdown_event.is_set():
+                        return
+
+                    single_bar = [bars[i]]
+                    await self._event_bus.publish(
+                        Event(
+                            name=EVENT_NEW_BAR,
+                            payload={"bars": single_bar, "symbol": symbol, "timeframe": timeframe},
+                            timestamp=bars[i].timestamp,
+                            correlation_id=f"backtest-{symbol}-{timeframe.value}-{i}",
+                        ),
+                    )
+                    await self._process_bars(single_bar)
+
+                # Update backtest executor with current bar set for fill simulation
+                if hasattr(self._executor, "set_bars"):
+                    self._executor.set_bars(bars)  # type: ignore[union-attr]
+
+    # ------------------------------------------------------------------
+    # Core pipeline
+    # ------------------------------------------------------------------
+
+    async def _process_bars(self, bars: list[OHLCV]) -> None:
+        """Run the full trading pipeline for a set of bars."""
+        if not bars:
+            return
+
+        bar = bars[-1]
+        symbol = bar.symbol
+        timeframe = bar.timeframe
+
+        logger.info(
+            "cycle_start",
+            symbol=symbol,
+            timeframe=timeframe.value,
+            bar_timestamp=bar.timestamp.isoformat(),
+        )
+
+        try:
+            # 1. Build signal context
+            account = AccountSnapshot(
+                balance=Decimal("0"),
+                equity=Decimal("0"),
+                used_margin=Decimal("0"),
+                free_margin=Decimal("0"),
+                timestamp=datetime.now(UTC),
+            )
+
+            # Get ML prediction
+            dummy_signal = TradingSignal(
+                symbol=symbol,
+                timeframe=timeframe,
+                signal_type=self._config_strategy_signal_type(),
+                strength=self._config_strategy_strength(),
+                bar_timestamp=bar.timestamp,
+                created_at=datetime.now(UTC),
+                strategy_id="_predictor",
+                idempotency_key=TradingSignal.generate_idempotency_key(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    bar_timestamp=bar.timestamp,
+                    signal_type=self._config_strategy_signal_type(),
+                    strategy_id="_predictor",
+                ),
+                amount=Decimal("1"),
+                current_price=bar.close,
+                metadata={"ml_prediction": {"direction": 0, "confidence": 0.0, "regime": "unknown", "model_version": "0", "feature_hash": ""}},
+            )
+            prediction = await self._ml_predictor.predict(bars, dummy_signal)
+
+            context = (
+                SignalContextBuilder()
+                .with_bars(bars)
+                .with_symbol(symbol)
+                .with_timeframe(timeframe)
+                .with_ml_prediction(prediction)
+                .with_account(account)
+                .build()
+            )
+            correlation_id = context.correlation_id
+            bind_contextvars(correlation_id=correlation_id)
+
+            # 2. Run strategies concurrently
+            all_signals: list[TradingSignal] = []
+            tasks = [s.generate_signals_guarded(context) for s in self._strategies]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            for result in results:
+                if isinstance(result, BaseException):
+                    logger.error("strategy_error", error=str(result))
+                else:
+                    all_signals.extend(result)
+
+            if not all_signals:
+                logger.info("cycle_no_signals", symbol=symbol)
+                return
+
+            # 3. Combine and filter signals
+            combined = self._signal_combiner.combine(all_signals)
+            filtered = self._ml_confidence_filter.filter(combined)
+
+            logger.info(
+                "cycle_signals",
+                symbol=symbol,
+                signals_generated=len(all_signals),
+                signals_approved=len(filtered),
+            )
+
+            # 4. Process each approved signal
+            for signal in filtered:
+                if self._shutdown_event.is_set():
+                    return
+
+                await self._process_signal(signal, bars)
+
+        except Exception:  # noqa: BLE001 — per-cycle, never crash loop
+            logger.exception("cycle_error", symbol=symbol, timeframe=timeframe.value)
+        finally:
+            clear_contextvars()
+
+    async def _process_signal(
+        self,
+        signal: TradingSignal,
+        bars: list[OHLCV],
+    ) -> None:
+        """Evaluate risk, size position, compute stops, submit order."""
+        try:
+            # 1. Risk evaluation
+            account = AccountSnapshot(
+                balance=Decimal("0"),
+                equity=Decimal("0"),
+                used_margin=Decimal("0"),
+                free_margin=Decimal("0"),
+                timestamp=datetime.now(UTC),
+            )
+            decision = await self._risk_manager.evaluate(signal, account)
+            if not decision.approved:
+                return
+
+            # 2. Size position
+            size = await self._risk_manager.size_position(signal, account, decision)
+            if size <= Decimal("0"):
+                return
+
+            # 3. Compute stops
+            stops = await self._risk_manager.compute_stops(signal, bars)
+
+            # 4. Submit order
+            report = await self._executor.submit_order(signal, size, stops)
+
+            # 5. Update circuit breaker
+            cb = self._circuit_breaker
+            if cb is not None:
+                is_long = signal.signal_type is SignalType.LONG
+                price_moved_in_favour = (
+                    (is_long and report.filled_price > signal.current_price)
+                    or (not is_long and report.filled_price < signal.current_price)
+                )
+                if price_moved_in_favour:
+                    await cb.record_win(account)
+                else:
+                    loss_amount = abs(report.filled_price - signal.current_price) * report.filled_quantity
+                    await cb.record_loss(loss_amount, account)
+
+            logger.info(
+                "order_submitted",
+                symbol=signal.symbol,
+                signal_id=signal.idempotency_key,
+                size=str(size),
+                fill_price=str(report.filled_price),
+            )
+
+        except Exception:  # noqa: BLE001 — per-signal, never crash loop
+            logger.exception(
+                "signal_processing_error",
+                symbol=signal.symbol,
+                signal_id=signal.idempotency_key,
+            )
+
+    # ------------------------------------------------------------------
+    # Shutdown
+    # ------------------------------------------------------------------
+
+    async def _shutdown(self) -> None:
+        """Graceful shutdown steps."""
+        if not self._running:
+            return
+        self._running = False
+
+        logger.info("bot_shutdown_starting")
+
+        # Cancel pending orders
+        if hasattr(self._executor, "cancel_order"):
+            try:
+                pass  # No tracked orders to cancel at this level
+            except Exception:
+                logger.exception("cancel_pending_orders_error")
+
+        # Emit BotShutdown event
+        await self._event_bus.publish(
+            Event(
+                name=EVENT_BOT_SHUTDOWN,
+                payload={"mode": self._mode.value, "reason": "shutdown"},
+                timestamp=datetime.now(UTC),
+                correlation_id="bot-shutdown",
+            ),
+        )
+
+        # Stop watchdog
+        await self._watchdog.stop()
+
+        # Clear structlog context
+        clear_contextvars()
+
+        logger.info("bot_shutdown_complete", mode=self._mode.value)
+
+    async def _on_shutdown_requested(self, event: Event) -> None:
+        """Handle ``BotShutdownRequested`` event from the watchdog."""
+        logger.warning(
+            "bot_shutdown_requested_by_watchdog",
+            component=event.payload.get("component"),
+            reason=event.payload.get("reason"),
+        )
+        self._shutdown_event.set()
+
+    async def _signal_handler(self, sig: signal.Signals) -> None:
+        """Handle OS signals by requesting shutdown."""
+        logger.info(
+            "signal_received",
+            signal=sig.name,
+            mode=self._mode.value,
+        )
+        await self.stop()
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _config_error_code() -> Any:  # noqa: ANN401 — ErrorCode import would create cycle
+        """Lazy import to avoid circular dependency at module level."""
+        from infrastructure.exceptions import ErrorCode
+        return ErrorCode.CONFIGURATION_ERROR
+
+    @staticmethod
+    def _config_strategy_signal_type() -> Any:  # noqa: ANN401 — import postponed
+        """Lazy import of SignalType for the dummy predictor signal."""
+        from infrastructure.enums import SignalType
+        return SignalType.NEUTRAL
+
+    @staticmethod
+    def _config_strategy_strength() -> Any:  # noqa: ANN401 — import postponed
+        """Lazy import of SignalStrength."""
+        from infrastructure.enums import SignalStrength
+        return SignalStrength.WEAK

@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+"""Central inference entry point for ML predictions, used by the strategy layer."""
+
+import asyncio
+import hashlib
+from datetime import datetime, timezone
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import RegimeLabel
+from infrastructure.exceptions import MLError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import MLPrediction, OHLCV
+from ml.features.engineer import FeatureEngineer
+from ml.models.regime import RegimeClassifier
+from ml.models.signal_filter import SignalFilterModel
+from ml.serving.cache import PredictionCache
+
+logger = structlog.get_logger(__name__)
+
+
+class MLPredictor:
+    """Central inference entry point used by ``strategy/``.
+
+    Flow:
+        1. Compute feature vector from bars.
+        2. Compute ``feature_hash`` (SHA-256).
+        3. Check prediction cache — return on hit.
+        4. Run regime detection and signal filtering with timeout.
+        5. On timeout, fall back to cached prediction or construct default.
+        6. Cache and return ``MLPrediction``.
+    """
+
+    def __init__(
+        self,
+        regime_classifier: RegimeClassifier,
+        signal_filter: SignalFilterModel,
+        prediction_cache: PredictionCache,
+        engineer: FeatureEngineer,
+        config: N1V2Config,
+    ) -> None:
+        self._regime_classifier = regime_classifier
+        self._signal_filter = signal_filter
+        self._prediction_cache = prediction_cache
+        self._engineer = engineer
+        self._config = config
+
+    async def predict(self, bars: list[OHLCV], signal: TradingSignal) -> MLPrediction:
+        """Produce an ``MLPrediction`` for the given bars and signal.
+
+        Args:
+            bars: OHLCV bars sorted chronologically (ascending).
+            signal: The trading signal being evaluated.
+
+        Returns:
+            An ``MLPrediction`` with regime, confidence, and direction.
+        """
+        # 1. Compute feature vector
+        features = self._engineer.compute(bars)
+        last_features = features[-1, :] if features.shape[0] > 0 else features
+
+        # 2. Feature hash
+        feature_hash = hashlib.sha256(
+            str(last_features.tolist()).encode("utf-8")
+        ).hexdigest()
+
+        # 3. Check cache
+        cached = await self._prediction_cache.get(feature_hash)
+        if cached is not None:
+            logger.info(
+                "ml_prediction_cache_hit",
+                symbol=getattr(bars[-1], "symbol", "unknown") if bars else "unknown",
+                feature_hash=feature_hash,
+                regime=cached.regime,
+                confidence=cached.confidence,
+                cache_hit=True,
+            )
+            return cached
+
+        fallback_prediction = MLPrediction(
+            direction=0,
+            confidence=0.0,
+            regime=RegimeLabel.UNKNOWN.value,
+            model_version=self._regime_classifier.model_version,
+            feature_hash=feature_hash,
+        )
+
+        try:
+            regime, confidence = await self._run_inference(bars, signal)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "ml_prediction_timeout",
+                feature_hash=feature_hash,
+                max_inference_ms=self._config.ml.max_inference_ms,
+            )
+            # Fall back to cached if available
+            cached = await self._prediction_cache.get(feature_hash)
+            if cached is not None:
+                return cached
+            fallback = fallback_prediction
+            await self._prediction_cache.put(feature_hash, fallback)
+            return fallback
+        except Exception:
+            logger.exception("ml_prediction_error", feature_hash=feature_hash)
+            cached = await self._prediction_cache.get(feature_hash)
+            if cached is not None:
+                return cached
+            fallback = fallback_prediction
+            await self._prediction_cache.put(feature_hash, fallback)
+            return fallback
+
+        # 5. Construct direction from signal metadata if available, else use confidence sign
+        direction = signal.metadata.get("ml_direction", 0)
+        if not isinstance(direction, int) or direction not in {-1, 0, 1}:
+            direction = 1 if confidence > 0.5 else -1 if confidence < 0.5 else 0
+
+        prediction = MLPrediction(
+            direction=direction,
+            confidence=confidence,
+            regime=regime.value if isinstance(regime, RegimeLabel) else str(regime),
+            model_version=self._regime_classifier.model_version,
+            feature_hash=feature_hash,
+        )
+
+        # 6. Cache
+        await self._prediction_cache.put(feature_hash, prediction)
+
+        # Structured log
+        symbol = bars[-1].symbol if bars else "unknown"
+        logger.info(
+            "ml_prediction",
+            symbol=symbol,
+            feature_hash=feature_hash,
+            regime=prediction.regime,
+            confidence=prediction.confidence,
+            cache_hit=False,
+        )
+
+        return prediction
+
+    async def _run_inference(
+        self, bars: list[OHLCV], signal: TradingSignal
+    ) -> tuple[RegimeLabel, float]:
+        """Run regime detection and signal filtering with per-step timeout."""
+        timeout_s = self._config.ml.max_inference_ms / 1000.0
+        regime = await asyncio.wait_for(self._regime_classifier.detect(bars), timeout=timeout_s)
+        confidence = await asyncio.wait_for(self._signal_filter.filter(signal), timeout=timeout_s)
+
+        # Clamp confidence to [0.0, 1.0]
+        confidence = max(0.0, min(1.0, confidence))
+
+        return regime, confidence

@@ -210,6 +210,17 @@ class EventError(InfrastructureError):
     retryable: bool = False
 
 
+class ConfigurationError(N1V2Error):
+    """Wiring / composition-root configuration failure.
+
+    Raised by the factory layer when the component graph cannot be
+    assembled due to invalid or missing configuration.
+    """
+
+    error_code: ErrorCode = ErrorCode.CONFIGURATION_ERROR
+    retryable: bool = False
+
+
 # -----------------------------------------------------------------------------
 # ML layer
 # -----------------------------------------------------------------------------

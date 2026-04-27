@@ -53,8 +53,7 @@ class MLConfidenceFilter:
             if isinstance(ml_raw, MLPrediction):
                 prediction = ml_raw
             elif isinstance(ml_raw, dict):
-                # TODO: move to MLPrediction.from_dict()
-                prediction = self._deserialize_ml_prediction(ml_raw)
+                prediction = MLPrediction.from_dict(ml_raw)
             else:
                 raise StrategyError(
                     f"unexpected ml_prediction type: {type(ml_raw).__name__}"
@@ -85,21 +84,3 @@ class MLConfidenceFilter:
             result.append(signal)
 
         return result
-
-    # ------------------------------------------------------------------
-    # Inline deserialisation — will move to MLPrediction.from_dict()
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _deserialize_ml_prediction(data: dict[str, Any]) -> MLPrediction:
-        """Build an ``MLPrediction`` from a JSON-safe dictionary.
-
-        TODO: move to MLPrediction.from_dict()
-        """
-        return MLPrediction(
-            direction=int(data["direction"]),
-            confidence=float(data["confidence"]),
-            regime=str(data["regime"]),
-            model_version=str(data["model_version"]),
-            feature_hash=str(data["feature_hash"]),
-        )

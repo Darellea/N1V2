@@ -9,6 +9,7 @@ provide strong typing, validation, and mode-aware checks.
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,6 +24,8 @@ from infrastructure.config.defaults import (
     DEFAULT_BACKTEST_START_DATE,
     DEFAULT_CACHE_MAX_SIZE,
     DEFAULT_CACHE_TTL_SECONDS,
+    DEFAULT_CORE_MAX_RESTART_ATTEMPTS,
+    DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS,
     DEFAULT_EXCHANGE_API_KEY,
     DEFAULT_EXCHANGE_API_SECRET,
     DEFAULT_EXCHANGE_BASE_URL,
@@ -40,8 +43,11 @@ from infrastructure.config.defaults import (
     DEFAULT_EXECUTION_WS_POLL_INTERVAL_SECONDS,
     DEFAULT_ML_CONFIDENCE_THRESHOLD,
     DEFAULT_ML_DATA_PATH,
+    DEFAULT_ML_FEATURE_STORE_TTL_SECONDS,
     DEFAULT_ML_MAX_INFERENCE_MS,
+    DEFAULT_ML_MODEL_DIR,
     DEFAULT_ML_MODEL_PATH,
+    DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS,
     DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD,
     DEFAULT_NOTIFIER_COOLDOWN_SECONDS,
     DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL,
@@ -118,6 +124,8 @@ class RiskConfig(BaseModel):
     fixed_stop_pct: Decimal = DEFAULT_RISK_FIXED_STOP_PCT
     max_daily_loss_usdt: Decimal = DEFAULT_RISK_MAX_DAILY_LOSS_USDT
     min_ml_confidence: Decimal = DEFAULT_RISK_MIN_ML_CONFIDENCE
+    sizing_algorithm: str = "kelly"
+    stop_calculator: str = "atr"
 
 
 class MLConfig(BaseModel):
@@ -130,6 +138,9 @@ class MLConfig(BaseModel):
     max_inference_ms: int = DEFAULT_ML_MAX_INFERENCE_MS
     confidence_threshold: float = DEFAULT_ML_CONFIDENCE_THRESHOLD
     regime_confidence_threshold: float = DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD
+    feature_store_ttl_seconds: int = DEFAULT_ML_FEATURE_STORE_TTL_SECONDS
+    prediction_cache_ttl_seconds: int = DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS
+    model_dir: Path = Path(DEFAULT_ML_MODEL_DIR)
 
 
 class BacktestConfig(BaseModel):
@@ -214,6 +225,23 @@ class PortfolioConfig(BaseModel):
     snapshot_interval_seconds: int = DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS
 
 
+class ExecutionConfig(BaseModel):
+    """Execution-layer settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    order_rate_limit: int = DEFAULT_EXECUTION_ORDER_RATE_LIMIT
+    read_rate_limit: int = DEFAULT_EXECUTION_READ_RATE_LIMIT
+    rate_limit_timeout_seconds: int = DEFAULT_EXECUTION_RATE_LIMIT_TIMEOUT_SECONDS
+    ws_poll_interval_seconds: int = DEFAULT_EXECUTION_WS_POLL_INTERVAL_SECONDS
+    backtest_slippage_atr_multiplier: Decimal = DEFAULT_EXECUTION_BACKTEST_SLIPPAGE_ATR_MULTIPLIER
+    taker_fee_pct: Decimal = DEFAULT_EXECUTION_TAKER_FEE_PCT
+    maker_fee_pct: Decimal = DEFAULT_EXECUTION_MAKER_FEE_PCT
+    paper_initial_balance: Decimal = DEFAULT_EXECUTION_PAPER_INITIAL_BALANCE
+    paper_slippage_pct: Decimal = DEFAULT_EXECUTION_PAPER_SLIPPAGE_PCT
+    fill_timeout_seconds: int = DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS
+
+
 class OptimizerConfig(BaseModel):
     """Strategy-optimiser hyper-parameters."""
 
@@ -222,6 +250,31 @@ class OptimizerConfig(BaseModel):
     enabled: bool = DEFAULT_OPTIMIZER_ENABLED
     max_iterations: int = DEFAULT_OPTIMIZER_MAX_ITERATIONS
     search_strategy: str = DEFAULT_OPTIMIZER_SEARCH_STRATEGY
+
+
+class StrategyConfig(BaseModel):
+    """Strategy selection and signal limits."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled_strategies: list[str] = Field(
+        default_factory=lambda: [],
+        description="Fully-qualified class names of enabled strategies",
+    )
+    symbols: list[str] = DEFAULT_TRADING_SYMBOLS
+    timeframes: list[Timeframe] = Field(
+        default_factory=lambda: [DEFAULT_TRADING_TIMEFRAME],
+    )
+    max_signals_per_cycle: int = 10
+
+
+class CoreConfig(BaseModel):
+    """Core-layer lifecycle settings."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    watchdog_interval_seconds: int = DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS
+    max_restart_attempts: int = DEFAULT_CORE_MAX_RESTART_ATTEMPTS
 
 
 class N1V2Config(BaseModel):
@@ -242,6 +295,8 @@ class N1V2Config(BaseModel):
     cache: CacheConfig = Field(default_factory=CacheConfig)
     portfolio: PortfolioConfig = Field(default_factory=PortfolioConfig)
     optimizer: OptimizerConfig = Field(default_factory=OptimizerConfig)
+    strategy: StrategyConfig = Field(default_factory=StrategyConfig)
+    core: CoreConfig = Field(default_factory=CoreConfig)
 
     def validate_for_mode(self, mode: TradingMode) -> None:
         """Fail-fast validation rules that depend on the trading mode.

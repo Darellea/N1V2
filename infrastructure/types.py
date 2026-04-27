@@ -149,6 +149,55 @@ class MLPrediction:
                 f"MLPrediction.regime must be a valid RegimeLabel, got {self.regime!r}"
             )
 
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> MLPrediction:  # noqa: ANN401 — dict values are JSON-deserialized
+        """Build an ``MLPrediction`` from a JSON-safe dictionary.
+
+        Validates required keys, direction, confidence, and regime.
+
+        Raises:
+            ValueError: On missing keys, invalid direction, confidence, or regime.
+        """
+        required = {"direction", "confidence", "regime", "model_version", "feature_hash"}
+        missing = required - set(data.keys())
+        if missing:
+            raise ValueError(f"MLPrediction.from_dict missing keys: {sorted(missing)}")
+
+        direction = data["direction"]
+        if not isinstance(direction, int) or direction not in {-1, 0, 1}:
+            raise ValueError(
+                f"MLPrediction.from_dict: direction must be -1, 0, or 1, got {direction!r}"
+            )
+
+        confidence_raw = data["confidence"]
+        if isinstance(confidence_raw, Decimal):
+            confidence = float(confidence_raw)
+        elif isinstance(confidence_raw, (int, float)):
+            confidence = float(confidence_raw)
+        else:
+            raise ValueError(
+                f"MLPrediction.from_dict: confidence must be numeric, got {type(confidence_raw).__name__}"
+            )
+        if not (0.0 <= confidence <= 1.0):
+            raise ValueError(
+                f"MLPrediction.from_dict: confidence must be in [0.0, 1.0], got {confidence}"
+            )
+
+        regime = str(data["regime"])
+        valid_regimes = {member.value for member in RegimeLabel}
+        if regime not in valid_regimes:
+            raise ValueError(
+                f"MLPrediction.from_dict: regime must be a valid RegimeLabel value, got {regime!r}"
+            )
+
+        return cls(
+            direction=direction,
+            confidence=confidence,
+            regime=regime,
+            model_version=str(data["model_version"]),
+            feature_hash=str(data["feature_hash"]),
+        )
+
     def to_dict(self) -> dict[str, str | int | float]:
         """Return a JSON-safe dictionary representation."""
         return {

@@ -50,6 +50,9 @@ DEFAULT_ML_MODEL_PATH: str = "models"
 DEFAULT_ML_MAX_INFERENCE_MS: int = 50
 DEFAULT_ML_CONFIDENCE_THRESHOLD: float = 0.6
 DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD: float = 0.6
+DEFAULT_ML_FEATURE_STORE_TTL_SECONDS: int = 3600
+DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS: int = 60
+DEFAULT_ML_MODEL_DIR: str = "models/"
 
 # ---------------------------------------------------------------------------
 # Backtest
@@ -121,3 +124,9 @@ DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS: int = 30
 DEFAULT_OPTIMIZER_ENABLED: bool = False
 DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 100
 DEFAULT_OPTIMIZER_SEARCH_STRATEGY: str = "random"
+
+# ---------------------------------------------------------------------------
+# Core
+# ---------------------------------------------------------------------------
+DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS: int = 30
+DEFAULT_CORE_MAX_RESTART_ATTEMPTS: int = 3
