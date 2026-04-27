@@ -121,6 +121,7 @@ class ExecutionReport:
     fee: Decimal
     timestamp: datetime
     mode: TradingMode
+    status: str = "FILLED"
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:

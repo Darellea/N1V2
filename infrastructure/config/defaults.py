@@ -102,6 +102,20 @@ DEFAULT_PORTFOLIO_TRACKING_ENABLED: bool = True
 DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS: int = 60
 
 # ---------------------------------------------------------------------------
+# Execution
+# ---------------------------------------------------------------------------
+DEFAULT_EXECUTION_ORDER_RATE_LIMIT: int = 10
+DEFAULT_EXECUTION_READ_RATE_LIMIT: int = 50
+DEFAULT_EXECUTION_RATE_LIMIT_TIMEOUT_SECONDS: int = 30
+DEFAULT_EXECUTION_WS_POLL_INTERVAL_SECONDS: int = 2
+DEFAULT_EXECUTION_BACKTEST_SLIPPAGE_ATR_MULTIPLIER: str = "0.1"
+DEFAULT_EXECUTION_TAKER_FEE_PCT: str = "0.0006"
+DEFAULT_EXECUTION_MAKER_FEE_PCT: str = "0.0002"
+DEFAULT_EXECUTION_PAPER_INITIAL_BALANCE: str = "10000.00"
+DEFAULT_EXECUTION_PAPER_SLIPPAGE_PCT: str = "0.0005"
+DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS: int = 30
+
+# ---------------------------------------------------------------------------
 # Optimizer
 # ---------------------------------------------------------------------------
 DEFAULT_OPTIMIZER_ENABLED: bool = False

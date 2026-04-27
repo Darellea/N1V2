@@ -1,0 +1,434 @@
+from __future__ import annotations
+
+"""Exchange client hierarchy for order submission, polling, and OHLCV fetching.
+
+``BaseExchangeClient`` is the abstract contract.  ``BybitClient`` and
+``BinanceClient`` are concrete ``ccxt``-based implementations that wrap all
+blocking calls in ``asyncio.to_thread()``.
+"""
+
+import asyncio
+from abc import ABC, abstractmethod
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Awaitable, Callable
+
+import ccxt  # type: ignore[import-untyped]
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import TradingMode
+from infrastructure.exceptions import ExecutionError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import ExecutionReport, StopLevels
+
+from execution.exchange.rate_limiter import RateLimiter
+
+logger = structlog.get_logger(__name__)
+
+
+class BaseExchangeClient(ABC):
+    """Abstract exchange client contract.
+
+    All implementations wrap blocking ``ccxt`` calls via ``asyncio.to_thread()``
+    to avoid blocking the event loop.
+    """
+
+    def __init__(self, config: N1V2Config, rate_limiter: RateLimiter) -> None:
+        self._config = config
+        self._rate_limiter = rate_limiter
+
+    @abstractmethod
+    async def submit_order(
+        self,
+        signal: TradingSignal,
+        size: Decimal,
+        stops: StopLevels,
+    ) -> ExecutionReport:
+        """Place a market order and return an ``ExecutionReport``."""
+
+    @abstractmethod
+    async def cancel_order(self, order_id: str, symbol: str) -> bool:
+        """Cancel an open order. Returns ``True`` if the cancellation succeeded."""
+
+    @abstractmethod
+    async def fetch_order(
+        self,
+        order_id: str,
+        symbol: str,
+    ) -> ExecutionReport:
+        """Fetch the current state of an order."""
+
+    @abstractmethod
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Fetch raw OHLCV data.  The caller is responsible for typing the result."""
+
+    @abstractmethod
+    async def subscribe_order_updates(
+        self,
+        callback: Callable[[ExecutionReport], Awaitable[None]],
+    ) -> None:
+        """Start a background poll loop that calls *callback* on status changes.
+
+        Since ``ccxt`` sync has no WebSocket support, this method starts a
+        background ``asyncio.Task`` that polls open orders and invokes the
+        callback on each polled report.
+        """
+
+
+# ---------------------------------------------------------------------------
+# ── Ccxt mixin ────────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+
+
+class _CcxtClientMixin:
+    """Mixin providing common ``ccxt`` setup and ``to_thread`` helpers."""
+
+    def _init_exchange(self, exchange_id: str) -> ccxt.Exchange:
+        """Build and return a synchronous ``ccxt`` exchange instance."""
+        exchange_class: type[ccxt.Exchange] = getattr(ccxt, exchange_id)  # type: ignore[arg-type]
+        conf = self._config.exchange  # type: ignore[attr-defined]
+        return exchange_class({
+            "apiKey": conf.api_key,
+            "secret": conf.api_secret,
+            "enableRateLimit": False,
+        })
+
+    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """Wrap a blocking ``ccxt`` method call in ``asyncio.to_thread``.
+
+        Raises:
+            ExecutionError: Wraps any ``ccxt`` network/timeout error with
+                ``retryable=True``, or invalid-parameter errors with
+                ``retryable=False``.
+        """
+        exchange: ccxt.Exchange = getattr(self, "_exchange")
+        fn = getattr(exchange, method, None)
+        if fn is None:
+            raise ExecutionError(
+                f"ccxt exchange has no method {method!r}",
+                retryable=False,
+            )
+
+        try:
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        except ccxt.NetworkError as exc:
+            raise ExecutionError(
+                f"Network error on {method}: {exc}",
+                retryable=True,
+            ) from exc
+        except ccxt.ExchangeError as exc:
+            raise ExecutionError(
+                f"Exchange error on {method}: {exc}",
+                retryable=False,
+            ) from exc
+
+
+# ---------------------------------------------------------------------------
+# ── Shared poll-loop logic ────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+
+
+async def _poll_orders(
+    tracked: dict[str, ExecutionReport],
+    fetch_fn: Callable[[str, str], Awaitable[ExecutionReport]],
+    callback: Callable[[ExecutionReport], Awaitable[None]],
+    last_status: dict[str, str],
+    interval: float,
+) -> None:
+    """Poll all tracked orders and invoke *callback* only on status change."""
+    while True:
+        for oid in list(tracked.keys()):
+            try:
+                report = await fetch_fn(oid, tracked[oid].symbol)
+                prev = last_status.get(oid)
+                if report.status != prev:
+                    last_status[oid] = report.status
+                    await callback(report)
+            except Exception:
+                logger.warning("poll_fetch_failed", order_id=oid)
+        await asyncio.sleep(interval)
+
+
+# ---------------------------------------------------------------------------
+# ── Bybit ─────────────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+
+
+class BybitClient(BaseExchangeClient, _CcxtClientMixin):
+    """Bybit exchange client backed by ``ccxt.bybit``."""
+
+    def __init__(self, config: N1V2Config, rate_limiter: RateLimiter) -> None:
+        super().__init__(config, rate_limiter)
+        self._exchange: ccxt.Exchange = self._init_exchange("bybit")
+        self._poll_task: asyncio.Task[None] | None = None
+        self._tracked_orders: dict[str, ExecutionReport] = {}
+        self._last_order_status: dict[str, str] = {}
+
+    async def submit_order(
+        self,
+        signal: TradingSignal,
+        size: Decimal,
+        stops: StopLevels,
+    ) -> ExecutionReport:
+        await self._rate_limiter.acquire_order()
+
+        symbol = signal.symbol
+        side = "buy" if signal.signal_type.value == "long" else "sell"
+        order_type = "market"
+
+        ccxt_order = await self._call(
+            "create_order",
+            symbol,
+            order_type,
+            side,
+            float(size),
+        )
+
+        order_id: str = str(ccxt_order.get("id", ""))
+        filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
+        filled_cost = Decimal(str(ccxt_order.get("cost", 0) or 0))
+        filled_qty = Decimal(str(ccxt_order.get("filled", 0) or 0))
+        fee_info = ccxt_order.get("fee", {}) or {}
+        fee = Decimal(str(fee_info.get("cost", 0) or 0))
+        ts = datetime.fromtimestamp(
+            (ccxt_order.get("timestamp", 0) or 0) / 1000,
+            tz=UTC,
+        )
+
+        report = ExecutionReport(
+            order_id=order_id,
+            signal_idempotency_key=signal.idempotency_key,
+            symbol=symbol,
+            filled_quantity=filled_qty,
+            filled_price=filled_price,
+            fee=fee,
+            timestamp=ts,
+            mode=TradingMode.LIVE,
+        )
+
+        logger.info(
+            "order_submitted",
+            symbol=symbol,
+            order_id=order_id,
+            size=str(size),
+            filled_price=str(filled_price),
+            fee=str(fee),
+        )
+
+        self._tracked_orders[order_id] = report
+        return report
+
+    async def cancel_order(self, order_id: str, symbol: str) -> bool:
+        await self._rate_limiter.acquire_order()
+        result = await self._call("cancel_order", order_id, symbol)
+        return bool(result)
+
+    async def fetch_order(
+        self,
+        order_id: str,
+        symbol: str,
+    ) -> ExecutionReport:
+        await self._rate_limiter.acquire_read()
+        ccxt_order = await self._call("fetch_order", order_id, symbol)
+
+        filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
+        filled_qty = Decimal(str(ccxt_order.get("filled", 0) or 0))
+        fee_info = ccxt_order.get("fee", {}) or {}
+        fee = Decimal(str(fee_info.get("cost", 0) or 0))
+        ts = datetime.fromtimestamp(
+            (ccxt_order.get("timestamp", 0) or 0) / 1000,
+            tz=UTC,
+        )
+
+        return ExecutionReport(
+            order_id=order_id,
+            signal_idempotency_key="",
+            symbol=symbol,
+            filled_quantity=filled_qty,
+            filled_price=filled_price,
+            fee=fee,
+            timestamp=ts,
+            mode=TradingMode.LIVE,
+        )
+
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        await self._rate_limiter.acquire_read()
+        raw = await self._call("fetch_ohlcv", symbol, timeframe, {"limit": limit})
+
+        result: list[dict[str, Any]] = []
+        for candle in raw:
+            result.append({
+                "timestamp": candle[0],
+                "open": candle[1],
+                "high": candle[2],
+                "low": candle[3],
+                "close": candle[4],
+                "volume": candle[5],
+            })
+        return result  # noqa: ANN401 — raw OHLCV dicts; caller types them
+
+    async def subscribe_order_updates(
+        self,
+        callback: Callable[[ExecutionReport], Awaitable[None]],
+    ) -> None:
+        interval = float(self._config.execution.ws_poll_interval_seconds)
+        self._poll_task = asyncio.create_task(
+            _poll_orders(
+                self._tracked_orders,
+                self.fetch_order,
+                callback,
+                self._last_order_status,
+                interval,
+            )
+        )
+
+
+# ---------------------------------------------------------------------------
+# ── Binance ───────────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+
+
+class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
+    """Binance exchange client backed by ``ccxt.binance``."""
+
+    def __init__(self, config: N1V2Config, rate_limiter: RateLimiter) -> None:
+        super().__init__(config, rate_limiter)
+        self._exchange: ccxt.Exchange = self._init_exchange("binance")
+        self._poll_task: asyncio.Task[None] | None = None
+        self._tracked_orders: dict[str, ExecutionReport] = {}
+        self._last_order_status: dict[str, str] = {}
+
+    async def submit_order(
+        self,
+        signal: TradingSignal,
+        size: Decimal,
+        stops: StopLevels,
+    ) -> ExecutionReport:
+        await self._rate_limiter.acquire_order()
+
+        symbol = signal.symbol
+        side = "buy" if signal.signal_type.value == "long" else "sell"
+        order_type = "market"
+
+        ccxt_order = await self._call(
+            "create_order",
+            symbol,
+            order_type,
+            side,
+            float(size),
+        )
+
+        order_id: str = str(ccxt_order.get("id", ""))
+        filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
+        filled_cost = Decimal(str(ccxt_order.get("cost", 0) or 0))
+        filled_qty = Decimal(str(ccxt_order.get("filled", 0) or 0))
+        fee_info = ccxt_order.get("fee", {}) or {}
+        fee = Decimal(str(fee_info.get("cost", 0) or 0))
+        ts = datetime.fromtimestamp(
+            (ccxt_order.get("timestamp", 0) or 0) / 1000,
+            tz=UTC,
+        )
+
+        report = ExecutionReport(
+            order_id=order_id,
+            signal_idempotency_key=signal.idempotency_key,
+            symbol=symbol,
+            filled_quantity=filled_qty,
+            filled_price=filled_price,
+            fee=fee,
+            timestamp=ts,
+            mode=TradingMode.LIVE,
+        )
+
+        logger.info(
+            "order_submitted",
+            symbol=symbol,
+            order_id=order_id,
+            size=str(size),
+            filled_price=str(filled_price),
+            fee=str(fee),
+        )
+
+        self._tracked_orders[order_id] = report
+        return report
+
+    async def cancel_order(self, order_id: str, symbol: str) -> bool:
+        await self._rate_limiter.acquire_order()
+        result = await self._call("cancel_order", order_id, symbol)
+        return bool(result)
+
+    async def fetch_order(
+        self,
+        order_id: str,
+        symbol: str,
+    ) -> ExecutionReport:
+        await self._rate_limiter.acquire_read()
+        ccxt_order = await self._call("fetch_order", order_id, symbol)
+
+        filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
+        filled_qty = Decimal(str(ccxt_order.get("filled", 0) or 0))
+        fee_info = ccxt_order.get("fee", {}) or {}
+        fee = Decimal(str(fee_info.get("cost", 0) or 0))
+        ts = datetime.fromtimestamp(
+            (ccxt_order.get("timestamp", 0) or 0) / 1000,
+            tz=UTC,
+        )
+
+        return ExecutionReport(
+            order_id=order_id,
+            signal_idempotency_key="",
+            symbol=symbol,
+            filled_quantity=filled_qty,
+            filled_price=filled_price,
+            fee=fee,
+            timestamp=ts,
+            mode=TradingMode.LIVE,
+        )
+
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        await self._rate_limiter.acquire_read()
+        raw = await self._call("fetch_ohlcv", symbol, timeframe, {"limit": limit})
+
+        result: list[dict[str, Any]] = []
+        for candle in raw:
+            result.append({
+                "timestamp": candle[0],
+                "open": candle[1],
+                "high": candle[2],
+                "low": candle[3],
+                "close": candle[4],
+                "volume": candle[5],
+            })
+        return result  # noqa: ANN401 — raw OHLCV dicts; caller types them
+
+    async def subscribe_order_updates(
+        self,
+        callback: Callable[[ExecutionReport], Awaitable[None]],
+    ) -> None:
+        interval = float(self._config.execution.ws_poll_interval_seconds)
+        self._poll_task = asyncio.create_task(
+            _poll_orders(
+                self._tracked_orders,
+                self.fetch_order,
+                callback,
+                self._last_order_status,
+                interval,
+            )
+        )

@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+"""Paper-trading executor with simulated balance, slippage, and fees.
+
+``PaperExecutor`` implements ``BaseExecutor`` with no external exchange dependency.
+All fills are priced using configurable slippage applied to the signal entry
+price, with taker fees deducted from an internal simulated balance.
+"""
+
+import asyncio
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import TradingMode
+from infrastructure.exceptions import ExecutionError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import ExecutionReport, StopLevels
+
+from execution.interfaces import BaseExecutor
+
+logger = structlog.get_logger(__name__)
+
+
+class PaperExecutor(BaseExecutor):
+    """Simulated trading executor with virtual balance management."""
+
+    def __init__(self, config: N1V2Config) -> None:
+        self._config = config
+        self._simulated_balance: Decimal = config.execution.paper_initial_balance
+        self._lock: asyncio.Lock = asyncio.Lock()
+
+    async def submit_order(
+        self,
+        signal: TradingSignal,
+        size: Decimal,
+        stops: StopLevels,
+    ) -> ExecutionReport:
+        slippage_pct = self._config.execution.paper_slippage_pct
+        entry = signal.current_price
+
+        if signal.signal_type.value == "long":
+            fill_price = entry * (Decimal("1") + slippage_pct)
+        else:
+            fill_price = entry * (Decimal("1") - slippage_pct)
+
+        fee_rate = self._config.execution.taker_fee_pct
+        fee = fill_price * size * fee_rate
+
+        async with self._lock:
+            if fee > self._simulated_balance:
+                raise ExecutionError(
+                    f"Insufficient simulated balance: {self._simulated_balance} < {fee}",
+                    retryable=False,
+                )
+            self._simulated_balance -= fee
+
+        report = ExecutionReport(
+            order_id=str(uuid.uuid4()),
+            signal_idempotency_key=signal.idempotency_key,
+            symbol=signal.symbol,
+            filled_quantity=size,
+            filled_price=fill_price,
+            fee=fee,
+            timestamp=datetime.now(UTC),
+            mode=TradingMode.PAPER,
+        )
+
+        logger.info(
+            "paper_fill",
+            symbol=signal.symbol,
+            fill_price=str(fill_price),
+            fee=str(fee),
+            simulated_balance=str(self._simulated_balance),
+        )
+
+        return report
+
+    @property
+    def mode(self) -> TradingMode:
+        return TradingMode.PAPER

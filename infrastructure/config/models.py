@@ -28,6 +28,16 @@ from infrastructure.config.defaults import (
     DEFAULT_EXCHANGE_BASE_URL,
     DEFAULT_EXCHANGE_MAX_RETRIES,
     DEFAULT_EXCHANGE_TIMEOUT_MS,
+    DEFAULT_EXECUTION_BACKTEST_SLIPPAGE_ATR_MULTIPLIER,
+    DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS,
+    DEFAULT_EXECUTION_MAKER_FEE_PCT,
+    DEFAULT_EXECUTION_ORDER_RATE_LIMIT,
+    DEFAULT_EXECUTION_PAPER_INITIAL_BALANCE,
+    DEFAULT_EXECUTION_PAPER_SLIPPAGE_PCT,
+    DEFAULT_EXECUTION_RATE_LIMIT_TIMEOUT_SECONDS,
+    DEFAULT_EXECUTION_READ_RATE_LIMIT,
+    DEFAULT_EXECUTION_TAKER_FEE_PCT,
+    DEFAULT_EXECUTION_WS_POLL_INTERVAL_SECONDS,
     DEFAULT_ML_CONFIDENCE_THRESHOLD,
     DEFAULT_ML_DATA_PATH,
     DEFAULT_ML_MAX_INFERENCE_MS,
@@ -221,6 +231,7 @@ class N1V2Config(BaseModel):
 
     exchange: ExchangeConfig = Field(default_factory=ExchangeConfig)
     trading: TradingConfig = Field(default_factory=TradingConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     risk: RiskConfig = Field(default_factory=RiskConfig)
     ml: MLConfig = Field(default_factory=MLConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
