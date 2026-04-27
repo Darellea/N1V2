@@ -135,7 +135,7 @@ def _coerce_env_value(value: str, is_list: bool = False) -> Any:
         pass
 
     try:
-        return float(stripped)
+        return float(stripped)  # non-financial coercion — float is safe here (config threshold, not monetary value)
     except ValueError:
         pass
 

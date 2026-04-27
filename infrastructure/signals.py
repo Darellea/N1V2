@@ -62,12 +62,17 @@ class TradingSignal:
         if self.created_at.tzinfo is None:
             raise ValueError("TradingSignal.created_at must be timezone-aware (UTC)")
 
-        expected_key = self.generate_idempotency_key(
-            self.symbol, self.timeframe, self.bar_timestamp, self.signal_type
+        expected_key = TradingSignal.generate_idempotency_key(
+            symbol=self.symbol,
+            timeframe=self.timeframe,
+            bar_timestamp=self.bar_timestamp,
+            signal_type=self.signal_type,
+            strategy_id=self.strategy_id,
         )
         if self.idempotency_key != expected_key:
             raise ValueError(
-                f"TradingSignal.idempotency_key mismatch: expected {expected_key}, got {self.idempotency_key}"
+                f"idempotency_key mismatch: provided={self.idempotency_key!r}, "
+                f"expected={expected_key!r}"
             )
 
         if self.current_price <= Decimal("0"):
@@ -88,10 +93,11 @@ class TradingSignal:
         timeframe: Timeframe,
         bar_timestamp: datetime,
         signal_type: SignalType,
+        strategy_id: str,
     ) -> str:
         """Return the SHA-256 hex digest idempotency key for the given parameters."""
-        payload = f"{symbol}:{timeframe}:{bar_timestamp.isoformat()}:{signal_type}"
-        return hashlib.sha256(payload.encode()).hexdigest()
+        raw = f"{strategy_id}|{symbol}|{signal_type.name}|{bar_timestamp.isoformat()}"
+        return hashlib.sha256(raw.encode()).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a fully serializable dictionary representation."""

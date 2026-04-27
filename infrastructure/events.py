@@ -102,7 +102,17 @@ class EventBus:
                 )
 
         if all_handlers:
-            await asyncio.gather(*(_invoke(h) for h in all_handlers))
+            results = await asyncio.gather(
+                *(_invoke(h) for h in all_handlers),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    logger.error(
+                        "event_handler_failed",
+                        event_name=event.name,
+                        error=str(result),
+                    )
 
     async def publish_many(self, events: list[Event]) -> None:
         """Publish a sequence of events sequentially."""
