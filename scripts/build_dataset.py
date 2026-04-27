@@ -2,8 +2,8 @@
 """
 Dataset Builder for N1V2 Backtesting
 
-Fetches historical OHLCV data via CCXT async, normalizes it, and saves as
-Parquet files with an explicit UTC-aware schema for deterministic backtesting.
+Fetches historical OHLCV data via CCXT (synchronous), normalizes it, and saves
+as Parquet files with an explicit UTC-aware schema for deterministic backtesting.
 
 Usage:
     python scripts/build_dataset.py --dry-run
@@ -12,13 +12,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import asyncio
-import hashlib
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import ccxt.async_support as ccxt
+import ccxt
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -46,7 +44,7 @@ log = structlog.get_logger()
 # Defaults
 # ---------------------------------------------------------------------------
 
-DEFAULT_EXCHANGE = "binance"
+DEFAULT_EXCHANGE = "bybit"
 DEFAULT_SYMBOLS = ["ADA/USDT", "BNB/USDT", "BTC/USDT", "ETH/USDT", "SOL/USDT"]
 DEFAULT_TIMEFRAMES = ["1h", "4h", "1d"]
 DEFAULT_SINCE = "2020-01-01"
@@ -80,8 +78,8 @@ def strip_slash(symbol: str) -> str:
     return symbol.replace("/", "")
 
 
-def output_path(output_dir: str, exchange: str, symbol: str, timeframe: str) -> Path:
-    return Path(output_dir) / exchange / strip_slash(symbol) / f"{timeframe}.parquet"
+def output_path(output_dir: str, exchange_id: str, symbol: str, timeframe: str) -> Path:
+    return Path(output_dir) / exchange_id / strip_slash(symbol) / f"{timeframe}.parquet"
 
 
 def date_to_ms(date_str: str) -> int:
@@ -123,10 +121,10 @@ def validate_ohlcv_df(df: pd.DataFrame, symbol: str, timeframe: str) -> pd.DataF
 
 
 # ---------------------------------------------------------------------------
-# Fetch
+# Fetch (synchronous)
 # ---------------------------------------------------------------------------
 
-async def fetch_symbol_timeframe(
+def fetch_symbol_timeframe(
     exchange: ccxt.Exchange,
     symbol: str,
     timeframe: str,
@@ -143,7 +141,7 @@ async def fetch_symbol_timeframe(
         candles = None
         for attempt in range(2):
             try:
-                candles = await exchange.fetch_ohlcv(
+                candles = exchange.fetch_ohlcv(
                     symbol=symbol,
                     timeframe=timeframe,
                     since=current_since,
@@ -156,10 +154,10 @@ async def fetch_symbol_timeframe(
                     symbol=symbol,
                     timeframe=timeframe,
                     attempt=attempt + 1,
-                    error=str(exc),
+                    error=str(exc)[:120],
                 )
                 if attempt == 0:
-                    await asyncio.sleep(RETRY_WAIT)
+                    time.sleep(RETRY_WAIT)
 
         if not candles:
             log.warning("no candles returned, stopping", symbol=symbol, timeframe=timeframe)
@@ -170,7 +168,7 @@ async def fetch_symbol_timeframe(
         last_ts = candles[-1][0]
         current_since = last_ts + tf_ms
 
-        await asyncio.sleep(RATE_LIMIT_SLEEP)
+        time.sleep(RATE_LIMIT_SLEEP)
 
         if len(all_candles) > 200_000:
             log.warning("candle limit reached, stopping", symbol=symbol, timeframe=timeframe)
@@ -180,13 +178,20 @@ async def fetch_symbol_timeframe(
         log.error("no data fetched", symbol=symbol, timeframe=timeframe)
         return pd.DataFrame()
 
-    df = pd.DataFrame(all_candles, columns=["timestamp_ms", "open", "high", "low", "close", "volume"])
+    df = pd.DataFrame(
+        all_candles,
+        columns=["timestamp_ms", "open", "high", "low", "close", "volume"],
+    )
 
     # Filter to requested range
     df = df[(df["timestamp_ms"] >= since_ms) & (df["timestamp_ms"] < until_ms)].copy()
 
     # Deduplicate
-    df = df.drop_duplicates(subset=["timestamp_ms"]).sort_values("timestamp_ms").reset_index(drop=True)
+    df = (
+        df.drop_duplicates(subset=["timestamp_ms"])
+        .sort_values("timestamp_ms")
+        .reset_index(drop=True)
+    )
 
     # Convert timestamp to UTC datetime
     df["timestamp"] = pd.to_datetime(df["timestamp_ms"], unit="ms", utc=True)
@@ -237,7 +242,7 @@ def save_parquet(df: pd.DataFrame, path: Path, symbol: str, timeframe: str) -> N
 # Main
 # ---------------------------------------------------------------------------
 
-async def run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace) -> None:
     combinations = [(s, t) for s in args.symbols for t in args.timeframes]
     total = len(combinations)
 
@@ -254,56 +259,51 @@ async def run(args: argparse.Namespace) -> None:
     until_ms = date_to_ms(args.until)
 
     exchange_class = getattr(ccxt, args.exchange)
-    exchange: ccxt.Exchange = exchange_class({
-        "enableRateLimit": True,
-        "timeout": 30_000,
-    })
+    exchange: ccxt.Exchange = exchange_class({"enableRateLimit": True})
 
     start_time = time.monotonic()
     total_candles = 0
+    files_written = 0
 
-    try:
-        for symbol, timeframe in combinations:
-            df = await fetch_symbol_timeframe(
-                exchange=exchange,
-                symbol=symbol,
-                timeframe=timeframe,
-                since_ms=since_ms,
-                until_ms=until_ms,
-            )
+    for symbol, timeframe in combinations:
+        df = fetch_symbol_timeframe(
+            exchange=exchange,
+            symbol=symbol,
+            timeframe=timeframe,
+            since_ms=since_ms,
+            until_ms=until_ms,
+        )
 
-            if df.empty:
-                log.warning("skipping empty result", symbol=symbol, timeframe=timeframe)
-                continue
+        if df.empty:
+            log.warning("skipping empty result", symbol=symbol, timeframe=timeframe)
+            continue
 
-            path = output_path(args.output_dir, args.exchange, symbol, timeframe)
-            save_parquet(df, path, symbol, timeframe)
-            total_candles += len(df)
-
-    finally:
-        await exchange.close()
+        path = output_path(args.output_dir, args.exchange, symbol, timeframe)
+        save_parquet(df, path, symbol, timeframe)
+        total_candles += len(df)
+        files_written += 1
 
     elapsed = time.monotonic() - start_time
     log.info(
         "all done",
         elapsed_seconds=round(elapsed, 1),
         total_candles=total_candles,
-        files_written=total,
+        files_written=files_written,
     )
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="N1V2 Dataset Builder")
-    parser.add_argument("--exchange",    default=DEFAULT_EXCHANGE)
-    parser.add_argument("--symbols",     nargs="+", default=DEFAULT_SYMBOLS)
-    parser.add_argument("--timeframes",  nargs="+", default=DEFAULT_TIMEFRAMES)
-    parser.add_argument("--since",       default=DEFAULT_SINCE)
-    parser.add_argument("--until",       default=today_str())
-    parser.add_argument("--output-dir",  default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--dry-run",     action="store_true")
+    parser.add_argument("--exchange",   default=DEFAULT_EXCHANGE)
+    parser.add_argument("--symbols",    nargs="+", default=DEFAULT_SYMBOLS)
+    parser.add_argument("--timeframes", nargs="+", default=DEFAULT_TIMEFRAMES)
+    parser.add_argument("--since",      default=DEFAULT_SINCE)
+    parser.add_argument("--until",      default=today_str())
+    parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--dry-run",    action="store_true")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
-    asyncio.run(run(args))
+    run(args)
