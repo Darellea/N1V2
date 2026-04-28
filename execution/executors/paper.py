@@ -15,7 +15,7 @@ from decimal import Decimal
 import structlog
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.enums import TradingMode
+from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, StopLevels
@@ -42,7 +42,7 @@ class PaperExecutor(BaseExecutor):
         slippage_pct = self._config.execution.paper_slippage_pct
         entry = signal.current_price
 
-        if signal.signal_type.value == "long":
+        if signal.signal_type is SignalType.LONG:
             fill_price = entry * (Decimal("1") + slippage_pct)
         else:
             fill_price = entry * (Decimal("1") - slippage_pct)
@@ -58,10 +58,12 @@ class PaperExecutor(BaseExecutor):
                 )
             self._simulated_balance -= fee
 
+        side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
         report = ExecutionReport(
             order_id=str(uuid.uuid4()),
             signal_idempotency_key=signal.idempotency_key,
             symbol=signal.symbol,
+            side=side,
             filled_quantity=size,
             filled_price=fill_price,
             fee=fee,

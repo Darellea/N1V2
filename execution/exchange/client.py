@@ -18,7 +18,7 @@ import ccxt  # type: ignore[import-untyped]
 import structlog
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.enums import TradingMode
+from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, StopLevels
@@ -202,10 +202,12 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             tz=UTC,
         )
 
+        bybit_side_upper = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
         report = ExecutionReport(
             order_id=order_id,
             signal_idempotency_key=signal.idempotency_key,
             symbol=symbol,
+            side=bybit_side_upper,
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
@@ -246,11 +248,12 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             (ccxt_order.get("timestamp", 0) or 0) / 1000,
             tz=UTC,
         )
-
+        # Fetch order doesn't have signal context — use empty string for side
         return ExecutionReport(
             order_id=order_id,
             signal_idempotency_key="",
             symbol=symbol,
+            side="",
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
@@ -341,10 +344,12 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             tz=UTC,
         )
 
+        exec_side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
         report = ExecutionReport(
             order_id=order_id,
             signal_idempotency_key=signal.idempotency_key,
             symbol=symbol,
+            side=exec_side,
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
@@ -385,11 +390,12 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             (ccxt_order.get("timestamp", 0) or 0) / 1000,
             tz=UTC,
         )
-
+        # Fetch order doesn't have signal context — use empty string for side
         return ExecutionReport(
             order_id=order_id,
             signal_idempotency_key="",
             symbol=symbol,
+            side="",
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,

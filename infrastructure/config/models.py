@@ -16,8 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from infrastructure.config.defaults import (
     DEFAULT_API_API_KEY,
     DEFAULT_API_ENABLED,
+    DEFAULT_API_ENABLE_DOCS,
     DEFAULT_API_HOST,
     DEFAULT_API_PORT,
+    DEFAULT_API_SIGNAL_BUFFER_SIZE,
     DEFAULT_BACKTEST_END_DATE,
     DEFAULT_BACKTEST_INITIAL_CAPITAL,
     DEFAULT_BACKTEST_REPORT_DIR,
@@ -202,10 +204,12 @@ class ApiConfig(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    enabled: bool = DEFAULT_API_ENABLED
+    api_key: str = DEFAULT_API_API_KEY
     host: str = DEFAULT_API_HOST
     port: int = DEFAULT_API_PORT
-    api_key: str = DEFAULT_API_API_KEY
+    enabled: bool = DEFAULT_API_ENABLED
+    enable_docs: bool = DEFAULT_API_ENABLE_DOCS
+    signal_buffer_size: int = DEFAULT_API_SIGNAL_BUFFER_SIZE
 
 
 class SecurityConfig(BaseModel):

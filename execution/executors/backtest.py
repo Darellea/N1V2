@@ -13,7 +13,7 @@ from enum import Enum
 from typing import Protocol, runtime_checkable
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.enums import TradingMode
+from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, OHLCV, StopLevels
@@ -99,7 +99,7 @@ class DefaultFillSimulator:
         atr = self._compute_atr(bars)
         slippage = atr * self._config.execution.backtest_slippage_atr_multiplier
 
-        if signal.signal_type.value == "long":
+        if signal.signal_type is SignalType.LONG:
             fill_price = close + slippage
         else:
             fill_price = close - slippage
@@ -148,10 +148,12 @@ class BacktestExecutor(BaseExecutor):
             OrderType.MARKET,
         )
 
+        side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
         return ExecutionReport(
             order_id=f"backtest-{signal.idempotency_key[:16]}",
             signal_idempotency_key=signal.idempotency_key,
             symbol=signal.symbol,
+            side=side,
             filled_quantity=size,
             filled_price=fill_price,
             fee=fee,

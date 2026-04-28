@@ -86,8 +86,10 @@ DEFAULT_NOTIFIER_RETRY_BASE_DELAY_SECONDS: float = 1.0
 # ---------------------------------------------------------------------------
 DEFAULT_API_ENABLED: bool = True
 DEFAULT_API_HOST: str = "0.0.0.0"
-DEFAULT_API_PORT: int = 8000
+DEFAULT_API_PORT: int = 8080
 DEFAULT_API_API_KEY: str = ""
+DEFAULT_API_ENABLE_DOCS: bool = False
+DEFAULT_API_SIGNAL_BUFFER_SIZE: int = 100
 
 # ---------------------------------------------------------------------------
 # Security

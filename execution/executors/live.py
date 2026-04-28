@@ -73,6 +73,7 @@ class LiveExecutor(BaseExecutor):
                 order_id=report.order_id,
                 signal_idempotency_key=report.signal_idempotency_key,
                 symbol=report.symbol,
+                side=report.side,
                 filled_quantity=report.filled_quantity,
                 filled_price=report.filled_price,
                 fee=report.fee,
