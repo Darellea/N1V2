@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import SignalType, TradingMode
+from infrastructure.exceptions import ExecutionError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import ExecutionReport, StopLevels
+from execution.exchange.client import BybitClient, BinanceClient
+from execution.exchange.rate_limiter import RateLimiter
+from tests.factories import TradingSignalFactory
+
+
+_TS = datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+
+def _mock_ccxt_order(overrides: dict | None = None) -> dict:
+    data = {
+        "id": "test-order-123",
+        "price": 50100.0,
+        "cost": 50100.0,
+        "filled": 1.0,
+        "fee": {"cost": 10.0},
+        "timestamp": 1704067200000,
+        "status": "closed",
+    }
+    if overrides:
+        data.update(overrides)
+    return data
+
+
+class TestBybitClient:
+    @pytest.fixture
+    def client(self) -> BybitClient:
+        return BybitClient(N1V2Config(), RateLimiter(N1V2Config()))
+
+    async def test_submit_order_returns_execution_report(self, client: BybitClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(return_value=_mock_ccxt_order())) as mock_call:
+            signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+            stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+            report = await client.submit_order(signal, Decimal("1.0"), stops)
+            assert isinstance(report, ExecutionReport)
+            assert isinstance(report.filled_price, Decimal)
+            assert isinstance(report.fee, Decimal)
+            assert report.timestamp.tzinfo is not None
+            assert report.mode == TradingMode.LIVE
+            mock_call.assert_awaited_once()
+
+    async def test_submit_order_calls_acquire_order(self, client: BybitClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(return_value=_mock_ccxt_order())):
+            with patch.object(client._rate_limiter, "acquire_order", new=AsyncMock()) as mock_acquire:
+                signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+                stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+                await client.submit_order(signal, Decimal("1.0"), stops)
+                mock_acquire.assert_awaited_once()
+
+    async def test_network_error_raises_execution_error_retryable(self, client: BybitClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(side_effect=ExecutionError("network", retryable=True))):
+            signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+            stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+            with pytest.raises(ExecutionError) as excinfo:
+                await client.submit_order(signal, Decimal("1.0"), stops)
+            assert excinfo.value.retryable is True
+
+    async def test_fetch_ohlcv_calls_acquire_read(self, client: BybitClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(return_value=[])):
+            with patch.object(client._rate_limiter, "acquire_read", new=AsyncMock()) as mock_acquire:
+                await client.fetch_ohlcv("BTC/USDT", "1h", 10)
+                mock_acquire.assert_awaited_once()
+
+    async def test_subscribe_order_updates_starts_polling(self, client: BybitClient) -> None:
+        callback = AsyncMock()
+        await client.subscribe_order_updates(callback)
+        assert client._poll_task is not None
+        client._poll_task.cancel()
+
+
+class TestBinanceClient:
+    @pytest.fixture
+    def client(self) -> BinanceClient:
+        return BinanceClient(N1V2Config(), RateLimiter(N1V2Config()))
+
+    async def test_submit_order_returns_execution_report(self, client: BinanceClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(return_value=_mock_ccxt_order())) as mock_call:
+            signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+            stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+            report = await client.submit_order(signal, Decimal("1.0"), stops)
+            assert isinstance(report, ExecutionReport)
+            assert isinstance(report.filled_price, Decimal)
+            assert isinstance(report.fee, Decimal)
+            assert report.timestamp.tzinfo is not None
+            assert report.mode == TradingMode.LIVE
+            mock_call.assert_awaited_once()
+
+    async def test_submit_order_calls_acquire_order(self, client: BinanceClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(return_value=_mock_ccxt_order())):
+            with patch.object(client._rate_limiter, "acquire_order", new=AsyncMock()) as mock_acquire:
+                signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+                stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+                await client.submit_order(signal, Decimal("1.0"), stops)
+                mock_acquire.assert_awaited_once()
+
+    async def test_network_error_raises_execution_error_retryable(self, client: BinanceClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(side_effect=ExecutionError("network", retryable=True))):
+            signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+            stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+            with pytest.raises(ExecutionError) as excinfo:
+                await client.submit_order(signal, Decimal("1.0"), stops)
+            assert excinfo.value.retryable is True
+
+    async def test_fetch_ohlcv_calls_acquire_read(self, client: BinanceClient) -> None:
+        with patch.object(client, "_call", new=AsyncMock(return_value=[])):
+            with patch.object(client._rate_limiter, "acquire_read", new=AsyncMock()) as mock_acquire:
+                await client.fetch_ohlcv("BTC/USDT", "1h", 10)
+                mock_acquire.assert_awaited_once()
+
+    async def test_subscribe_order_updates_starts_polling(self, client: BinanceClient) -> None:
+        callback = AsyncMock()
+        await client.subscribe_order_updates(callback)
+        assert client._poll_task is not None
+        client._poll_task.cancel()

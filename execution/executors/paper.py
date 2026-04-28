@@ -81,6 +81,11 @@ class PaperExecutor(BaseExecutor):
 
         return report
 
+    async def cancel_order(self, order_id: str, symbol: str) -> bool:
+        """Paper executor — orders are simulated and immediately filled,
+        so cancellation returns False silently."""
+        return False
+
     @property
     def mode(self) -> TradingMode:
         return TradingMode.PAPER

@@ -161,6 +161,11 @@ class BacktestExecutor(BaseExecutor):
             mode=TradingMode.BACKTEST,
         )
 
+    async def cancel_order(self, order_id: str, symbol: str) -> bool:
+        """Backtest executor — orders are simulated and immediately filled,
+        so cancellation returns False silently."""
+        return False
+
     @property
     def mode(self) -> TradingMode:
         return TradingMode.BACKTEST
