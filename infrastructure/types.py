@@ -116,6 +116,7 @@ class ExecutionReport:
     order_id: str
     signal_idempotency_key: str
     symbol: str
+    side: str
     filled_quantity: Decimal
     filled_price: Decimal
     fee: Decimal

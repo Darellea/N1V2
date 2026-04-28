@@ -7,7 +7,7 @@ from typing import Any, Awaitable, Callable
 
 from infrastructure.enums import Timeframe, TradingMode
 from infrastructure.exceptions import EventError
-from infrastructure.types import OHLCV
+from infrastructure.types import ExecutionReport, OHLCV
 from infrastructure.observability.logger import get_logger
 
 logger = get_logger(__name__)
@@ -26,6 +26,7 @@ EVENT_COMPONENT_UNHEALTHY = "component.unhealthy"
 EVENT_COMPONENT_FAILED = "component.failed"
 EVENT_BOT_SHUTDOWN_REQUESTED = "bot.shutdown_requested"
 EVENT_BOT_SHUTDOWN = "bot.shutdown"
+EVENT_TRADE_EXECUTED = "trade.executed"
 EVENT_PORTFOLIO_RECONCILIATION_WARNING = "portfolio.reconciliation_warning"
 
 
@@ -93,6 +94,14 @@ class BotShutdown:
     """Emitted once the bot has fully stopped."""
 
     mode: TradingMode
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class TradeExecuted:
+    """Emitted when an order is successfully filled."""
+
+    report: ExecutionReport
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 

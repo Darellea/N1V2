@@ -78,6 +78,8 @@ DEFAULT_OBSERVABILITY_OTEL_ENDPOINT: str = ""
 DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = ""
 DEFAULT_NOTIFIER_COOLDOWN_SECONDS: int = 60
 DEFAULT_NOTIFIER_ENABLED: bool = False
+DEFAULT_NOTIFIER_MAX_RETRIES: int = 3
+DEFAULT_NOTIFIER_RETRY_BASE_DELAY_SECONDS: float = 1.0
 
 # ---------------------------------------------------------------------------
 # API
@@ -125,7 +127,9 @@ DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS: int = 30
 # Optimizer
 # ---------------------------------------------------------------------------
 DEFAULT_OPTIMIZER_ENABLED: bool = False
-DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 100
+DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 50
+DEFAULT_OPTIMIZER_RANDOM_SEED: int = 42
+DEFAULT_OPTIMIZER_TARGET_METRIC: str = "sharpe_ratio"
 DEFAULT_OPTIMIZER_SEARCH_STRATEGY: str = "random"
 
 # ---------------------------------------------------------------------------

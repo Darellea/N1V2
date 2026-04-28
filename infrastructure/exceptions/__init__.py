@@ -20,6 +20,8 @@ from infrastructure.exceptions.concrete import (
     MLInferenceError,
     MLModelLoadError,
     N1V2Error,
+    NotifierError,
+    OptimizerError,
     OrderError,
     PortfolioError,
     RateLimitError,
@@ -68,6 +70,8 @@ __all__ = [
     "CacheError",
     "EventError",
     "ConfigurationError",
+    "OptimizerError",
+    "NotifierError",
     "PortfolioError",
     # ml
     "MLInferenceError",

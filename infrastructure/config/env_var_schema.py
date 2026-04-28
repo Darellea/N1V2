@@ -70,6 +70,8 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     "N1V2_NOTIFIER_DISCORD_WEBHOOK_URL": ("notifier", "discord_webhook_url"),
     "N1V2_NOTIFIER_COOLDOWN_SECONDS": ("notifier", "cooldown_seconds"),
     "N1V2_NOTIFIER_ENABLED": ("notifier", "enabled"),
+    "N1V2_NOTIFIER_MAX_RETRIES": ("notifier", "max_retries"),
+    "N1V2_NOTIFIER_RETRY_BASE_DELAY_SECONDS": ("notifier", "retry_base_delay_seconds"),
     # ------------------------------------------------------------------
     # API
     # ------------------------------------------------------------------
@@ -100,6 +102,8 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------
     "N1V2_OPTIMIZER_ENABLED": ("optimizer", "enabled"),
     "N1V2_OPTIMIZER_MAX_ITERATIONS": ("optimizer", "max_iterations"),
+    "N1V2_OPTIMIZER_RANDOM_SEED": ("optimizer", "random_seed"),
+    "N1V2_OPTIMIZER_TARGET_METRIC": ("optimizer", "target_metric"),
     "N1V2_OPTIMIZER_SEARCH_STRATEGY": ("optimizer", "search_strategy"),
 }
 

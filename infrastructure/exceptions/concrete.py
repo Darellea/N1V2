@@ -241,6 +241,30 @@ class PortfolioError(InfrastructureError):
 
 
 # -----------------------------------------------------------------------------
+# Optimizer layer
+# -----------------------------------------------------------------------------
+
+
+class OptimizerError(N1V2Error):
+    """Optimizer operation failure — invalid search space, sampling error, etc."""
+
+    error_code: ErrorCode = ErrorCode.OPTIMIZER_ERROR
+    retryable: bool = False
+
+
+# -----------------------------------------------------------------------------
+# Notifier layer
+# -----------------------------------------------------------------------------
+
+
+class NotifierError(N1V2Error):
+    """Notification delivery failure — webhook unreachable, rate-limit, etc."""
+
+    error_code: ErrorCode = ErrorCode.NOTIFIER_ERROR
+    retryable: bool = True
+
+
+# -----------------------------------------------------------------------------
 # ML layer
 # -----------------------------------------------------------------------------
 
