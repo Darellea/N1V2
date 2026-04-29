@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "n1v2"
+name = "N1V2"
 version = "2.0.0"
 requires-python = ">=3.12"
 dependencies = [
@@ -50,7 +50,13 @@ optimize = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "--cov=. --cov-report=term-missing --cov-fail-under=85 -n auto"
+addopts = "--cov=. --cov-report=term-missing --cov-fail-under=85 -n 2"
+markers = [
+    "e2e: end-to-end tests (excluded from default run, included via `pytest -m e2e`)",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:asyncio:",
+]
 
 [tool.mypy]
 strict = true
