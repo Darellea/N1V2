@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from backtest.report import BacktestReport, BacktestReportGenerator, _to_json_safe
+from backtest.simulator import BacktestResult
+from infrastructure.exceptions import BacktestError
+from infrastructure.types import AccountSnapshot
+
+
+@pytest.fixture
+def snapshots():
+    return [
+        AccountSnapshot(
+            balance=Decimal("10000"),
+            equity=Decimal("10000"),
+            used_margin=Decimal("0"),
+            free_margin=Decimal("10000"),
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        ),
+        AccountSnapshot(
+            balance=Decimal("11000"),
+            equity=Decimal("11000"),
+            used_margin=Decimal("0"),
+            free_margin=Decimal("11000"),
+            timestamp=datetime(2024, 1, 2, tzinfo=UTC),
+        ),
+    ]
+
+
+@pytest.fixture
+def result(snapshots):
+    return BacktestResult(
+        snapshots=snapshots,
+        start=datetime(2024, 1, 1, tzinfo=UTC),
+        end=datetime(2024, 1, 2, tzinfo=UTC),
+        symbols=["BTC/USDT"],
+        timeframes=["1h"],
+        total_bars=2,
+    )
+
+
+@pytest.fixture
+def generator(config):
+    return BacktestReportGenerator(config)
+
+
+class TestBacktestReportGenerator:
+    async def test_generate_raises_backtest_error_on_empty_snapshots(self, generator):
+        empty_result = BacktestResult(
+            snapshots=[],
+            start=datetime(2024, 1, 1, tzinfo=UTC),
+            end=datetime(2024, 1, 2, tzinfo=UTC),
+            symbols=["BTC/USDT"],
+            timeframes=["1h"],
+            total_bars=0,
+        )
+
+        with pytest.raises(BacktestError) as exc:
+            await generator.generate(empty_result)
+        assert exc.value.retryable is False
+
+    async def test_total_return_pct_computed_correctly(self, generator, result):
+        report = await generator.generate(result)
+        # (11000 - 10000) / 10000 * 100 = 10.0
+        assert report.total_return_pct == Decimal("10.0")
+
+    async def test_max_drawdown_pct_is_non_negative_decimal(self, generator, result):
+        report = await generator.generate(result)
+        assert isinstance(report.max_drawdown_pct, Decimal)
+        assert report.max_drawdown_pct >= Decimal("0")
+
+    async def test_profit_factor_returns_inf_when_no_losses(self, generator, result):
+        report = await generator.generate(result)
+        assert report.profit_factor == Decimal("Inf")
+
+    async def test_win_rate_returns_zero_when_no_trades(self, generator, result):
+        # Single snapshot -> no deltas -> total_trades = 0
+        single_snap = BacktestResult(
+            snapshots=[
+                AccountSnapshot(
+                    balance=Decimal("10000"),
+                    equity=Decimal("10000"),
+                    used_margin=Decimal("0"),
+                    free_margin=Decimal("10000"),
+                    timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+                ),
+            ],
+            start=datetime(2024, 1, 1, tzinfo=UTC),
+            end=datetime(2024, 1, 1, tzinfo=UTC),
+            symbols=["BTC/USDT"],
+            timeframes=["1h"],
+            total_bars=1,
+        )
+        report = await generator.generate(single_snap)
+        assert report.win_rate == Decimal("0")
+        assert report.total_trades == 0
+
+    async def test_equity_curve_length_matches_snapshot_count(self, generator, result):
+        report = await generator.generate(result)
+        assert len(report.equity_curve) == 2
+
+    async def test_csv_json_html_written_via_asyncio_to_thread(self, generator, result):
+        with patch("backtest.report.asyncio_to_thread_write", new_callable=AsyncMock) as mock_write:
+            report = await generator.generate(result)
+            assert mock_write.call_count == 3
+
+    async def test_json_output_serializes_decimal_as_str(self, generator, result):
+        with patch("backtest.report.asyncio_to_thread_write", new_callable=AsyncMock) as mock_write:
+            report = await generator.generate(result)
+            call_args = mock_write.call_args_list
+            json_call = [c for c in call_args if "backtest_" in str(c.args[0]) and ".json" in str(c.args[0])]
+            assert len(json_call) > 0
+            json_content = json_call[0].args[1]
+            parsed = json.loads(json_content)
+            # Verify no float in JSON output for Decimal fields
+            assert isinstance(parsed["report"]["total_return_pct"], str)
+
+    async def test_backtest_report_created_at_is_utc_aware(self):
+        report = BacktestReport(
+            total_return_pct=Decimal("0"),
+            max_drawdown_pct=Decimal("0"),
+            sharpe_ratio=Decimal("0"),
+            sortino_ratio=Decimal("0"),
+            total_trades=0,
+            win_rate=Decimal("0"),
+            avg_win=Decimal("0"),
+            avg_loss=Decimal("0"),
+            profit_factor=Decimal("0"),
+            equity_curve=[Decimal("10000")],
+        )
+        assert report.created_at.tzinfo is not None
+        assert report.created_at.utcoffset().total_seconds() == 0
+
+    async def test_output_filenames_contain_utc_timestamp(self, generator, result):
+        with patch("backtest.report.asyncio_to_thread_write", new_callable=AsyncMock) as mock_write:
+            report = await generator.generate(result)
+            for call_args in mock_write.call_args_list:
+                path_str = str(call_args.args[0])
+                assert "backtest_" in path_str
+                # Extract timestamp portion and verify it's parseable
+                ts_part = path_str.split("backtest_")[1].split(".")[0]
+                assert len(ts_part) == 15  # YYYYMMDD_HHMMSS
+
+    async def test_to_json_safe_converts_decimal_to_str(self):
+        assert _to_json_safe(Decimal("10.5")) == "10.5"
+        assert isinstance(_to_json_safe(Decimal("10.5")), str)
+
+    async def test_to_json_safe_converts_datetime_to_iso(self):
+        dt = datetime(2024, 1, 1, tzinfo=UTC)
+        assert _to_json_safe(dt) == "2024-01-01T00:00:00+00:00"
+
+    async def test_to_json_safe_converts_path_to_str(self):
+        p = Path("/tmp/test")
+        result = _to_json_safe(p)
+        assert isinstance(result, str)
+        assert "tmp" in result and "test" in result
+
+    async def test_to_json_safe_handles_list_recursively(self):
+        data = [Decimal("1.0"), Decimal("2.0")]
+        result = _to_json_safe(data)
+        assert result == ["1.0", "2.0"]

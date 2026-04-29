@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+
+import pytest
+
+from infrastructure.enums import SignalType
+from infrastructure.events import EVENT_PORTFOLIO_RECONCILIATION_WARNING
+from infrastructure.exceptions import PortfolioError
+from infrastructure.types import ExecutionReport, StopLevels
+from portfolio.snapshot import Position
+from portfolio.tracker import PortfolioTracker
+from tests.factories import ExecutionReportFactory, TradingSignalFactory
+
+
+@pytest.fixture
+def tracker(event_bus, config):
+    from decimal import Decimal
+    import copy
+    cfg = copy.deepcopy(config)
+    cfg.portfolio.initial_cash = Decimal("10000")
+    event_bus.subscribe = AsyncMock()
+    return PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+
+@pytest.fixture
+def tracker_with_client(event_bus, config):
+    from decimal import Decimal
+    import copy
+    cfg = copy.deepcopy(config)
+    cfg.portfolio.initial_cash = Decimal("10000")
+    client = MagicMock()
+    client.fetch_positions.return_value = []
+    event_bus.subscribe = AsyncMock()
+    return PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
+
+
+@pytest.fixture
+def buy_report():
+    return ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+
+
+@pytest.fixture
+def sell_report():
+    return ExecutionReportFactory.build(symbol="BTC/USDT", side="SELL")
+
+
+@pytest.fixture
+def signal():
+    return TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+
+
+@pytest.fixture
+def stops():
+    return StopLevels(stop_loss=Decimal("45000"), take_profit=Decimal("55000"))
+
+
+class TestPortfolioTracker:
+    async def test_open_position_deducts_cost_from_cash(self, tracker, buy_report, signal, stops):
+        initial_cash = Decimal(tracker._cash) if isinstance(tracker._cash, str) else tracker._cash
+        cost = buy_report.filled_price * buy_report.filled_quantity + buy_report.fee
+        await tracker.open_position(buy_report, signal, stops)
+        expected = initial_cash - cost
+        assert Decimal(tracker._cash) == expected
+
+    async def test_open_position_raises_portfolio_error_if_symbol_open(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        with pytest.raises(PortfolioError, match="already open"):
+            await tracker.open_position(buy_report, signal, stops)
+
+    async def test_close_position_computes_realized_pnl_correctly(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        fill_price = Decimal("55000")
+        fee = Decimal("5")
+        realized = await tracker.close_position("BTC/USDT", fill_price, fee)
+        # LONG: (55000 - 50000) * 0.01 - 5 = 50 - 5 = 45
+        assert realized == Decimal("45")
+
+    async def test_close_position_raises_portfolio_error_if_no_position(self, tracker):
+        with pytest.raises(PortfolioError, match="No open position"):
+            await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("0"))
+
+    async def test_update_prices_uses_dataclasses_replace(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        original_pos = tracker._positions["BTC/USDT"]
+
+        await tracker.update_prices({"BTC/USDT": Decimal("52000")})
+        updated_pos = tracker._positions["BTC/USDT"]
+
+        assert updated_pos.current_price == Decimal("52000")
+        # Original position should be unchanged (dataclasses.replace creates new instance)
+        assert original_pos.current_price == Decimal("50000")
+
+    async def test_snapshot_returns_account_snapshot(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        snap = await tracker.snapshot()
+        from infrastructure.types import AccountSnapshot
+        assert isinstance(snap, AccountSnapshot)
+
+    async def test_reconcile_returns_immediately_if_client_is_none(self, tracker):
+        result = await tracker.reconcile()
+        assert result is None
+
+    async def test_reconcile_emits_warning_on_mismatch(self, config, event_bus):
+        from decimal import Decimal
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        client = MagicMock()
+        client.fetch_positions.return_value = []
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
+
+        report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("45000"), take_profit=Decimal("55000"))
+        await tracker.open_position(report, signal, stops)
+
+        await tracker.reconcile()
+
+        warnings = [e for e in event_bus.published if e.name == EVENT_PORTFOLIO_RECONCILIATION_WARNING]
+        assert len(warnings) == 1
+
+    async def test_start_starts_reconciliation_loop(self, tracker):
+        await tracker.start()
+        assert tracker._running is True
+        assert tracker._recon_task is not None
+        await tracker.stop()
+
+    async def test_stop_cancels_loop_cleanly(self, tracker):
+        await tracker.start()
+        await tracker.stop()
+        assert tracker._running is False
+        assert tracker._recon_task is None
+
+    async def test_concurrent_open_positions_do_not_corrupt_cash(self, tracker, stops):
+        async def open_btc():
+            report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+            signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+            await tracker.open_position(report, signal, stops)
+
+        async def open_eth():
+            report = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+            signal = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+            await tracker.open_position(report, signal, stops)
+
+        await asyncio.gather(open_btc(), open_eth())
+
+        btc_cost = Decimal("50000") * Decimal("0.01") + Decimal("10")
+        eth_cost = Decimal("50000") * Decimal("0.01") + Decimal("10")
+        expected_cash = tracker._config.portfolio.initial_cash - btc_cost - eth_cost
+        assert tracker._cash == expected_cash
