@@ -59,7 +59,7 @@ class TestPaperRun:
 
         # Manually emit NewBarEvent for each bar
         for bar in bars:
-            payload = NewBarEvent(symbol="BTC/USDT", timeframe=Timeframe.HOUR_1, bar=bar)
+            payload = NewBarEvent(symbol="BTC/USDT", timeframe=Timeframe.H1, bar=bar)
             event = Event(
                 name=EVENT_NEW_BAR,
                 payload=payload,

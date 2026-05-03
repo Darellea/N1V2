@@ -94,7 +94,7 @@ class MLPredictionFactory:
     @staticmethod
     def build(
         direction: int = 1,
-        confidence: float = 0.8,
+        confidence: float = 0.75,
         regime: str = "trending_up",
     ) -> MLPrediction:
         return MLPrediction(
@@ -176,7 +176,7 @@ class TradingSignalFactory:
     def build(
         symbol: str = "BTC/USDT",
         signal_type: SignalType = SignalType.LONG,
-        confidence: float = 0.8,
+        confidence: float = 0.75,
         include_ml: bool = True,
     ) -> "TradingSignal":
         from infrastructure.signals import TradingSignal

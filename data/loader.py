@@ -175,7 +175,7 @@ class ParquetDataLoader(IHistoricalDataProvider):
         return bars
 
 
-async def _find_parquet(
+def _find_parquet(
     data_root: Path,
     symbol_dir: str,
     timeframe_str: str,
