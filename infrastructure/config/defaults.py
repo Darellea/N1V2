@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 """Safe default constants for the N1V2 configuration system.
 
 This module contains **only** plain Python constants so that it can be imported
@@ -34,13 +36,13 @@ DEFAULT_RISK_MAX_DRAWDOWN_PCT: str = "0.05"
 DEFAULT_RISK_MAX_POSITION_SIZE_PCT: str = "0.02"
 DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK: int = 3
 DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT: str = "0.10"
-DEFAULT_RISK_RISK_PER_TRADE_PCT: str = "0.02"
-DEFAULT_RISK_TARGET_VOLATILITY: str = "0.02"
-DEFAULT_RISK_ATR_MULTIPLIER: str = "2.0"
-DEFAULT_RISK_REWARD_RISK_RATIO: str = "2.0"
-DEFAULT_RISK_FIXED_STOP_PCT: str = "0.02"
-DEFAULT_RISK_MAX_DAILY_LOSS_USDT: str = "1000.00"
-DEFAULT_RISK_MIN_ML_CONFIDENCE: str = "0.6"
+DEFAULT_RISK_RISK_PER_TRADE_PCT: Decimal = Decimal("0.02")
+DEFAULT_RISK_TARGET_VOLATILITY: Decimal = Decimal("0.02")
+DEFAULT_RISK_ATR_MULTIPLIER: Decimal = Decimal("2.0")
+DEFAULT_RISK_REWARD_RISK_RATIO: Decimal = Decimal("2.0")
+DEFAULT_RISK_FIXED_STOP_PCT: Decimal = Decimal("0.02")
+DEFAULT_RISK_MAX_DAILY_LOSS_USDT: Decimal = Decimal("1000.00")
+DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.6")
 
 # ---------------------------------------------------------------------------
 # ML

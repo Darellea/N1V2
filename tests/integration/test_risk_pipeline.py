@@ -59,6 +59,7 @@ def approved_signal() -> TradingSignal:
         symbol="BTC/USDT",
         signal_type=SignalType.LONG,
         confidence=0.8,
+        metadata_override={"stop_price": "49000"},
     )
 
 
@@ -68,9 +69,17 @@ class TestFullRiskCycle:
     async def test_approved_signal_returns_valid_decision(
         self, manager: RiskManager, approved_signal: TradingSignal, bars: list[OHLCV]
     ) -> None:
-        decision = await manager.evaluate(approved_signal, bars)
+        account = AccountSnapshot(
+            balance=Decimal("10000"),
+            equity=Decimal("10000"),
+            used_margin=Decimal("0"),
+            free_margin=Decimal("10000"),
+            timestamp=datetime.now(timezone.utc),
+        )
+        assert isinstance(account.equity, Decimal), f"account.equity type: {type(account.equity)}"
+        decision = await manager.evaluate(approved_signal, account)
         assert decision.approved is True
-        size = await manager.size_position(approved_signal, bars, decision)
+        size = await manager.size_position(approved_signal, account, decision)
         assert isinstance(size, Decimal)
         assert size > Decimal("0")
         stops = await manager.compute_stops(approved_signal, bars)

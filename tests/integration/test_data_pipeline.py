@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -87,14 +87,24 @@ class TestLoaderToCache:
             assert b.timestamp.tzinfo.utcoffset(b.timestamp) == timezone.utc.utcoffset(b.timestamp)
 
     async def test_cache_ttl_expired_returns_none(
-        self, loader: ParquetDataLoader, cache: OHLCVCache, start: datetime, end: datetime, mocker
+        self, loader: ParquetDataLoader, cache: OHLCVCache, start: datetime, end: datetime, config: N1V2Config
     ) -> None:
         bars = await loader.fetch("BTC/USDT", Timeframe.H1, start, end)
         await cache.put("BTC/USDT", Timeframe.H1, bars)
-        # Force TTL expiry by patching time
-        mocker.patch("time.time", return_value=1_000_000_000)
+        # Force TTL expiry by manipulating cache entry timestamp
+        from infrastructure.cache import CacheEntry
+        key = f"BTC/USDT:{Timeframe.H1.value}"
+        ttl = config.cache.ttl_seconds
+        ip_cache = cache._cache  # InProcessCache instance
+        entry = ip_cache._store[key]
+        expired_created_at = datetime.now(timezone.utc) - timedelta(seconds=ttl + 1)
+        ip_cache._store[key] = CacheEntry(
+            value=entry.value,
+            created_at=expired_created_at,
+            ttl_seconds=entry.ttl_seconds
+        )
         expired = await cache.get("BTC/USDT", Timeframe.H1)
-        assert expired is None or len(expired) == 0
+        assert expired is None
 
 
 class TestLoaderToFeed:
@@ -107,7 +117,7 @@ class TestLoaderToFeed:
         received: list = []
         async def callback(bar) -> None:
             received.append(bar)
-        feed.subscribe("BTC/USDT", callback)
+        await feed.subscribe("BTC/USDT", callback)
         for b in bars:
             await feed.push("BTC/USDT", b)
         assert len(received) == 10
@@ -122,7 +132,7 @@ class TestLoaderToFeed:
         received: list = []
         async def callback(bar) -> None:
             received.append(bar)
-        feed.subscribe("BTC/USDT", callback)
+        await feed.subscribe("BTC/USDT", callback)
         for b in bars:
             await feed.push("BTC/USDT", b)
         for r in received:
@@ -139,7 +149,7 @@ class TestLoaderToFeed:
         received: list = []
         async def callback(bar) -> None:
             received.append(bar)
-        feed.subscribe("BTC/USDT", callback)
+        await feed.subscribe("BTC/USDT", callback)
         for b in bars:
             await feed.push("BTC/USDT", b)
         for r in received:

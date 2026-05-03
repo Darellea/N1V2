@@ -178,6 +178,7 @@ class TradingSignalFactory:
         signal_type: SignalType = SignalType.LONG,
         confidence: float = 0.75,
         include_ml: bool = True,
+        metadata_override: dict[str, Any] | None = None,
     ) -> "TradingSignal":
         from infrastructure.signals import TradingSignal
 
@@ -188,6 +189,8 @@ class TradingSignalFactory:
         if include_ml:
             ml = MLPredictionFactory.build(confidence=confidence)
             metadata["ml_prediction"] = ml.to_dict()
+        if metadata_override:
+            metadata.update(metadata_override)
 
         key = TradingSignalFactory._make_idempotency_key(
             strategy_id="strat-001",
