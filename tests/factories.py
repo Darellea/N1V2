@@ -187,7 +187,7 @@ class TradingSignalFactory:
         metadata: dict[str, Any] = {}
         if include_ml:
             ml = MLPredictionFactory.build(confidence=confidence)
-            metadata["ml_prediction"] = ml
+            metadata["ml_prediction"] = ml.to_dict()
 
         key = TradingSignalFactory._make_idempotency_key(
             strategy_id="strat-001",

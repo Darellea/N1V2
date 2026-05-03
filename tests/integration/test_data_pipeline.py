@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 from data.cache import OHLCVCache
@@ -18,37 +17,13 @@ from tests.factories import OHLCVFactory
 
 
 @pytest.fixture()
-def mock_parquet_df() -> pd.DataFrame:
-    """Fixture DataFrame matching ParquetDataLoader output format."""
-    bars = OHLCVFactory.build_sequence(n=10)
-    records = [
-        {
-            "timestamp": b.timestamp,
-            "open": float(b.open),
-            "high": float(b.high),
-            "low": float(b.low),
-            "close": float(b.close),
-            "volume": float(b.volume),
-            "symbol": "BTC/USDT",
-            "exchange": "binance",
-            "timeframe": "1h",
-        }
-        for b in bars
-    ]
-    return pd.DataFrame(records)
-
-
-@pytest.fixture()
 def config() -> N1V2Config:
     return N1V2Config()  # type: ignore[no-untyped-call]
 
 
 @pytest.fixture()
-def loader(mock_parquet_df, mocker, config, tmp_path) -> ParquetDataLoader:
-    """ParquetDataLoader with pd.read_parquet mocked."""
-    data_root = tmp_path / "binance" / "BTCUSDT" / "1h.parquet"
-    data_root.parent.mkdir(parents=True, exist_ok=True)
-    mocker.patch("pandas.read_parquet", return_value=mock_parquet_df)
+def loader(config, tmp_path, fixture_parquet_path) -> ParquetDataLoader:
+    """ParquetDataLoader wired to fixture parquet path."""
     return ParquetDataLoader(data_root=tmp_path, config=config)
 
 

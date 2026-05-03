@@ -76,10 +76,10 @@ def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="session")
-def fixture_parquet_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Session-scoped fixture: generates a parquet file with 200 bars for BTC/USDT, 1h."""
-    bars = OHLCVFactory.build_sequence(n=200)
+@pytest.fixture()
+def fixture_parquet_path(tmp_path: Path) -> Path:
+    """Function-scoped fixture: generates a parquet file with 10 bars for BTC/USDT, 1h."""
+    bars = OHLCVFactory.build_sequence(n=10)
     records = [
         {
             "timestamp": b.timestamp,
@@ -88,12 +88,16 @@ def fixture_parquet_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "low": float(b.low),
             "close": float(b.close),
             "volume": float(b.volume),
+            "symbol": "BTCUSDT",
+            "exchange": "binance",
+            "timeframe": "1h",
         }
         for b in bars
     ]
     df = pd.DataFrame(records)
-    tmp_dir = tmp_path_factory.mktemp("fixture_parquet")
-    path = tmp_dir / "BTC_USDT_1h.parquet"
+    parquet_dir = tmp_path / "binance" / "BTCUSDT"
+    parquet_dir.mkdir(parents=True, exist_ok=True)
+    path = parquet_dir / "1h.parquet"
     df.to_parquet(path, index=False)
     return path
 

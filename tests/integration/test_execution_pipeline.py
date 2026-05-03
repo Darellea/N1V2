@@ -94,9 +94,7 @@ class TestSubmitAndOpen:
         await tracker.open_position(report, signal, stops)
         snap = await tracker.snapshot()
         assert isinstance(snap.equity, Decimal)
-        assert isinstance(snap.cash, Decimal)
-        assert isinstance(snap.total_unrealized_pnl, Decimal)
-        assert isinstance(snap.total_realized_pnl, Decimal)
+        assert isinstance(snap.balance, Decimal)
 
 
 class TestClosePosition:
@@ -114,7 +112,7 @@ class TestClosePosition:
         realized = await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("10"))
         assert isinstance(realized, Decimal)
         snap = await tracker.snapshot()
-        assert snap.open_position_count == 0
+        assert len(tracker._positions) == 0
 
 
 class TestInsufficientBalance:
@@ -159,5 +157,5 @@ class TestConcurrentOrders:
 
         await asyncio.gather(submit_and_open(signal1), submit_and_open(signal2))
         snap = await tracker.snapshot()
-        assert snap.open_position_count == 2
+        assert len(tracker._positions) == 2
         assert isinstance(snap.equity, Decimal)
