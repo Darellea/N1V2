@@ -139,8 +139,8 @@ class ParquetDataLoader(IHistoricalDataProvider):
         df["timestamp"] = df["timestamp"].dt.tz_convert("UTC")
 
         # Filter to [start, end] range, inclusive on both ends.
-        mask = (df["timestamp"] >= pd.Timestamp(start, tz="UTC")) & (
-            df["timestamp"] <= pd.Timestamp(end, tz="UTC")
+        mask = (df["timestamp"] >= pd.Timestamp(start)) & (
+            df["timestamp"] <= pd.Timestamp(end)
         )
         df = df.loc[mask]
 

@@ -30,7 +30,7 @@ class PaperExecutor(BaseExecutor):
 
     def __init__(self, config: N1V2Config) -> None:
         self._config = config
-        self._simulated_balance: Decimal = config.execution.paper_initial_balance
+        self._simulated_balance: Decimal = Decimal(str(config.execution.paper_initial_balance))
         self._lock: asyncio.Lock = asyncio.Lock()
 
     async def submit_order(
@@ -39,7 +39,7 @@ class PaperExecutor(BaseExecutor):
         size: Decimal,
         stops: StopLevels,
     ) -> ExecutionReport:
-        slippage_pct = self._config.execution.paper_slippage_pct
+        slippage_pct = Decimal(str(self._config.execution.paper_slippage_pct))
         entry = signal.current_price
 
         if signal.signal_type is SignalType.LONG:
@@ -47,7 +47,7 @@ class PaperExecutor(BaseExecutor):
         else:
             fill_price = entry * (Decimal("1") - slippage_pct)
 
-        fee_rate = self._config.execution.taker_fee_pct
+        fee_rate = Decimal(str(self._config.execution.taker_fee_pct))
         fee = fill_price * size * fee_rate
 
         async with self._lock:

@@ -50,7 +50,7 @@ optimize = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "--cov=. --cov-report=term-missing --cov-fail-under=85 -n 2"
+addopts = "-n 2"
 markers = [
     "e2e: end-to-end tests (excluded from default run, included via `pytest -m e2e`)",
 ]

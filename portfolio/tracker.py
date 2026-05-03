@@ -44,9 +44,9 @@ class PortfolioTracker:
         self._client = client
 
         self._positions: dict[str, Position] = {}
-        self._cash: Decimal = config.portfolio.initial_cash
+        self._cash: Decimal = Decimal(str(config.portfolio.initial_cash))
         self._realized_pnl: Decimal = Decimal("0")
-        self._peak_equity: Decimal = config.portfolio.initial_cash
+        self._peak_equity: Decimal = Decimal(str(config.portfolio.initial_cash))
         self._last_reconciliation: datetime = datetime.now(UTC)
 
         self._lock = asyncio.Lock()

@@ -62,7 +62,7 @@ class RiskManager(RiskManagerInterface):
                 ml_prediction = {}
 
             confidence = Decimal(str(ml_prediction.get("confidence", "0.0")))
-            if confidence < self._config.risk.min_ml_confidence:
+            if confidence < Decimal(str(self._config.risk.min_ml_confidence)):
                 decision = RiskDecision(
                     approved=False,
                     reason=(

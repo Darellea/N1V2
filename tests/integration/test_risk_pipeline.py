@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
 
 from infrastructure.enums import RegimeLabel, SignalType
 from infrastructure.signals import TradingSignal
-from infrastructure.types import OHLCV, RiskDecision, StopLevels
+from infrastructure.types import AccountSnapshot, OHLCV, RiskDecision, StopLevels
 from infrastructure.config.models import N1V2Config
 from risk.circuit_breaker import CircuitBreaker
 from risk.manager import RiskManager
@@ -69,19 +70,23 @@ class TestFullRiskCycle:
     ) -> None:
         decision = await manager.evaluate(approved_signal, bars)
         assert decision.approved is True
-        assert isinstance(decision.size, Decimal)
-        assert decision.size > Decimal("0")
-        assert isinstance(decision.stops, StopLevels)
-        assert decision.stops.stop_loss > Decimal("0")
-        assert decision.stops.take_profit > Decimal("0")
+        size = await manager.size_position(approved_signal, bars, decision)
+        assert isinstance(size, Decimal)
+        assert size > Decimal("0")
+        stops = await manager.compute_stops(approved_signal, bars)
+        assert isinstance(stops, StopLevels)
+        assert stops.stop_loss > Decimal("0")
+        assert stops.take_profit > Decimal("0")
 
     async def test_all_values_decimal(
         self, manager: RiskManager, approved_signal: TradingSignal, bars: list[OHLCV]
     ) -> None:
         decision = await manager.evaluate(approved_signal, bars)
-        assert isinstance(decision.size, Decimal)
-        assert isinstance(decision.stops.stop_loss, Decimal)
-        assert isinstance(decision.stops.take_profit, Decimal)
+        size = await manager.size_position(approved_signal, bars, decision)
+        assert isinstance(size, Decimal)
+        stops = await manager.compute_stops(approved_signal, bars)
+        assert isinstance(stops.stop_loss, Decimal)
+        assert isinstance(stops.take_profit, Decimal)
 
 
 class TestCircuitBreaker:
@@ -91,9 +96,16 @@ class TestCircuitBreaker:
         self, manager: RiskManager, approved_signal: TradingSignal, bars: list[OHLCV]
     ) -> None:
         # Trip the circuit breaker
+        account = AccountSnapshot(
+            balance=Decimal("10000"),
+            equity=Decimal("10000"),
+            used_margin=Decimal("0"),
+            free_margin=Decimal("10000"),
+            timestamp=datetime.now(timezone.utc),
+        )
         for _ in range(4):
-            manager.circuit_breaker.record_loss(Decimal("100"))
-        decision = await manager.evaluate(approved_signal, bars)
+            await manager._circuit_breaker.record_loss(Decimal("100"), account)
+        decision = await manager.evaluate(approved_signal, account)
         assert decision.approved is False
 
 
@@ -118,9 +130,10 @@ class TestSizerException:
     async def test_sizer_exception_returns_zero(
         self, manager: RiskManager, approved_signal: TradingSignal, bars: list[OHLCV], mocker
     ) -> None:
-        mocker.patch.object(manager.sizer, "size_position", side_effect=ValueError("sizer failed"))
+        mocker.patch.object(manager._sizer, "calculate", side_effect=ValueError("sizer failed"))
         decision = await manager.evaluate(approved_signal, bars)
-        assert decision.size == Decimal("0")
+        size = await manager.size_position(approved_signal, bars, decision)
+        assert size == Decimal("0")
 
 
 class TestStopCalculatorException:
@@ -129,8 +142,8 @@ class TestStopCalculatorException:
     async def test_stop_exception_returns_defaults(
         self, manager: RiskManager, approved_signal: TradingSignal, bars: list[OHLCV], mocker
     ) -> None:
-        mocker.patch.object(manager.stop_calculator, "compute_stops", side_effect=ValueError("stop failed"))
-        decision = await manager.evaluate(approved_signal, bars)
-        assert decision.stops is not None
-        assert isinstance(decision.stops.stop_loss, Decimal)
-        assert isinstance(decision.stops.take_profit, Decimal)
+        mocker.patch.object(manager._stop_calculator, "calculate", side_effect=ValueError("stop failed"))
+        stops = await manager.compute_stops(approved_signal, bars)
+        assert stops is not None
+        assert isinstance(stops.stop_loss, Decimal)
+        assert isinstance(stops.take_profit, Decimal)

@@ -45,8 +45,11 @@ def mock_webhook(mocker):
     """Mock aiohttp.ClientSession.post to return HTTP 200."""
     mock_resp = mocker.AsyncMock()
     mock_resp.status = 200
+    mock_post_cm = mocker.AsyncMock()
+    mock_post_cm.__aenter__.return_value = mock_resp
+    mock_post_cm.__aexit__.return_value = None
     mock_session = mocker.AsyncMock()
-    mock_session.post.return_value.__aenter__.return_value = mock_resp
+    mock_session.post.return_value = mock_post_cm
     mocker.patch("aiohttp.ClientSession", return_value=mock_session)
     return mock_session
 

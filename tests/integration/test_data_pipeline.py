@@ -44,10 +44,12 @@ def config() -> N1V2Config:
 
 
 @pytest.fixture()
-def loader(mock_parquet_df, mocker, config) -> ParquetDataLoader:
+def loader(mock_parquet_df, mocker, config, tmp_path) -> ParquetDataLoader:
     """ParquetDataLoader with pd.read_parquet mocked."""
+    data_root = tmp_path / "binance" / "BTCUSDT" / "1h.parquet"
+    data_root.parent.mkdir(parents=True, exist_ok=True)
     mocker.patch("pandas.read_parquet", return_value=mock_parquet_df)
-    return ParquetDataLoader(data_root=Path("/fake/path"), config=config)
+    return ParquetDataLoader(data_root=tmp_path, config=config)
 
 
 @pytest.fixture()

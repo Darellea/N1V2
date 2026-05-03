@@ -91,17 +91,19 @@ class CircuitBreaker:
         self._reset_daily_if_midnight()
 
         # 1. Daily loss limit
-        if self._daily_loss_usdt >= self._config.risk.max_daily_loss_usdt:
+        max_daily_loss = Decimal(str(self._config.risk.max_daily_loss_usdt))
+        if self._daily_loss_usdt >= max_daily_loss:
             return (True, f"Daily loss limit reached: {self._daily_loss_usdt} USDT")
 
         # 2. Drawdown
         if self._peak_equity is not None and self._peak_equity > Decimal("0"):
             drawdown = (self._peak_equity - account.equity) / self._peak_equity
-            if drawdown >= self._config.risk.max_drawdown_pct:
+            max_drawdown = Decimal(str(self._config.risk.max_drawdown_pct))
+            if drawdown >= max_drawdown:
                 return (
                     True,
                     f"Max drawdown exceeded: {drawdown:.4%} "
-                    f"(limit {self._config.risk.max_drawdown_pct:.4%})",
+                    f"(limit {max_drawdown:.4%})",
                 )
 
         # 3. Loss streak
