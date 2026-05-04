@@ -127,7 +127,7 @@ class TestBotEngine:
     ) -> None:
         engine = self._make_engine(config, event_bus)
         engine._shutdown_event.clear()
-        event_bus.subscribe(
+        await event_bus.subscribe(
             EVENT_BOT_SHUTDOWN_REQUESTED,
             engine._on_shutdown_requested,
         )

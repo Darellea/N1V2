@@ -136,12 +136,7 @@ def health_registry(config: N1V2Config) -> HealthRegistry:
 def structlog_capture() -> Any:
     """Capture structlog output for assertion in tests.
 
-    Yields a context manager.  Use::
-
-        with structlog_capture() as log_captures:
-            ...  # code that logs
-        assert log_captures[0]["event"] == "some_event"
+    Yields a list of log dicts captured during the test.
     """
-    configure_logging(log_level="DEBUG")
     with capture_logs() as cap:
         yield cap

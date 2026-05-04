@@ -23,7 +23,7 @@ class TestEventBus:
         async def handler(event: Event) -> None:
             events.append(event)
 
-        event_bus.subscribe("test.event", handler)
+        await event_bus.subscribe("test.event", handler)
         ev = Event(
             name="test.event",
             payload={"key": "value"},
@@ -44,8 +44,8 @@ class TestEventBus:
         async def handler_b(event: Event) -> None:
             calls.append("b")
 
-        event_bus.subscribe("test.event", handler_a)
-        event_bus.subscribe("test.event", handler_b)
+        await event_bus.subscribe("test.event", handler_a)
+        await event_bus.subscribe("test.event", handler_b)
         ev = Event(
             name="test.event",
             payload=None,

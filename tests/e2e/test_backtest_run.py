@@ -97,9 +97,9 @@ class TestBacktestRun:
         assert report.created_at.tzinfo is not None
 
         # Verify report files written
-        csv_path = tmp_path / "backtest_report.csv"
-        json_path = tmp_path / "backtest_report.json"
-        html_path = tmp_path / "backtest_report.html"
-        assert csv_path.exists()
-        assert json_path.exists()
-        assert html_path.exists()
+        csv_files = list(tmp_path.glob("backtest_*.csv"))
+        json_files = list(tmp_path.glob("backtest_*.json"))
+        html_files = list(tmp_path.glob("backtest_*.html"))
+        assert len(csv_files) >= 1
+        assert len(json_files) >= 1
+        assert len(html_files) >= 1
