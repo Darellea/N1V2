@@ -84,7 +84,12 @@ class TestRiskManager:
         signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
         await manager.evaluate(signal, _account())
         # structlog_capture is a list of log dicts from capture_logs()
-        assert any("strategy_id" in log and "approved" in log for log in structlog_capture)
+        assert any(
+            log.get("event") == "Risk decision"
+            and log.get("strategy_id") is not None
+            and "approved" in log
+            for log in structlog_capture
+        )
 
     async def test_size_position_returns_zero_on_sizer_exception(self) -> None:
         class FailingSizer(PositionSizerProtocol):

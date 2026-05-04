@@ -43,7 +43,7 @@ class TestBacktestRun:
                 "max_signals_per_cycle": 5,
             },
             ml={
-                "data_path": str(fixture_parquet_path.parent),
+                "data_path": str(tmp_path),
                 "model_dir": str(tmp_path / "models"),
             },
             backtest={

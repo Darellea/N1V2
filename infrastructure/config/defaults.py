@@ -33,7 +33,7 @@ DEFAULT_TRADING_MAX_OPEN_POSITIONS: int = 5
 # Risk
 # ---------------------------------------------------------------------------
 DEFAULT_RISK_MAX_DRAWDOWN_PCT: Decimal = Decimal("0.05")
-DEFAULT_RISK_MAX_POSITION_SIZE_PCT: Decimal = Decimal("0.02")
+DEFAULT_RISK_MAX_POSITION_SIZE_PCT: Decimal = Decimal("0.20")
 DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK: int = 3
 DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT: Decimal = Decimal("0.10")
 DEFAULT_RISK_RISK_PER_TRADE_PCT: Decimal = Decimal("0.02")
@@ -77,7 +77,7 @@ DEFAULT_OBSERVABILITY_OTEL_ENDPOINT: str = ""
 # ---------------------------------------------------------------------------
 # Notifier
 # ---------------------------------------------------------------------------
-DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = ""
+DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = "https://discord.com/api/webhooks/1500741435400654939/dnkao4B9hbOzYe0TiealQiskn2nLSMeW18uTF-DMxkj1Y_KNkBSqHhex6py7_lQusOB7"
 DEFAULT_NOTIFIER_COOLDOWN_SECONDS: int = 60
 DEFAULT_NOTIFIER_ENABLED: bool = False
 DEFAULT_NOTIFIER_MAX_RETRIES: int = 3

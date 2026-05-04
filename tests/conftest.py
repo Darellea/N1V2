@@ -30,7 +30,7 @@ class FakeEventBus:
         self.published: list[Event] = []
         self._handlers: dict[str, list[Callable[[Event], Awaitable[None]]]] = {}
 
-    def subscribe(
+    async def subscribe(
         self,
         event_name: str,
         handler: Callable[[Event], Awaitable[None]],

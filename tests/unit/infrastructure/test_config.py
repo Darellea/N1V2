@@ -1,5 +1,6 @@
 from __future__ import annotations
 import pytest
+from decimal import Decimal
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
@@ -14,7 +15,7 @@ class TestN1V2Config:
 
     def test_risk_config_max_drawdown_pct_default(self) -> None:
         config = N1V2Config()
-        assert config.risk.max_drawdown_pct == "0.05"
+        assert config.risk.max_drawdown_pct == Decimal("0.05")
 
     def test_ml_config_max_inference_ms_default(self) -> None:
         config = N1V2Config()

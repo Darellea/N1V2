@@ -69,4 +69,7 @@ class TestMLConfidenceFilter:
         filter = MLConfidenceFilter(min_confidence=Decimal("0.5"), config=config)
         signal = TradingSignalFactory.build(confidence=0.1, signal_type=SignalType.LONG)
         filter.filter([signal])
-        assert any(c.get("event") == "signal_dropped" for c in structlog_capture)
+        assert any(
+            c.get("event") == "signal_dropped" and c.get("confidence") is not None
+            for c in structlog_capture
+        )
