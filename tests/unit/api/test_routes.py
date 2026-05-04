@@ -53,7 +53,6 @@ def app_state(mock_bot_engine, mock_portfolio_tracker):
 @pytest.fixture
 def client(app, app_state):
     app.dependency_overrides.clear()
-    app.dependency_overrides[lambda r: None] = lambda: app_state
 
     # Override the _get_app_state dependency
     from api.routes import _get_app_state
@@ -129,7 +128,7 @@ class TestSignalsEndpoint:
         assert "signals" in data
         assert "count" in data
 
-    async def test_signals_count_matches_buffer_contents(self, client, app_state):
+    async def test_signals_count_matches_buffer_contents(self, client, app_state, app):
         app_state.signal_buffer.append({
             "signal_id": "sig-001",
             "symbol": "BTC/USDT",
@@ -141,12 +140,14 @@ class TestSignalsEndpoint:
 
         from api.routes import _get_app_state
 
-        client.app.dependency_overrides[_get_app_state] = lambda: app_state
-
-        response = await client.get("/signals")
-        data = response.json()
-        assert data["count"] == 1
-        assert len(data["signals"]) == 1
+        try:
+            app.dependency_overrides[_get_app_state] = lambda: app_state
+            response = await client.get("/signals")
+            data = response.json()
+            assert data["count"] == 1
+            assert len(data["signals"]) == 1
+        finally:
+            app.dependency_overrides.clear()
 
 
 class TestPerformanceEndpoint:
