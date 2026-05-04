@@ -282,7 +282,24 @@ class StrategyConfig(BaseModel):
     symbols: list[str] = DEFAULT_TRADING_SYMBOLS
     timeframes: list[Timeframe] = Field(
         default_factory=lambda: [DEFAULT_TRADING_TIMEFRAME],
+        validate_default=True,
     )
+
+    @field_validator("timeframes", mode="before")
+    @classmethod
+    def coerce_timeframes(cls, v: object) -> list[Timeframe]:
+        if not isinstance(v, list):
+            raise ValueError(f"timeframes must be a list, got {type(v)}")
+        result: list[Timeframe] = []
+        for item in v:
+            if isinstance(item, Timeframe):
+                result.append(item)
+            elif isinstance(item, str):
+                result.append(Timeframe(item))
+            else:
+                raise ValueError(f"Cannot coerce {type(item)} to Timeframe")
+        return result
+
     max_signals_per_cycle: int = 10
 
 
