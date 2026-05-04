@@ -5,6 +5,7 @@ from decimal import Decimal
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
 from infrastructure.exceptions import ConfigError
+from infrastructure.config.loader import load_config
 
 
 class TestN1V2Config:
@@ -41,3 +42,15 @@ class TestN1V2Config:
         )
         with pytest.raises(ConfigError, match="api_key"):
             config.validate_for_mode(TradingMode.LIVE)
+
+    def test_load_config_reads_dotenv_file(self, tmp_path, monkeypatch) -> None:
+        """Verify load_config() reads .env file via python-dotenv."""
+        # Write temporary .env file with notifier enabled
+        env_content = "N1V2_NOTIFIER_ENABLED=true\n"
+        env_file = tmp_path / ".env"
+        env_file.write_text(env_content)
+        # Change working directory to tmp_path so load_dotenv finds the temp .env
+        monkeypatch.chdir(tmp_path)
+        # Load config (no explicit config path, no mode)
+        config = load_config()
+        assert config.notifier.enabled is True

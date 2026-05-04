@@ -18,6 +18,7 @@ import os
 import warnings
 from pathlib import Path
 from typing import Any
+from dotenv import load_dotenv
 
 from infrastructure.config.env_var_schema import parse_env_overrides
 from infrastructure.config.models import N1V2Config
@@ -94,6 +95,7 @@ def load_config(
         ConfigError: On JSON parse failure, missing explicit file, or
             Pydantic / mode validation failure.
     """
+    load_dotenv(override=False)
     merged: dict[str, Any] = {}
 
     # 1. Lowest priority: config/default.json
