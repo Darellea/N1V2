@@ -165,6 +165,8 @@ class BotEngine:
 
     async def stop(self) -> None:
         """Request a graceful shutdown — finishes current cycle then stops."""
+        if self._shutdown_event.is_set():
+            return
         self._shutdown_event.set()
         logger.info("bot_stop_requested")
 

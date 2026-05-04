@@ -47,6 +47,7 @@ def app_state(mock_bot_engine, mock_portfolio_tracker):
         health_registry=HealthRegistry(),
         bot_engine=mock_bot_engine,
         signal_buffer=deque(maxlen=100),
+        start_time=datetime.now(UTC),
     )
 
 

@@ -84,6 +84,7 @@ def create_app(
             health_registry=health_registry,
             bot_engine=bot_engine,
             signal_buffer=signal_buffer,
+            start_time=datetime.now(UTC),
         )
 
         event_bus.subscribe(EVENT_TRADE_EXECUTED, _on_trade_executed)

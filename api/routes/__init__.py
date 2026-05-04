@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Request
 import structlog
 
 from core.bot_engine import BotEngine
-from infrastructure.observability.health import HealthRegistry, get_health_registry
+from infrastructure.observability.health import HealthRegistry
 from portfolio.tracker import PortfolioTracker
 
 logger = structlog.get_logger(__name__)
@@ -39,6 +39,7 @@ class AppState:
     portfolio_tracker: PortfolioTracker
     health_registry: HealthRegistry
     bot_engine: BotEngine
+    start_time: datetime
     signal_buffer: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=100))
 
 # ---------------------------------------------------------------------------
@@ -132,20 +133,22 @@ def _get_app_state(request: Request) -> AppState:
 # ---------------------------------------------------------------------------
 
 @router.get("/health", response_model=HealthResponse)
-async def health() -> HealthResponse:
+async def health(
+    app_state: AppState = Depends(_get_app_state),
+) -> HealthResponse:
     """Simple liveness check."""
-    registry = get_health_registry()
-    status, _ = registry.liveness()
+    status, _ = app_state.health_registry.liveness()
     return HealthResponse(
         status=status.value,
         timestamp=datetime.now(UTC),
     )
 
 @router.get("/ready", response_model=ReadyResponse)
-async def ready() -> ReadyResponse:
+async def ready(
+    app_state: AppState = Depends(_get_app_state),
+) -> ReadyResponse:
     """Readiness probe — checks all component health statuses."""
-    registry = get_health_registry()
-    overall, components = registry.readiness()
+    overall, components = app_state.health_registry.readiness()
     is_ready = overall.value == "healthy"
     return ReadyResponse(
         ready=is_ready,
@@ -163,7 +166,7 @@ async def status(
     strategies = [s.strategy_id for s in engine._strategies]  # type: ignore[union-attr]
     return StatusResponse(
         mode=engine._mode.value,  # type: ignore[union-attr]
-        uptime_seconds=0.0,
+        uptime_seconds=(datetime.now(UTC) - app_state.start_time).total_seconds(),
         active_strategies=strategies,
         timestamp=datetime.now(UTC),
     )

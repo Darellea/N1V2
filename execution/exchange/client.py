@@ -248,12 +248,11 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             (ccxt_order.get("timestamp", 0) or 0) / 1000,
             tz=UTC,
         )
-        # Fetch order doesn't have signal context — use empty string for side
         return ExecutionReport(
             order_id=order_id,
             signal_idempotency_key="",
             symbol=symbol,
-            side="",
+            side=(ccxt_order.get("side") or "").upper(),
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
@@ -390,12 +389,11 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             (ccxt_order.get("timestamp", 0) or 0) / 1000,
             tz=UTC,
         )
-        # Fetch order doesn't have signal context — use empty string for side
         return ExecutionReport(
             order_id=order_id,
             signal_idempotency_key="",
             symbol=symbol,
-            side="",
+            side=(ccxt_order.get("side") or "").upper(),
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,

@@ -45,7 +45,7 @@
   },
   "notifications": {
     "discord": {
-      "enabled": false
+      "enabled": true
     }
   }
 }
