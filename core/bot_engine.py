@@ -179,7 +179,8 @@ class BotEngine:
         """
         bar_queue: asyncio.Queue[list[OHLCV]] = asyncio.Queue()
 
-        async def _on_new_bar(bars: list[OHLCV]) -> None:
+        async def _on_new_bar(event: Event) -> None:
+            bars: list[OHLCV] = event.payload["bars"]
             await bar_queue.put(bars)
 
         await self._event_bus.subscribe(EVENT_NEW_BAR, _on_new_bar)
