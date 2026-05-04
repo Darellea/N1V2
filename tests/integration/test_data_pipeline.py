@@ -115,11 +115,11 @@ class TestLoaderToFeed:
     ) -> None:
         bars = await loader.fetch("BTC/USDT", Timeframe.H1, start, end)
         received: list = []
-        async def callback(bar) -> None:
-            received.append(bar)
-        await feed.subscribe("BTC/USDT", callback)
+        async def callback(bar_list) -> None:
+            received.extend(bar_list)
+        await feed.subscribe("BTC/USDT", Timeframe.H1, callback)
         for b in bars:
-            await feed.push("BTC/USDT", b)
+            await feed.push([b])
         assert len(received) == 10
         for orig, recv in zip(bars, received):
             assert orig.timestamp == recv.timestamp
@@ -130,11 +130,11 @@ class TestLoaderToFeed:
     ) -> None:
         bars = await loader.fetch("BTC/USDT", Timeframe.H1, start, end)
         received: list = []
-        async def callback(bar) -> None:
-            received.append(bar)
-        await feed.subscribe("BTC/USDT", callback)
+        async def callback(bar_list) -> None:
+            received.extend(bar_list)
+        await feed.subscribe("BTC/USDT", Timeframe.H1, callback)
         for b in bars:
-            await feed.push("BTC/USDT", b)
+            await feed.push([b])
         for r in received:
             assert isinstance(r.open, Decimal)
             assert isinstance(r.high, Decimal)
@@ -147,10 +147,10 @@ class TestLoaderToFeed:
     ) -> None:
         bars = await loader.fetch("BTC/USDT", Timeframe.H1, start, end)
         received: list = []
-        async def callback(bar) -> None:
-            received.append(bar)
-        await feed.subscribe("BTC/USDT", callback)
+        async def callback(bar_list) -> None:
+            received.extend(bar_list)
+        await feed.subscribe("BTC/USDT", Timeframe.H1, callback)
         for b in bars:
-            await feed.push("BTC/USDT", b)
+            await feed.push([b])
         for r in received:
             assert r.timestamp.tzinfo is not None

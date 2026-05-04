@@ -59,7 +59,7 @@ def approved_signal() -> TradingSignal:
         symbol="BTC/USDT",
         signal_type=SignalType.LONG,
         confidence=0.8,
-        metadata_override={"stop_price": "49000"},
+        metadata={"stop_price": "49000"},
     )
 
 

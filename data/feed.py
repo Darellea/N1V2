@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import asyncio
-from typing import Awaitable, Dict, List
+from typing import Awaitable, Dict, List, Tuple
 
 import structlog
 
@@ -24,63 +24,79 @@ class LiveDataFeed(ILiveDataProvider):
     """
 
     def __init__(self) -> None:
-        self._subscriptions: Dict[str, Callable[[OHLCV], Awaitable[None]]] = {}
+        self._subscriptions: Dict[Tuple[str, Timeframe], Callable[[List[OHLCV]], Awaitable[None]]] = {}
         self._lock = asyncio.Lock()
 
     async def subscribe(
         self,
         symbol: str,
-        callback: Callable[[OHLCV], Awaitable[None]],
+        timeframe: Timeframe,
+        callback: Callable[[List[OHLCV]], Awaitable[None]],
     ) -> None:
-        """Register *callback* for *symbol*.
+        """Register *callback* for *symbol* / *timeframe*.
 
         Raises:
-            DataFetchError: If *symbol* is already subscribed.
+            DataFetchError: If *symbol* / *timeframe* is already subscribed.
         """
         async with self._lock:
-            if symbol in self._subscriptions:
+            key = (symbol, timeframe)
+            if key in self._subscriptions:
                 raise DataFetchError(
-                    f"Symbol {symbol} is already subscribed",
+                    f"Symbol {symbol} / timeframe {timeframe} is already subscribed",
                     retryable=False,
                 )
-            self._subscriptions[symbol] = callback
+            self._subscriptions[key] = callback
             logger.info(
                 "live_data_subscribed",
                 symbol=symbol,
+                timeframe=timeframe.value,
             )
 
     async def unsubscribe(self, symbol: str) -> None:
-        """Remove the subscription for *symbol*.
+        """Remove the subscription for *symbol* (all timeframes).
 
-        Logs a warning if *symbol* is not subscribed; does not raise.
+        Logs a warning if *symbol* has no subscriptions; does not raise.
         """
         async with self._lock:
-            if symbol not in self._subscriptions:
+            # Find all keys matching (symbol, *)
+            to_remove = [
+                key for key in self._subscriptions if key[0] == symbol
+            ]
+            if not to_remove:
                 logger.warning(
                     "live_data_unsubscribe_not_found",
                     symbol=symbol,
                 )
                 return
-            del self._subscriptions[symbol]
+            for key in to_remove:
+                del self._subscriptions[key]
             logger.info(
                 "live_data_unsubscribed",
                 symbol=symbol,
+                timeframe_count=len(to_remove),
             )
 
-    async def push(self, symbol: str, bar: OHLCV) -> None:
-        """Deliver *bar* to the callback registered for *symbol*.
+    async def push(self, bars: List[OHLCV]) -> None:
+        """Deliver *bars* to callbacks registered for each bar's symbol/timeframe.
 
-        If *symbol* has no subscription it is silently skipped.
+        Bars are grouped by (symbol, timeframe); unsubscribed pairs are skipped.
         """
-        # Snapshot callback under lock, invoke outside lock
-        async with self._lock:
-            callback = self._subscriptions.get(symbol)
-        if callback is not None:
-            try:
-                await callback(bar)
-            except Exception:
-                logger.exception(
-                    "live_data_callback_failed",
-                    symbol=symbol,
-                    bar_count=1,
-                )
+        # Group bars by (symbol, timeframe)
+        groups: Dict[Tuple[str, Timeframe], List[OHLCV]] = {}
+        for bar in bars:
+            key = (bar.symbol, bar.timeframe)
+            groups.setdefault(key, []).append(bar)
+        # Process each group: snapshot callback under lock, invoke outside lock
+        for (symbol, timeframe), group_bars in groups.items():
+            async with self._lock:
+                callback = self._subscriptions.get((symbol, timeframe))
+            if callback is not None:
+                try:
+                    await callback(group_bars)
+                except Exception:
+                    logger.exception(
+                        "live_data_callback_failed",
+                        symbol=symbol,
+                        timeframe=timeframe.value,
+                        bar_count=len(group_bars),
+                    )

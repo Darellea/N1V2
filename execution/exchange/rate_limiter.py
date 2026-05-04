@@ -8,6 +8,7 @@ refill and an ``asyncio``-friendly acquire interface.
 """
 
 import asyncio
+import time
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.exceptions import RateLimitError
@@ -22,7 +23,7 @@ class _Bucket:
         self.capacity: float = float(rate)
         self.refill_rate: float = float(rate)  # tokens/second
         self.tokens: float = self.capacity
-        self.last_refill: float = asyncio.get_event_loop().time()
+        self.last_refill: float = time.monotonic()
 
     def _refill(self, now: float) -> None:
         """Add tokens accrued since the last refill."""
@@ -66,10 +67,10 @@ class RateLimiter:
         await self._acquire(self._read_bucket, "read")
 
     async def _acquire(self, bucket: _Bucket, bucket_name: str) -> None:
-        deadline = asyncio.get_event_loop().time() + self._timeout
+        deadline = time.monotonic() + self._timeout
 
         while True:
-            now = asyncio.get_event_loop().time()
+            now = time.monotonic()
             if now >= deadline:
                 raise RateLimitError(
                     f"Rate limit timeout exceeded for {bucket_name} bucket",

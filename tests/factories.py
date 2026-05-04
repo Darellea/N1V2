@@ -178,19 +178,24 @@ class TradingSignalFactory:
         signal_type: SignalType = SignalType.LONG,
         confidence: float = 0.75,
         include_ml: bool = True,
-        metadata_override: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> "TradingSignal":
         from infrastructure.signals import TradingSignal
 
         bar_ts = datetime(2024, 1, 1, tzinfo=timezone.utc)
         created_ts = datetime(2024, 1, 1, 0, 0, 1, tzinfo=timezone.utc)
 
-        metadata: dict[str, Any] = {}
+        default_metadata: dict[str, Any] = {}
         if include_ml:
             ml = MLPredictionFactory.build(confidence=confidence)
-            metadata["ml_prediction"] = ml.to_dict()
-        if metadata_override:
-            metadata.update(metadata_override)
+            default_metadata["ml_prediction"] = ml.to_dict()
+        if metadata is not None:
+            # Merge caller metadata with defaults; caller's keys override
+            merged = default_metadata.copy()
+            merged.update(metadata)
+            metadata = merged
+        else:
+            metadata = default_metadata
 
         key = TradingSignalFactory._make_idempotency_key(
             strategy_id="strat-001",

@@ -83,8 +83,8 @@ class TestRiskManager:
     async def test_evaluate_logs_structured_event(self, manager: RiskManager, structlog_capture: list) -> None:
         signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
         await manager.evaluate(signal, _account())
-        logs = [str(c) for c in structlog_capture]
-        assert any("strategy_id" in log and "approved" in log for log in logs)
+        # structlog_capture is a list of log dicts from capture_logs()
+        assert any("strategy_id" in log and "approved" in log for log in structlog_capture)
 
     async def test_size_position_returns_zero_on_sizer_exception(self) -> None:
         class FailingSizer(PositionSizerProtocol):

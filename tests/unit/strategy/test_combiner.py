@@ -43,7 +43,7 @@ class TestSignalCombiner:
         ]
         result = combiner.combine(signals)
         confidences = [
-            Decimal(str(s.metadata["ml_prediction"].confidence))
+            Decimal(str(s.metadata["ml_prediction"]["confidence"]))
             for s in result
         ]
         assert confidences == sorted(confidences, reverse=True)

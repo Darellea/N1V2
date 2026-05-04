@@ -38,11 +38,11 @@ class NotificationDispatcher:
         self._config = config
 
     async def start(self) -> None:
-        self._event_bus.subscribe(EVENT_TRADE_EXECUTED, self._on_trade_executed)
-        self._event_bus.subscribe(EVENT_COMPONENT_FAILED, self._on_component_failed)
-        self._event_bus.subscribe(EVENT_BOT_SHUTDOWN, self._on_bot_shutdown)
-        self._event_bus.subscribe(EVENT_BOT_SHUTDOWN_REQUESTED, self._on_shutdown_requested)
-        self._event_bus.subscribe(EVENT_COMPONENT_UNHEALTHY, self._on_component_unhealthy)
+        await self._event_bus.subscribe(EVENT_TRADE_EXECUTED, self._on_trade_executed)
+        await self._event_bus.subscribe(EVENT_COMPONENT_FAILED, self._on_component_failed)
+        await self._event_bus.subscribe(EVENT_BOT_SHUTDOWN, self._on_bot_shutdown)
+        await self._event_bus.subscribe(EVENT_BOT_SHUTDOWN_REQUESTED, self._on_shutdown_requested)
+        await self._event_bus.subscribe(EVENT_COMPONENT_UNHEALTHY, self._on_component_unhealthy)
 
     async def stop(self) -> None:
         await self._notifier.close()
