@@ -10,7 +10,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType
 from infrastructure.exceptions import RiskCalculationError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, RiskDecision, StopLevels
+from infrastructure.types import AccountSnapshot, CircuitBreakerResult, RiskDecision, StopLevels
 from risk.circuit_breaker import CircuitBreaker
 from risk.interfaces import PositionSizerProtocol, StopCalculatorProtocol
 from risk.manager import RiskManager
@@ -38,8 +38,8 @@ class MockStopCalc(StopCalculatorProtocol):
 
 
 class MockCircuitBreaker:
-    async def check(self, account: AccountSnapshot) -> tuple[bool, str]:
-        return (False, "")
+    async def check(self, account: AccountSnapshot) -> CircuitBreakerResult:
+        return CircuitBreakerResult(tripped=False, reason="", size_multiplier=Decimal("1.0"))
 
     async def record_loss(self, amount: Decimal, account: AccountSnapshot) -> None:
         pass
@@ -56,7 +56,7 @@ def manager() -> RiskManager:
 class TestRiskManager:
     async def test_evaluate_returns_not_approved_when_circuit_breaker_tripped(self) -> None:
         cb = MockCircuitBreaker()
-        cb.check = AsyncMock(return_value=(True, "Circuit open"))  # type: ignore[assignment]
+        cb.check = AsyncMock(return_value=CircuitBreakerResult(tripped=True, reason="Circuit open", size_multiplier=Decimal("0")))  # type: ignore[assignment]
         mgr = RiskManager(MockSizer(), MockStopCalc(), cb, N1V2Config())
         signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
         decision = await mgr.evaluate(signal, _account())
@@ -156,6 +156,8 @@ class TestRiskManager:
         decision = await manager.evaluate(signal, _account())
         assert decision.approved is True
         assert decision.reason == "All risk checks passed"
+        # size_multiplier = 1.0, so max_position_size = max_position_size_pct * 1.0
+        assert decision.max_position_size == N1V2Config().risk.max_position_size_pct
 
     async def test_evaluate_logs_structured_event(self, manager: RiskManager, structlog_capture: list) -> None:
         signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
@@ -315,3 +317,33 @@ class TestRiskManager:
         decision = await mgr.evaluate(signal, acct, stops=stops)
         assert decision.approved is True
         assert decision.reward_risk_ratio == Decimal("2.0")
+
+    # ------------------------------------------------------------------
+    # Phase D — circuit breaker size multiplier tests
+    # ------------------------------------------------------------------
+
+    async def test_evaluate_applies_size_multiplier_from_circuit_breaker(self) -> None:
+        """drawdown at 60% of threshold -> size_multiplier=0.5 -> max_position_size = max_position_size_pct * 0.5."""
+        cb = MockCircuitBreaker()
+        cb.check = AsyncMock(return_value=CircuitBreakerResult(tripped=False, reason="Reduced size (50% drawdown threshold)", size_multiplier=Decimal("0.5")))  # type: ignore[assignment]
+        mgr = RiskManager(MockSizer(), MockStopCalc(), cb, N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is True
+        expected = N1V2Config().risk.max_position_size_pct * Decimal("0.5")
+        assert decision.max_position_size == expected
+
+    async def test_evaluate_fully_rejects_when_circuit_breaker_tripped(self) -> None:
+        cb = MockCircuitBreaker()
+        cb.check = AsyncMock(return_value=CircuitBreakerResult(tripped=True, reason="Max drawdown reached", size_multiplier=Decimal("0")))  # type: ignore[assignment]
+        mgr = RiskManager(MockSizer(), MockStopCalc(), cb, N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        decision = await mgr.evaluate(signal, _account())
+        assert decision.approved is False
+        assert decision.max_position_size == Decimal("0")

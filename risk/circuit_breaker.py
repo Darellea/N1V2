@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.types import AccountSnapshot
+from infrastructure.types import AccountSnapshot, CircuitBreakerResult
 
 logger = __import__("structlog").get_logger()
 
@@ -32,15 +32,16 @@ class CircuitBreaker:
     async def check(
         self,
         account: AccountSnapshot,
-    ) -> tuple[bool, str]:
+    ) -> CircuitBreakerResult:
         """Evaluate all trip conditions.
 
         Returns:
-            A ``(is_tripped, reason)`` pair.  ``(False, "")`` when healthy.
+            A ``CircuitBreakerResult`` with graduated size multiplier.
+            ``tripped=False`` with ``size_multiplier=1.0`` when healthy.
         """
         async with self._lock:
-            reason = await self._check_all(account)
-        return reason
+            result = await self._check_all(account)
+        return result
 
     async def record_loss(
         self,
@@ -85,33 +86,61 @@ class CircuitBreaker:
     async def _check_all(
         self,
         account: AccountSnapshot,
-    ) -> tuple[bool, str]:
-        """Run all three checks in priority order.  Returns ``(True, reason)``
-        on first trip, or ``(False, "")`` if all clear."""
+    ) -> CircuitBreakerResult:
+        """Run all three checks in priority order.
+
+        Returns:
+            A ``CircuitBreakerResult`` with graduated size reduction.
+        """
         self._reset_daily_if_midnight()
 
-        # 1. Daily loss limit
+        # 1. Daily loss limit — hard trip
         max_daily_loss = Decimal(str(self._config.risk.max_daily_loss_usdt))
         if self._daily_loss_usdt >= max_daily_loss:
-            return (True, f"Daily loss limit reached: {self._daily_loss_usdt} USDT")
-
-        # 2. Drawdown
-        if self._peak_equity is not None and self._peak_equity > Decimal("0"):
-            drawdown = (self._peak_equity - account.equity) / self._peak_equity
-            max_drawdown = Decimal(str(self._config.risk.max_drawdown_pct))
-            if drawdown >= max_drawdown:
-                return (
-                    True,
-                    f"Max drawdown exceeded: {drawdown:.4%} "
-                    f"(limit {max_drawdown:.4%})",
-                )
-
-        # 3. Loss streak
-        if self._consecutive_losses >= self._config.risk.max_consecutive_losses:
-            return (
-                True,
-                f"Max consecutive losses exceeded: {self._consecutive_losses} "
-                f"(limit {self._config.risk.max_consecutive_losses})",
+            return CircuitBreakerResult(
+                tripped=True,
+                reason=f"Daily loss limit reached: {self._daily_loss_usdt} USDT",
+                size_multiplier=Decimal("0"),
             )
 
-        return (False, "")
+        # 2. Drawdown — graduated response
+        if self._peak_equity is not None and self._peak_equity > Decimal("0"):
+            max_drawdown = Decimal(str(self._config.risk.max_drawdown_pct))
+            drawdown = (self._peak_equity - account.equity) / self._peak_equity
+            drawdown_ratio = drawdown / max_drawdown if max_drawdown > Decimal("0") else Decimal("0")
+            if drawdown_ratio >= Decimal("1.0"):
+                return CircuitBreakerResult(
+                    tripped=True,
+                    reason=f"Max drawdown exceeded: {drawdown:.4%} (limit {max_drawdown:.4%})",
+                    size_multiplier=Decimal("0"),
+                )
+            elif drawdown_ratio >= Decimal("0.75"):
+                return CircuitBreakerResult(
+                    tripped=False,
+                    reason="Defensive mode (75% drawdown threshold)",
+                    size_multiplier=Decimal("0.25"),
+                )
+            elif drawdown_ratio >= Decimal("0.50"):
+                return CircuitBreakerResult(
+                    tripped=False,
+                    reason="Reduced size (50% drawdown threshold)",
+                    size_multiplier=Decimal("0.5"),
+                )
+
+        # 3. Loss streak — hard trip
+        if self._consecutive_losses >= self._config.risk.max_consecutive_losses:
+            return CircuitBreakerResult(
+                tripped=True,
+                reason=(
+                    f"Max consecutive losses exceeded: {self._consecutive_losses} "
+                    f"(limit {self._config.risk.max_consecutive_losses})"
+                ),
+                size_multiplier=Decimal("0"),
+            )
+
+        # All clear
+        return CircuitBreakerResult(
+            tripped=False,
+            reason="",
+            size_multiplier=Decimal("1.0"),
+        )

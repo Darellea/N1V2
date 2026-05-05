@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.types import AccountSnapshot
+from infrastructure.types import AccountSnapshot, CircuitBreakerResult
 from risk.circuit_breaker import CircuitBreaker
 
 
@@ -27,41 +27,46 @@ class TestCircuitBreaker:
     def cb(self) -> CircuitBreaker:
         return CircuitBreaker(N1V2Config())
 
-    async def test_fresh_instance_returns_false(self, cb: CircuitBreaker) -> None:
-        tripped, reason = await cb.check(_account())
-        assert tripped is False
-        assert reason == ""
+    async def test_fresh_instance_returns_healthy(self, cb: CircuitBreaker) -> None:
+        result = await cb.check(_account())
+        assert result.tripped is False
+        assert result.reason == ""
+        assert result.size_multiplier == Decimal("1.0")
 
     async def test_daily_loss_limit_exceeded(self, cb: CircuitBreaker) -> None:
         cfg = N1V2Config()
         await cb.record_loss(cfg.risk.max_daily_loss_usdt + Decimal("1"), _account())
-        tripped, reason = await cb.check(_account())
-        assert tripped is True
-        assert "Daily loss" in reason
+        result = await cb.check(_account())
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
+        assert "Daily loss" in result.reason
 
     async def test_drawdown_limit_exceeded(self, cb: CircuitBreaker) -> None:
         # Record a win to set peak equity
         await cb.record_win(_account(Decimal("20000")))
-        # Now check with lower equity
-        tripped, reason = await cb.check(_account(Decimal("10000")))
-        assert tripped is True
-        assert "drawdown" in reason.lower()
+        # Now check with lower equity — 50% drawdown = full trip
+        result = await cb.check(_account(Decimal("10000")))
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
+        assert "drawdown" in result.reason.lower()
 
     async def test_loss_streak_exceeded(self, cb: CircuitBreaker) -> None:
         cfg = N1V2Config()
         for _ in range(cfg.risk.max_consecutive_losses):
             await cb.record_loss(Decimal("100"), _account())
-        tripped, reason = await cb.check(_account())
-        assert tripped is True
-        assert "consecutive" in reason.lower()
+        result = await cb.check(_account())
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
+        assert "consecutive" in result.reason.lower()
 
     async def test_priority_daily_loss_before_drawdown(self, cb: CircuitBreaker) -> None:
         cfg = N1V2Config()
         # Trigger both daily loss and drawdown
         await cb.record_win(_account(Decimal("20000")))
         await cb.record_loss(cfg.risk.max_daily_loss_usdt + Decimal("1"), _account(Decimal("10000")))
-        tripped, reason = await cb.check(_account(Decimal("10000")))
-        assert "Daily loss" in reason
+        result = await cb.check(_account(Decimal("10000")))
+        assert "Daily loss" in result.reason
+        assert result.size_multiplier == Decimal("0")
 
     async def test_record_win_resets_consecutive_losses(self, cb: CircuitBreaker) -> None:
         await cb.record_loss(Decimal("100"), _account())
@@ -70,39 +75,113 @@ class TestCircuitBreaker:
         cfg = N1V2Config()
         for _ in range(cfg.risk.max_consecutive_losses - 1):
             await cb.record_loss(Decimal("100"), _account())
-        tripped, reason = await cb.check(_account())
-        assert tripped is False
+        result = await cb.check(_account())
+        assert result.tripped is False
+        assert result.size_multiplier == Decimal("1.0")
 
     async def test_record_win_updates_peak_equity(self, cb: CircuitBreaker) -> None:
         await cb.record_win(_account(Decimal("20000")))
         await cb.record_win(_account(Decimal("30000")))
         # Drawdown check: 30000 -> 10000 should trip
-        tripped, reason = await cb.check(_account(Decimal("10000")))
-        assert tripped is True
+        result = await cb.check(_account(Decimal("10000")))
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
 
     async def test_utc_midnight_resets_daily_loss(self, cb: CircuitBreaker) -> None:
         cfg = N1V2Config()
         await cb.record_loss(cfg.risk.max_daily_loss_usdt + Decimal("1"), _account())
-        tripped, reason = await cb.check(_account())
-        assert tripped is True
+        result = await cb.check(_account())
+        assert result.tripped is True
 
         # Mock midnight
         with patch("risk.circuit_breaker.datetime") as mock_dt:
             mock_dt.now.return_value = datetime(2024, 1, 2, tzinfo=timezone.utc)
             mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw) if a else datetime(2024, 1, 2, tzinfo=timezone.utc)
-            # Need to also mock the date comparison
             mock_dt.now.return_value = datetime(2024, 1, 2, tzinfo=timezone.utc)
-            tripped, reason = await cb.check(_account())
-            assert tripped is False
+            result = await cb.check(_account())
+            assert result.tripped is False
+            assert result.size_multiplier == Decimal("1.0")
 
     async def test_peak_equity_initialized_on_first_call(self) -> None:
         cb = CircuitBreaker(N1V2Config())
         # No record_win/record_loss called yet
-        tripped, reason = await cb.check(_account())
-        assert tripped is False
+        result = await cb.check(_account())
+        assert result.tripped is False
+        assert result.size_multiplier == Decimal("1.0")
 
     async def test_check_never_raises(self, cb: CircuitBreaker) -> None:
         # Should never raise regardless of state
         await cb.check(_account())
         await cb.record_loss(Decimal("-1"), _account())
         await cb.check(_account())
+
+    # ------------------------------------------------------------------
+    # Phase D — graduated drawdown tests
+    # ------------------------------------------------------------------
+
+    @pytest.fixture
+    def cfg_low_drawdown(self) -> N1V2Config:
+        """Config with 50% max drawdown for easy testing of graduated thresholds."""
+        c = N1V2Config()
+        c.risk.max_drawdown_pct = Decimal("0.50")
+        return c
+
+    async def test_size_multiplier_is_one_below_50pct_drawdown(self) -> None:
+        c = N1V2Config()
+        c.risk.max_drawdown_pct = Decimal("0.50")
+        cb = CircuitBreaker(c)
+        await cb.record_win(_account(Decimal("20000")))
+        # drawdown = 20000 -> 15000 = 25% of 50% threshold = ratio 0.5
+        # drawdown_ratio = 0.25 / 0.50 = 0.50 — exactly at 50% threshold
+        result = await cb.check(_account(Decimal("15000")))
+        assert result.tripped is False
+        assert result.size_multiplier == Decimal("0.5")
+
+    async def test_size_multiplier_is_half_at_50pct_drawdown(self) -> None:
+        c = N1V2Config()
+        c.risk.max_drawdown_pct = Decimal("0.50")
+        cb = CircuitBreaker(c)
+        await cb.record_win(_account(Decimal("20000")))
+        # drawdown = 20000 -> 15000 = 25% of 50% threshold = ratio 0.50
+        result = await cb.check(_account(Decimal("15000")))
+        assert result.tripped is False
+        assert result.size_multiplier == Decimal("0.5")
+
+    async def test_size_multiplier_is_quarter_at_75pct_drawdown(self) -> None:
+        c = N1V2Config()
+        c.risk.max_drawdown_pct = Decimal("0.50")
+        cb = CircuitBreaker(c)
+        await cb.record_win(_account(Decimal("20000")))
+        # drawdown = 20000 -> 12500 = 37.5% of 50% threshold = ratio 0.75
+        result = await cb.check(_account(Decimal("12500")))
+        assert result.tripped is False
+        assert result.size_multiplier == Decimal("0.25")
+
+    async def test_size_multiplier_is_zero_at_full_drawdown(self) -> None:
+        c = N1V2Config()
+        c.risk.max_drawdown_pct = Decimal("0.50")
+        cb = CircuitBreaker(c)
+        await cb.record_win(_account(Decimal("20000")))
+        # drawdown = 20000 -> 10000 = 50% of 50% threshold = ratio 1.0
+        result = await cb.check(_account(Decimal("10000")))
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
+
+    async def test_daily_loss_trip_returns_zero_multiplier(self, cb: CircuitBreaker) -> None:
+        cfg = N1V2Config()
+        await cb.record_loss(cfg.risk.max_daily_loss_usdt + Decimal("1"), _account())
+        result = await cb.check(_account())
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
+
+    async def test_loss_streak_trip_returns_zero_multiplier(self, cb: CircuitBreaker) -> None:
+        cfg = N1V2Config()
+        for _ in range(cfg.risk.max_consecutive_losses):
+            await cb.record_loss(Decimal("100"), _account())
+        result = await cb.check(_account())
+        assert result.tripped is True
+        assert result.size_multiplier == Decimal("0")
+
+    async def test_circuit_breaker_result_validates_multiplier_values(self) -> None:
+        with pytest.raises(ValueError, match="size_multiplier must be one of"):
+            CircuitBreakerResult(tripped=False, reason="", size_multiplier=Decimal("0.3"))

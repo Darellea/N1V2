@@ -95,6 +95,26 @@ class SignalContext:
 
 
 @dataclass(frozen=True)
+class CircuitBreakerResult:
+    """Structured result from CircuitBreaker.check().
+
+    Replaces the previous (bool, str) tuple to allow graduated
+    size reduction without breaking existing callers.
+    """
+    tripped: bool
+    reason: str
+    size_multiplier: Decimal  # 1.0=normal, 0.5=reduced, 0.25=defensive, 0.0=paused
+
+    def __post_init__(self) -> None:
+        valid = {Decimal("0"), Decimal("0.25"), Decimal("0.5"), Decimal("1.0")}
+        if self.size_multiplier not in valid:
+            raise ValueError(
+                f"CircuitBreakerResult.size_multiplier must be one of "
+                f"{valid}, got {self.size_multiplier}"
+            )
+
+
+@dataclass(frozen=True)
 class RiskDecision:
     """Outcome of risk-layer evaluation."""
 
@@ -116,6 +136,7 @@ class StopLevels:
     stop_loss: Decimal
     take_profit: Decimal
     trailing_stop: Decimal | None = None
+    partial_take_profit: Decimal | None = None
 
     def __post_init__(self) -> None:
         if self.stop_loss <= Decimal("0"):

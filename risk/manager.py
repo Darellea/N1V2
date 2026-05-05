@@ -8,7 +8,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType
 from infrastructure.exceptions import RiskCalculationError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, OHLCV, RiskDecision, StopLevels
+from infrastructure.types import AccountSnapshot, CircuitBreakerResult, OHLCV, RiskDecision, StopLevels
 
 from risk.circuit_breaker import CircuitBreaker
 from risk.interfaces import PositionSizerProtocol, RiskManagerInterface, StopCalculatorProtocol
@@ -43,12 +43,12 @@ class RiskManager(RiskManagerInterface):
         stops: StopLevels | None = None,
     ) -> RiskDecision:
         try:
-            # 1. Circuit breaker check
-            is_tripped, trip_reason = await self._circuit_breaker.check(account)
-            if is_tripped:
+            # 1. Circuit breaker check — graduated size reduction
+            cb_result = await self._circuit_breaker.check(account)
+            if cb_result.tripped:
                 decision = RiskDecision(
                     approved=False,
-                    reason=trip_reason,
+                    reason=cb_result.reason,
                     max_position_size=Decimal("0"),
                     risk_score=1.0,
                 )
@@ -155,11 +155,12 @@ class RiskManager(RiskManagerInterface):
                 self._log_decision(signal, decision)
                 return decision
 
-            # All checks passed
+            # All checks passed — apply circuit breaker size multiplier
+            effective_max = self._config.risk.max_position_size_pct * cb_result.size_multiplier
             decision = RiskDecision(
                 approved=True,
                 reason="All risk checks passed",
-                max_position_size=self._config.risk.max_position_size_pct,
+                max_position_size=effective_max,
                 risk_score=0.0,
                 reward_risk_ratio=rr,
             )

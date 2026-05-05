@@ -87,9 +87,16 @@ class ATRStopCalculator(BaseStopCalculator):
             stop_loss = entry * (Decimal("1") - Decimal("0.02"))
             take_profit = entry * (Decimal("1") + Decimal("0.02"))
 
+        partial_take_profit = (
+            (entry + take_profit) / Decimal("2")
+            if is_long or is_short
+            else None
+        )
+
         return StopLevels(
             stop_loss=max(stop_loss, Decimal("0.00000001")),
             take_profit=max(take_profit, Decimal("0.00000001")),
+            partial_take_profit=partial_take_profit,
         )
 
 
@@ -122,9 +129,16 @@ class FixedPctStopCalculator(BaseStopCalculator):
             stop_loss = entry * (Decimal("1") - stop_pct)
             take_profit = entry * (Decimal("1") + stop_pct)
 
+        partial_take_profit = (
+            (entry + take_profit) / Decimal("2")
+            if is_long or is_short
+            else None
+        )
+
         return StopLevels(
             stop_loss=max(stop_loss, Decimal("0.00000001")),
             take_profit=max(take_profit, Decimal("0.00000001")),
+            partial_take_profit=partial_take_profit,
         )
 
 
@@ -165,8 +179,15 @@ class TrailingStopCalculator(BaseStopCalculator):
             stop_loss = entry * (Decimal("1") - Decimal("0.02"))
             take_profit = entry * (Decimal("1") + Decimal("0.02"))
 
+        partial_take_profit = (
+            (entry + take_profit) / Decimal("2")
+            if is_long or is_short
+            else None
+        )
+
         return StopLevels(
             stop_loss=max(stop_loss, Decimal("0.00000001")),
             take_profit=max(take_profit, Decimal("0.00000001")),
             trailing_stop=trailing_distance,
+            partial_take_profit=partial_take_profit,
         )
