@@ -69,7 +69,7 @@ class KellySizer(BasePositionSizer):
         raw_fraction = (win_rate * b - q) / b
         half_kelly = raw_fraction * Decimal("0.5")
 
-        capped = min(half_kelly, self._config.risk.max_position_size_pct)
+        capped = min(half_kelly, decision.max_position_size)
         return max(capped, Decimal("0"))
 
 
@@ -156,10 +156,11 @@ class VolatilityAdjustedSizer(FixedFractionalSizer):
                 signal.metadata.get("ml_prediction", {}).get("regime", "unknown")
             ).lower()
             regime_multipliers: dict[str, Decimal] = {
-                "trending":  Decimal("1.00"),
-                "ranging":   Decimal("0.75"),
-                "volatile":  Decimal("0.50"),
-                "unknown":   Decimal("0.50"),
+                "trending_up":   Decimal("1.00"),
+                "trending_down": Decimal("1.00"),
+                "ranging":       Decimal("0.75"),
+                "volatile":      Decimal("0.50"),
+                "unknown":       Decimal("0.50"),
             }
             regime_scale = regime_multipliers.get(regime, Decimal("0.50"))
             return base * scale * regime_scale

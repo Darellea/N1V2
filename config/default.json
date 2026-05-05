@@ -11,7 +11,8 @@
   },
   "trading": {
     "initial_balance": 10000.0,
-    "portfolio_mode": false
+    "portfolio_mode": false,
+    "max_open_positions": 5
   },
   "risk": {
     "max_position_size": 0.02,
@@ -43,6 +44,9 @@
     "commission": 0.001,
     "simulated_latency_ms": 0,
     "random_seed": 42
+  },
+  "ml": {
+    "use_regime_scaling": true
   },
   "cache": {
     "enabled": true,
