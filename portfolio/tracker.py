@@ -49,6 +49,13 @@ class PortfolioTracker:
         self._peak_equity: Decimal = Decimal(str(config.portfolio.initial_cash))
         self._last_reconciliation: datetime = datetime.now(UTC)
 
+        # R-multiple tracking for expectancy engine
+        self._r_history: list[Decimal] = []
+        self._win_count: int = 0
+        self._loss_count: int = 0
+        self._total_win_r: Decimal = Decimal("0")
+        self._total_loss_r: Decimal = Decimal("0")
+
         self._lock = asyncio.Lock()
         self._recon_task: asyncio.Task[None] | None = None
         self._running = False
@@ -138,6 +145,24 @@ class PortfolioTracker:
             self._realized_pnl += realized_after_fee
             self._cash += fill_price * position.quantity - fee
 
+            # R-multiple: normalize PnL by risk taken on this trade
+            risk_amount = (
+                abs(position.entry_price - position.stop_loss) * position.quantity
+            )
+            r_multiple = (
+                realized_after_fee / risk_amount
+                if risk_amount > Decimal("0")
+                else Decimal("0")
+            )
+            self._r_history.append(r_multiple)
+            if r_multiple > Decimal("0"):
+                self._win_count += 1
+                self._total_win_r += r_multiple
+            else:
+                # zero R classified as loss (conservative)
+                self._loss_count += 1
+                self._total_loss_r += abs(r_multiple)
+
             logger.info(
                 "position_closed",
                 symbol=symbol,
@@ -145,6 +170,7 @@ class PortfolioTracker:
                 quantity=str(position.quantity),
                 entry_price=str(position.entry_price),
                 realized_pnl=str(realized_after_fee),
+                r_multiple=str(r_multiple),
             )
 
             return realized_after_fee
@@ -189,6 +215,17 @@ class PortfolioTracker:
                 total_unrealized_pnl=total_unrealized,
                 total_realized_pnl=self._realized_pnl,
                 open_position_count=len(positions),
+                win_count=self._win_count,
+                loss_count=self._loss_count,
+                avg_win=(
+                    self._total_win_r / Decimal(self._win_count)
+                    if self._win_count > 0 else Decimal("0")
+                ),
+                avg_loss=(
+                    self._total_loss_r / Decimal(self._loss_count)
+                    if self._loss_count > 0 else Decimal("0")
+                ),
+                expectancy=self._compute_expectancy(),
                 timestamp=datetime.now(UTC),
             )
 
@@ -271,6 +308,22 @@ class PortfolioTracker:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _compute_expectancy(self) -> Decimal:
+        total = self._win_count + self._loss_count
+        if total == 0:
+            return Decimal("0")
+        win_rate = Decimal(self._win_count) / Decimal(total)
+        loss_rate = Decimal(1) - win_rate
+        avg_win = (
+            self._total_win_r / Decimal(self._win_count)
+            if self._win_count > 0 else Decimal("0")
+        )
+        avg_loss = (
+            self._total_loss_r / Decimal(self._loss_count)
+            if self._loss_count > 0 else Decimal("0")
+        )
+        return (win_rate * avg_win) - (loss_rate * avg_loss)
 
     async def _on_order_filled(self, event: Event) -> None:
         """Handle ``ExecutionReport`` events from the event bus."""

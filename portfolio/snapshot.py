@@ -61,6 +61,11 @@ class PortfolioSnapshot:
     total_realized_pnl: Decimal
     open_position_count: int
     timestamp: datetime
+    win_count: int = 0
+    loss_count: int = 0
+    avg_win: Decimal = Decimal("0")
+    avg_loss: Decimal = Decimal("0")
+    expectancy: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:
@@ -93,6 +98,11 @@ class AccountSnapshotBuilder:
                 used_margin=used_margin,
                 free_margin=snapshot.cash,  # simplified: no margin-account model
                 timestamp=snapshot.timestamp,
+                win_count=snapshot.win_count,
+                loss_count=snapshot.loss_count,
+                avg_win=snapshot.avg_win,
+                avg_loss=snapshot.avg_loss,
+                expectancy=snapshot.expectancy,
             )
         except Exception as exc:  # noqa: BLE001 — never raise
             logger.warning(

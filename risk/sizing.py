@@ -32,7 +32,11 @@ class BasePositionSizer(ABC):
 class KellySizer(BasePositionSizer):
     """Half-Kelly position sizer.
 
-    Sourced from signal metadata keys ``win_rate``, ``avg_win``, ``avg_loss``.
+    Uses live account statistics (R-multiples from closed trades) once
+    the bootstrap threshold is reached.  Below that threshold, delegates
+    to ``FixedFractionalSizer`` for conservative fixed-fraction sizing.
+
+    The bootstrap threshold is controlled by ``risk.kelly_bootstrap_trades``.
     """
 
     async def calculate(
@@ -41,15 +45,20 @@ class KellySizer(BasePositionSizer):
         account: AccountSnapshot,
         decision: RiskDecision,
     ) -> Decimal:
-        metadata = signal.metadata
-        try:
-            win_rate = Decimal(str(metadata["win_rate"]))
-            avg_win = Decimal(str(metadata["avg_win"]))
-            avg_loss = Decimal(str(metadata["avg_loss"]))
-        except KeyError as exc:
-            raise RiskCalculationError(
-                f"Missing Kelly metadata key: {exc}",
-            ) from exc
+        bootstrap_threshold = self._config.risk.kelly_bootstrap_trades
+
+        if account.win_count + account.loss_count < bootstrap_threshold:
+            # Cold start — delegate to FixedFractionalSizer
+            # Trades at conservative fixed % until edge is measured
+            return await FixedFractionalSizer(self._config).calculate(
+                signal, account, decision,
+            )
+
+        # Live path — use real R-multiple history
+        total = account.win_count + account.loss_count
+        win_rate = Decimal(account.win_count) / Decimal(total)
+        avg_win = account.avg_win    # mean positive R
+        avg_loss = account.avg_loss  # mean |negative R|
 
         q = Decimal("1") - win_rate
         b = avg_win / avg_loss if avg_loss != Decimal("0") else Decimal("0")

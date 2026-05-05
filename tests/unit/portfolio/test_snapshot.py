@@ -169,3 +169,41 @@ class TestAccountSnapshotBuilder:
         result = AccountSnapshotBuilder.build(snap)
         assert result.equity == Decimal("0")
         assert result.balance == Decimal("0")
+
+    def test_portfolio_snapshot_expectancy_defaults_to_zero(self):
+        snap = PortfolioSnapshot(
+            positions=(),
+            equity=Decimal("10000"),
+            cash=Decimal("10000"),
+            total_unrealized_pnl=Decimal("0"),
+            total_realized_pnl=Decimal("0"),
+            open_position_count=0,
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        assert snap.win_count == 0
+        assert snap.loss_count == 0
+        assert snap.avg_win == Decimal("0")
+        assert snap.avg_loss == Decimal("0")
+        assert snap.expectancy == Decimal("0")
+
+    def test_account_snapshot_builder_maps_expectancy_fields(self):
+        snap = PortfolioSnapshot(
+            positions=(),
+            equity=Decimal("10000"),
+            cash=Decimal("10000"),
+            total_unrealized_pnl=Decimal("0"),
+            total_realized_pnl=Decimal("0"),
+            open_position_count=0,
+            win_count=5,
+            loss_count=3,
+            avg_win=Decimal("2.0"),
+            avg_loss=Decimal("1.0"),
+            expectancy=Decimal("0.5"),
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        result = AccountSnapshotBuilder.build(snap)
+        assert result.win_count == 5
+        assert result.loss_count == 3
+        assert result.avg_win == Decimal("2.0")
+        assert result.avg_loss == Decimal("1.0")
+        assert result.expectancy == Decimal("0.5")

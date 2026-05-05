@@ -41,54 +41,73 @@ class TestKellySizer:
     def sizer(self) -> KellySizer:
         return KellySizer(N1V2Config())
 
-    async def test_valid_metadata_returns_half_kelly_capped(self, sizer: KellySizer) -> None:
-        signal = TradingSignalFactory.build(metadata={
-            "win_rate": "0.6", "avg_win": "200", "avg_loss": "100",
-            "ml_prediction": _ml_prediction(),
-        })
+    async def test_cold_start_delegates_to_fixed_fractional(self, sizer: KellySizer) -> None:
+        """Cold start (0 trades) delegates to FixedFractionalSizer."""
+        signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
         result = await sizer.calculate(signal, _account(), _decision())
-        assert isinstance(result, Decimal)
-        assert result > Decimal("0")
-        assert result <= Decimal("0.5")
+        # FixedFractional: risk = 10000 * 0.02 = 200, distance = 50000-49000 = 1000 -> 0.2
+        assert result == Decimal("0.2")
 
-    async def test_negative_kelly_returns_zero(self, sizer: KellySizer) -> None:
-        signal = TradingSignalFactory.build(metadata={
-            "win_rate": "0.3", "avg_win": "50", "avg_loss": "100",
-            "ml_prediction": _ml_prediction(),
-        })
-        result = await sizer.calculate(signal, _account(), _decision())
+    async def test_negative_b_returns_zero(self, sizer: KellySizer) -> None:
+        """When b <= 0 (avg_loss == 0), return 0."""
+        signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
+        acc = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"),
+            timestamp=_TS,
+            win_count=30, loss_count=0,
+            avg_win=Decimal("2.0"), avg_loss=Decimal("0"),
+            expectancy=Decimal("0"),
+        )
+        result = await sizer.calculate(signal, acc, _decision())
         assert result == Decimal("0")
 
-    async def test_missing_win_rate_raises(self, sizer: KellySizer) -> None:
-        signal = TradingSignalFactory.build(metadata={"avg_win": "200", "avg_loss": "100"})
-        with pytest.raises(RiskCalculationError, match="win_rate"):
-            await sizer.calculate(signal, _account(), _decision())
+    async def test_kelly_uses_live_account_data_after_bootstrap(self, sizer: KellySizer) -> None:
+        """16 wins + 14 losses >= 30 -> live path with account stats."""
+        signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
+        acc = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"),
+            timestamp=_TS,
+            win_count=16, loss_count=14,
+            avg_win=Decimal("2.0"), avg_loss=Decimal("1.0"),
+            expectancy=Decimal("0"),
+        )
+        result = await sizer.calculate(signal, acc, _decision())
+        # win_rate=0.533..., b=2.0, f=(0.533*2-0.467)/2=0.3, half=0.15
+        assert round(result, 10) == Decimal("0.15")
 
-    async def test_missing_avg_win_raises(self, sizer: KellySizer) -> None:
-        signal = TradingSignalFactory.build(metadata={"win_rate": "0.6", "avg_loss": "100"})
-        with pytest.raises(RiskCalculationError, match="avg_win"):
-            await sizer.calculate(signal, _account(), _decision())
+    async def test_kelly_delegates_to_fixed_fractional_below_bootstrap(self, sizer: KellySizer) -> None:
+        """5 wins + 5 losses < 30 -> fixed fractional path."""
+        signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
+        acc = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"),
+            timestamp=_TS,
+            win_count=5, loss_count=5,
+            avg_win=Decimal("0"), avg_loss=Decimal("0"),
+            expectancy=Decimal("0"),
+        )
+        result = await sizer.calculate(signal, acc, _decision())
+        assert result == Decimal("0.2")
 
-    async def test_missing_avg_loss_raises(self, sizer: KellySizer) -> None:
-        signal = TradingSignalFactory.build(metadata={"win_rate": "0.6", "avg_win": "200"})
-        with pytest.raises(RiskCalculationError, match="avg_loss"):
-            await sizer.calculate(signal, _account(), _decision())
-
-    async def test_half_kelly_applied(self, sizer: KellySizer) -> None:
-        signal = TradingSignalFactory.build(metadata={
-            "win_rate": "0.6", "avg_win": "200", "avg_loss": "100",
-            "ml_prediction": _ml_prediction(),
-        })
-        result = await sizer.calculate(signal, _account(), _decision())
-        win_rate = Decimal("0.6")
-        avg_win = Decimal("200")
-        avg_loss = Decimal("100")
-        q = Decimal("1") - win_rate
-        b = avg_win / avg_loss
-        raw = (win_rate * b - q) / b
-        half_kelly = raw * Decimal("0.5")
-        expected = min(half_kelly, Decimal("0.5"))
-        assert result == max(expected, Decimal("0"))
+    async def test_kelly_bootstrap_threshold_configurable(self) -> None:
+        """Set bootstrap_trades=5, provide 5 trades -> live path used."""
+        cfg = N1V2Config()
+        cfg.risk.kelly_bootstrap_trades = 5
+        sizer = KellySizer(cfg)
+        signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
+        acc = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"),
+            timestamp=_TS,
+            win_count=3, loss_count=2,
+            avg_win=Decimal("2.0"), avg_loss=Decimal("1.0"),
+            expectancy=Decimal("0"),
+        )
+        result = await sizer.calculate(signal, acc, _decision())
+        # Live path: win_rate=0.6, b=2.0, f=(0.6*2-0.4)/2=0.4, half=0.2, capped at 0.2
+        assert result == Decimal("0.2")
 
 
 class TestFixedFractionalSizer:

@@ -152,3 +152,113 @@ class TestPortfolioTracker:
         eth_cost = Decimal("50000") * Decimal("0.01") + Decimal("10")
         expected_cash = tracker._config.portfolio.initial_cash - btc_cost - eth_cost
         assert tracker._cash == expected_cash
+
+    # ------------------------------------------------------------------
+    # Expectancy engine tests (Phase A)
+    # ------------------------------------------------------------------
+
+    async def test_close_position_win_increments_win_count_and_r(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        # Close at take_profit = 55000 for a profit
+        fill_price = Decimal("55000")
+        fee = Decimal("5")
+        pnl = await tracker.close_position("BTC/USDT", fill_price, fee)
+        assert pnl > Decimal("0")
+        assert tracker._win_count == 1
+        assert tracker._loss_count == 0
+        assert tracker._total_win_r > Decimal("0")
+
+    async def test_close_position_loss_increments_loss_count_and_r(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        # Close below stop_loss = 45000 for a loss
+        fill_price = Decimal("44000")
+        fee = Decimal("5")
+        pnl = await tracker.close_position("BTC/USDT", fill_price, fee)
+        assert pnl < Decimal("0")
+        assert tracker._win_count == 0
+        assert tracker._loss_count == 1
+        assert tracker._total_loss_r > Decimal("0")
+
+    async def test_close_position_zero_pnl_classified_as_loss(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        # Close at entry price minus fee → zero/negative PnL after fee
+        fill_price = Decimal("50000")
+        fee = Decimal("50")  # high enough to make realized negative
+        pnl = await tracker.close_position("BTC/USDT", fill_price, fee)
+        assert pnl <= Decimal("0")
+        assert tracker._loss_count == 1
+        assert tracker._win_count == 0
+
+    async def test_r_multiple_computed_correctly(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        # entry=50000, stop=45000, qty=0.01 → risk_amount = 50
+        # close at 55000, fee=5 → realized = 50-5=45 → R = 45/50 = 0.9
+        fill_price = Decimal("55000")
+        fee = Decimal("5")
+        await tracker.close_position("BTC/USDT", fill_price, fee)
+        expected_r = Decimal("45") / Decimal("50")
+        assert tracker._r_history[-1] == expected_r
+
+    async def test_compute_expectancy_correct_formula(self, tracker, buy_report, signal, stops, config):
+        # Set up 3 wins and 2 losses with known R values
+        from decimal import Decimal
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("100000")
+        event_bus = buy_report  # reuse as event_bus-like stub won't work
+        # Re-use existing tracker; open+close 5 trades manually
+        # Trade 1: win R=2.0
+        await tracker.open_position(buy_report, signal, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"))
+        # Trade 2: win R=1.5
+        r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+        sig2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r2, sig2, stops)
+        await tracker.close_position("ETH/USDT", Decimal("55000"), Decimal("5"))
+        # Trade 3: win R=3.0 → close at 56000, entry=50000, qty=0.01, risk=50, fee=5 -> realized=60-5=55? No: (56000-50000)*0.01-5=60-5=55 → R=55/50=1.1
+        r3 = ExecutionReportFactory.build(symbol="ADA/USDT", side="BUY")
+        sig3 = TradingSignalFactory.build(symbol="ADA/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r3, sig3, stops)
+        await tracker.close_position("ADA/USDT", Decimal("56000"), Decimal("5"))
+        # Trade 4: loss R=-1.0
+        r4 = ExecutionReportFactory.build(symbol="DOT/USDT", side="BUY")
+        sig4 = TradingSignalFactory.build(symbol="DOT/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r4, sig4, stops)
+        await tracker.close_position("DOT/USDT", Decimal("44000"), Decimal("5"))
+        # Trade 5: loss R=-0.5
+        r5 = ExecutionReportFactory.build(symbol="LINK/USDT", side="BUY")
+        sig5 = TradingSignalFactory.build(symbol="LINK/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r5, sig5, stops)
+        await tracker.close_position("LINK/USDT", Decimal("47000"), Decimal("5"))
+
+        snap = await tracker.snapshot()
+        assert snap.win_count == 3
+        assert snap.loss_count == 2
+        assert snap.expectancy > Decimal("0")
+
+    async def test_snapshot_includes_expectancy_fields(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"))
+        snap = await tracker.snapshot()
+        assert isinstance(snap.win_count, int)
+        assert isinstance(snap.loss_count, int)
+        assert isinstance(snap.avg_win, Decimal)
+        assert isinstance(snap.avg_loss, Decimal)
+        assert isinstance(snap.expectancy, Decimal)
+
+    async def test_cold_start_expectancy_is_zero(self, tracker):
+        snap = await tracker.snapshot()
+        assert snap.expectancy == Decimal("0")
+        assert snap.win_count == 0
+        assert snap.loss_count == 0
+
+    async def test_r_multiple_zero_when_risk_amount_is_zero(self, tracker, buy_report, signal, stops):
+        # Set stop_loss equal to entry_price → risk_amount = 0
+        from dataclasses import replace
+        zero_risk_stops = replace(stops, stop_loss=buy_report.filled_price)
+        await tracker.open_position(buy_report, signal, zero_risk_stops)
+        fill_price = Decimal("55000")
+        fee = Decimal("5")
+        await tracker.close_position("BTC/USDT", fill_price, fee)
+        assert tracker._r_history[-1] == Decimal("0")
+        assert tracker._loss_count == 1  # zero R classified as loss

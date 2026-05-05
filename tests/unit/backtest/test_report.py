@@ -133,6 +133,7 @@ class TestBacktestReportGenerator:
             avg_win=Decimal("0"),
             avg_loss=Decimal("0"),
             profit_factor=Decimal("0"),
+            expectancy=Decimal("0"),
             equity_curve=[Decimal("10000")],
         )
         assert report.created_at.tzinfo is not None
@@ -166,3 +167,11 @@ class TestBacktestReportGenerator:
         data = [Decimal("1.0"), Decimal("2.0")]
         result = _to_json_safe(data)
         assert result == ["1.0", "2.0"]
+
+    async def test_report_includes_expectancy(self, generator, result):
+        report = await generator.generate(result)
+        assert isinstance(report.expectancy, Decimal)
+        # With 1 win (equity 10000->11000, delta=1000, win=1000, D=0) and 0 losses
+        # win_rate=1.0, avg_win=1000, avg_loss=0
+        # expectancy = 1.0*1000 + 0*0 = 1000
+        assert report.expectancy == Decimal("1000")

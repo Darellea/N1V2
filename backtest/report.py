@@ -31,6 +31,7 @@ class BacktestReport:
     avg_win: Decimal
     avg_loss: Decimal
     profit_factor: Decimal
+    expectancy: Decimal
     equity_curve: list[Decimal]
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -116,6 +117,9 @@ class BacktestReportGenerator:
                 )
             )
 
+        # avg_loss is a negative Decimal (equity delta) — additive formula
+        expectancy = (win_rate * avg_win) + ((Decimal("1") - win_rate) * avg_loss)
+
         report = BacktestReport(
             total_return_pct=total_return_pct,
             max_drawdown_pct=max_drawdown_pct,
@@ -126,6 +130,7 @@ class BacktestReportGenerator:
             avg_win=avg_win,
             avg_loss=avg_loss,
             profit_factor=profit_factor,
+            expectancy=expectancy,
             equity_curve=equity_curve,
         )
 
@@ -279,6 +284,7 @@ class BacktestReportGenerator:
             total_trades=report.total_trades,
             win_rate=str(report.win_rate),
             profit_factor=str(report.profit_factor),
+            expectancy=str(report.expectancy),
         )
 
     def _build_html(
@@ -328,6 +334,7 @@ tr:hover {{ background: #f8f9fa; }}
 <div class="card"><div class="label">Avg Win</div><div class="value positive">{report.avg_win}</div></div>
 <div class="card"><div class="label">Avg Loss</div><div class="value negative">{report.avg_loss}</div></div>
 <div class="card"><div class="label">Profit Factor</div><div class="value">{report.profit_factor}</div></div>
+<div class="card"><div class="label">Expectancy</div><div class="value {'positive' if report.expectancy >= 0 else 'negative'}">{report.expectancy:.4f} R</div></div>
 </div>
 
 <h2>Equity Curve</h2>

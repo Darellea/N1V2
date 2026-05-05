@@ -16,7 +16,7 @@ Exported types:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -60,10 +60,21 @@ class AccountSnapshot:
     used_margin: Decimal
     free_margin: Decimal
     timestamp: datetime
+    win_count: int = 0
+    loss_count: int = 0
+    avg_win: Decimal = Decimal("0")   # mean positive R-multiple
+    avg_loss: Decimal = Decimal("0")  # mean negative R-multiple (absolute value)
+    expectancy: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:
             raise ValueError("AccountSnapshot.timestamp must be timezone-aware (UTC)")
+
+    def computed_win_rate(self) -> Decimal:
+        total = self.win_count + self.loss_count
+        if total == 0:
+            return Decimal("0")
+        return Decimal(self.win_count) / Decimal(total)
 
 
 @dataclass(frozen=True)

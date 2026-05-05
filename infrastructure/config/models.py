@@ -82,6 +82,7 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_REWARD_RISK_RATIO,
     DEFAULT_RISK_RISK_PER_TRADE_PCT,
     DEFAULT_RISK_TARGET_VOLATILITY,
+    DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES,
     DEFAULT_SECURITY_MAX_INPUT_LENGTH,
     DEFAULT_SECURITY_SANITIZE_INPUTS,
     DEFAULT_TRADING_MAX_OPEN_POSITIONS,
@@ -133,6 +134,7 @@ class RiskConfig(BaseModel):
     fixed_stop_pct: Decimal = DEFAULT_RISK_FIXED_STOP_PCT
     max_daily_loss_usdt: Decimal = DEFAULT_RISK_MAX_DAILY_LOSS_USDT
     min_ml_confidence: Decimal = DEFAULT_RISK_MIN_ML_CONFIDENCE
+    kelly_bootstrap_trades: int = DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES
     sizing_algorithm: str = "kelly"
     stop_calculator: str = "atr"
 
