@@ -40,6 +40,7 @@ class RiskManager(RiskManagerInterface):
         self,
         signal: TradingSignal,
         account: AccountSnapshot,
+        stops: StopLevels | None = None,
     ) -> RiskDecision:
         try:
             # 1. Circuit breaker check
@@ -119,7 +120,31 @@ class RiskManager(RiskManagerInterface):
                 self._log_decision(signal, decision)
                 return decision
 
-            # 6. HOLD signal rejection
+            # 6. R:R quality check
+            rr = Decimal("0")
+            if stops is not None:
+                entry = signal.current_price
+                risk_amt = abs(entry - stops.stop_loss)
+                reward = abs(stops.take_profit - entry)
+                if risk_amt > Decimal("0"):
+                    rr = reward / risk_amt
+                    min_rr = self._config.risk.min_reward_risk_ratio
+                    tolerance = self._config.risk.rr_tolerance
+                    if rr < min_rr * (Decimal("1") - tolerance):
+                        decision = RiskDecision(
+                            approved=False,
+                            reason=(
+                                f"R:R {rr:.2f} below minimum "
+                                f"{min_rr} (tolerance {tolerance:.0%})"
+                            ),
+                            max_position_size=Decimal("0"),
+                            risk_score=0.5,
+                            reward_risk_ratio=rr,
+                        )
+                        self._log_decision(signal, decision)
+                        return decision
+
+            # 7. HOLD signal rejection
             if signal.signal_type == SignalType.NEUTRAL:
                 decision = RiskDecision(
                     approved=False,
@@ -136,6 +161,7 @@ class RiskManager(RiskManagerInterface):
                 reason="All risk checks passed",
                 max_position_size=self._config.risk.max_position_size_pct,
                 risk_score=0.0,
+                reward_risk_ratio=rr,
             )
             self._log_decision(signal, decision)
             return decision
@@ -211,4 +237,5 @@ class RiskManager(RiskManagerInterface):
             signal_type=signal.signal_type.value,
             approved=decision.approved,
             reason=decision.reason,
+            reward_risk_ratio=str(decision.reward_risk_ratio),
         )

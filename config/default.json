@@ -22,7 +22,9 @@
     "circuit_breaker_enabled": true,
     "kelly_bootstrap_trades": 30,
     "max_symbol_exposure_pct": 0.20,
-    "max_total_exposure_pct": 0.80
+    "max_total_exposure_pct": 0.80,
+    "min_reward_risk_ratio": 1.5,
+    "rr_tolerance": 0.05
   },
   "strategies": {
     "active_strategies": ["ema_cross"],

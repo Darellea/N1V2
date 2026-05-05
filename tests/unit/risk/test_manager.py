@@ -195,3 +195,123 @@ class TestRiskManager:
         signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
         decision = await mgr.evaluate(signal, _account())
         assert decision.approved is False
+
+    # ------------------------------------------------------------------
+    # R:R quality checks (Phase C)
+    # ------------------------------------------------------------------
+
+    async def test_evaluate_rejects_signal_below_min_rr(self) -> None:
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("50100"))
+        # risk=1000, reward=100, RR=0.1 < 1.5 * 0.95 = 1.425
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct, stops=stops)
+        assert decision.approved is False
+        assert "R:R" in decision.reason
+        assert decision.reward_risk_ratio == Decimal("0.1")
+
+    async def test_evaluate_approves_signal_above_min_rr(self) -> None:
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("52000"))
+        # risk=1000, reward=2000, RR=2.0 >= 1.5 * 0.95 = 1.425
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct, stops=stops)
+        assert decision.approved is True
+        assert decision.reward_risk_ratio == Decimal("2.0")
+
+    async def test_evaluate_accepts_signal_within_rr_tolerance_band(self) -> None:
+        """R:R = min_rr * 0.96 (within 5% tolerance) -> approved."""
+        cfg = N1V2Config()
+        cfg.risk.min_reward_risk_ratio = Decimal("1.5")
+        cfg.risk.rr_tolerance = Decimal("0.05")
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), cfg)
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        # min_rr * (1 - tolerance) = 1.5 * 0.95 = 1.425
+        # RR = 1.44 > 1.425 -> approved
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51440"))
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct, stops=stops)
+        assert decision.approved is True
+
+    async def test_evaluate_rejects_signal_outside_rr_tolerance_band(self) -> None:
+        """R:R = min_rr * 0.90 (outside 5% tolerance) -> rejected."""
+        cfg = N1V2Config()
+        cfg.risk.min_reward_risk_ratio = Decimal("1.5")
+        cfg.risk.rr_tolerance = Decimal("0.05")
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), cfg)
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        # min_rr * (1 - tolerance) = 1.5 * 0.95 = 1.425
+        # RR = 1.35 < 1.425 -> rejected
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51350"))
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct, stops=stops)
+        assert decision.approved is False
+        assert "R:R" in decision.reason
+
+    async def test_evaluate_skips_rr_check_when_stops_not_provided(self) -> None:
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is True
+        assert decision.reward_risk_ratio == Decimal("0")  # not computed
+
+    async def test_evaluate_logs_reward_risk_ratio_on_every_decision(
+        self, structlog_capture: list
+    ) -> None:
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("52000"))
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        await mgr.evaluate(signal, acct, stops=stops)
+        assert any(
+            log.get("event") == "Risk decision"
+            and log.get("reward_risk_ratio") is not None
+            for log in structlog_capture
+        )
+
+    async def test_evaluate_populates_reward_risk_ratio_on_approved_decision(self) -> None:
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("52000"))
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.1"),
+            open_position_count=1,
+        )
+        decision = await mgr.evaluate(signal, acct, stops=stops)
+        assert decision.approved is True
+        assert decision.reward_risk_ratio == Decimal("2.0")

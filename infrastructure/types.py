@@ -102,6 +102,7 @@ class RiskDecision:
     reason: str
     max_position_size: Decimal
     risk_score: float
+    reward_risk_ratio: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if not (0.0 <= self.risk_score <= 1.0):

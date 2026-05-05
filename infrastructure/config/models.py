@@ -49,6 +49,7 @@ from infrastructure.config.defaults import (
     DEFAULT_ML_FEATURE_STORE_TTL_SECONDS,
     DEFAULT_ML_MAX_INFERENCE_MS,
     DEFAULT_ML_MODEL_DIR,
+    DEFAULT_ML_USE_REGIME_SCALING,
     DEFAULT_ML_MODEL_PATH,
     DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS,
     DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD,
@@ -85,6 +86,8 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES,
     DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT,
     DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT,
+    DEFAULT_RISK_MIN_REWARD_RISK_RATIO,
+    DEFAULT_RISK_RR_TOLERANCE,
     DEFAULT_SECURITY_MAX_INPUT_LENGTH,
     DEFAULT_SECURITY_SANITIZE_INPUTS,
     DEFAULT_TRADING_MAX_OPEN_POSITIONS,
@@ -139,6 +142,8 @@ class RiskConfig(BaseModel):
     kelly_bootstrap_trades: int = DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES
     max_symbol_exposure_pct: Decimal = DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT
     max_total_exposure_pct: Decimal = DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT
+    min_reward_risk_ratio: Decimal = DEFAULT_RISK_MIN_REWARD_RISK_RATIO
+    rr_tolerance: Decimal = DEFAULT_RISK_RR_TOLERANCE
     sizing_algorithm: str = "kelly"
     stop_calculator: str = "atr"
 
@@ -156,6 +161,7 @@ class MLConfig(BaseModel):
     feature_store_ttl_seconds: int = DEFAULT_ML_FEATURE_STORE_TTL_SECONDS
     prediction_cache_ttl_seconds: int = DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS
     model_dir: Path = Path(DEFAULT_ML_MODEL_DIR)
+    use_regime_scaling: bool = DEFAULT_ML_USE_REGIME_SCALING
 
 
 class BacktestConfig(BaseModel):

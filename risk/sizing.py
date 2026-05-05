@@ -151,4 +151,17 @@ class VolatilityAdjustedSizer(FixedFractionalSizer):
         scale = target_vol / realized_vol
         scale = max(Decimal("0.5"), min(scale, Decimal("2.0")))
 
+        if self._config.ml.use_regime_scaling:
+            regime = str(
+                signal.metadata.get("ml_prediction", {}).get("regime", "unknown")
+            ).lower()
+            regime_multipliers: dict[str, Decimal] = {
+                "trending":  Decimal("1.00"),
+                "ranging":   Decimal("0.75"),
+                "volatile":  Decimal("0.50"),
+                "unknown":   Decimal("0.50"),
+            }
+            regime_scale = regime_multipliers.get(regime, Decimal("0.50"))
+            return base * scale * regime_scale
+
         return base * scale

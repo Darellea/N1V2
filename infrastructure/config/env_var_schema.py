@@ -38,6 +38,8 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     "N1V2_RISK_KELLY_BOOTSTRAP_TRADES": ("risk", "kelly_bootstrap_trades"),
     "N1V2_RISK_MAX_SYMBOL_EXPOSURE_PCT": ("risk", "max_symbol_exposure_pct"),
     "N1V2_RISK_MAX_TOTAL_EXPOSURE_PCT": ("risk", "max_total_exposure_pct"),
+    "N1V2_RISK_MIN_REWARD_RISK_RATIO": ("risk", "min_reward_risk_ratio"),
+    "N1V2_RISK_RR_TOLERANCE": ("risk", "rr_tolerance"),
     # ------------------------------------------------------------------
     # ML
     # ------------------------------------------------------------------
@@ -49,6 +51,7 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
         "ml",
         "regime_confidence_threshold",
     ),
+    "N1V2_ML_USE_REGIME_SCALING": ("ml", "use_regime_scaling"),
     # ------------------------------------------------------------------
     # Backtest
     # ------------------------------------------------------------------

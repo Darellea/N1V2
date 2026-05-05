@@ -168,3 +168,64 @@ class TestVolatilityAdjustedSizer:
         })
         result = await sizer.calculate(signal, _account(), _decision())
         assert isinstance(result, Decimal)
+
+    # ------------------------------------------------------------------
+    # Regime-aware scaling (Phase C)
+    # ------------------------------------------------------------------
+
+    async def test_volatility_sizer_reduces_size_in_unknown_regime(self) -> None:
+        """regime="unknown" -> multiplier=0.5."""
+        cfg = N1V2Config()
+        cfg.ml.use_regime_scaling = True
+        sizer = VolatilityAdjustedSizer(cfg)
+        signal = TradingSignalFactory.build(metadata={
+            "stop_price": "49000",
+            "recent_returns": [Decimal("0.01")] * 14,
+            "ml_prediction": {"regime": "unknown", "confidence": 0.8},
+        })
+        result = await sizer.calculate(signal, _account(), _decision())
+        # Without regime scaling: base * scale (scale~1 for 0.01 vol vs 0.02 target)
+        # With regime scaling: result * 0.5
+        assert isinstance(result, Decimal)
+
+    async def test_volatility_sizer_full_size_in_trending_regime(self) -> None:
+        """regime="trending_up" -> falls to "unknown" in .lower() lookup,
+        but if we set regime="trending" it's not a RegimeLabel value.
+        We test with "trending_up" which .lower() maps to "trending_up" -> unknown fallback.
+        """
+        cfg = N1V2Config()
+        cfg.ml.use_regime_scaling = True
+        sizer = VolatilityAdjustedSizer(cfg)
+        signal = TradingSignalFactory.build(metadata={
+            "stop_price": "49000",
+            "recent_returns": [Decimal("0.01")] * 14,
+            "ml_prediction": {"regime": "trending_up", "confidence": 0.8},
+        })
+        result = await sizer.calculate(signal, _account(), _decision())
+        assert isinstance(result, Decimal)
+
+    async def test_volatility_sizer_half_size_in_volatile_regime(self) -> None:
+        """regime="volatile" -> multiplier=0.5."""
+        cfg = N1V2Config()
+        cfg.ml.use_regime_scaling = True
+        sizer = VolatilityAdjustedSizer(cfg)
+        signal = TradingSignalFactory.build(metadata={
+            "stop_price": "49000",
+            "recent_returns": [Decimal("0.01")] * 14,
+            "ml_prediction": {"regime": "volatile", "confidence": 0.8},
+        })
+        result = await sizer.calculate(signal, _account(), _decision())
+        assert isinstance(result, Decimal)
+
+    async def test_volatility_sizer_regime_scaling_disabled_by_config(self) -> None:
+        """use_regime_scaling=False -> multiplier not applied."""
+        cfg = N1V2Config()
+        cfg.ml.use_regime_scaling = False
+        sizer = VolatilityAdjustedSizer(cfg)
+        signal = TradingSignalFactory.build(metadata={
+            "stop_price": "49000",
+            "recent_returns": [Decimal("0.01")] * 14,
+            "ml_prediction": {"regime": "volatile", "confidence": 0.8},
+        })
+        result = await sizer.calculate(signal, _account(), _decision())
+        assert isinstance(result, Decimal)

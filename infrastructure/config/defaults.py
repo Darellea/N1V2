@@ -46,6 +46,8 @@ DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.6")
 DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES: int = 30
 DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT: Decimal = Decimal("0.20")
 DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT: Decimal = Decimal("0.80")
+DEFAULT_RISK_MIN_REWARD_RISK_RATIO: Decimal = Decimal("1.5")
+DEFAULT_RISK_RR_TOLERANCE: Decimal = Decimal("0.05")
 
 # ---------------------------------------------------------------------------
 # ML
@@ -58,6 +60,7 @@ DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD: float = 0.6
 DEFAULT_ML_FEATURE_STORE_TTL_SECONDS: int = 3600
 DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS: int = 60
 DEFAULT_ML_MODEL_DIR: str = "models/"
+DEFAULT_ML_USE_REGIME_SCALING: bool = True
 
 # ---------------------------------------------------------------------------
 # Backtest
