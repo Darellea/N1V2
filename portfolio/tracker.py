@@ -208,6 +208,17 @@ class PortfolioTracker:
             if equity > self._peak_equity:
                 self._peak_equity = equity
 
+            # Compute exposure using entry price (not mark price) for stable, deterministic valuation
+            if equity > Decimal("0"):
+                exposure_by_symbol = {
+                    pos.symbol: (pos.quantity * pos.entry_price) / equity
+                    for pos in positions
+                }
+                total_exposure_pct = sum(exposure_by_symbol.values(), Decimal("0"))
+            else:
+                exposure_by_symbol = {}
+                total_exposure_pct = Decimal("0")
+
             portfolio_snapshot = PortfolioSnapshot(
                 positions=positions,
                 equity=equity,
@@ -226,6 +237,8 @@ class PortfolioTracker:
                     if self._loss_count > 0 else Decimal("0")
                 ),
                 expectancy=self._compute_expectancy(),
+                exposure_by_symbol=exposure_by_symbol,
+                total_exposure_pct=total_exposure_pct,
                 timestamp=datetime.now(UTC),
             )
 

@@ -62,6 +62,83 @@ class TestRiskManager:
         decision = await mgr.evaluate(signal, _account())
         assert decision.approved is False
 
+    # ------------------------------------------------------------------
+    # Diversification checks (Phase B)
+    # ------------------------------------------------------------------
+
+    async def test_evaluate_rejects_when_total_exposure_exceeded(self) -> None:
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.85"),  # exceeds default 0.80
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is False
+        assert "Total portfolio exposure" in decision.reason
+
+    async def test_evaluate_rejects_when_max_positions_reached(self) -> None:
+        config = N1V2Config()
+        config.risk.max_total_exposure_pct = Decimal("1.0")  # allow total exposure
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), config)
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            open_position_count=5,  # equals default max_open_positions=5
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is False
+        assert "Max open positions" in decision.reason
+
+    async def test_evaluate_rejects_when_symbol_exposure_exceeded(self) -> None:
+        config = N1V2Config()
+        config.risk.max_total_exposure_pct = Decimal("1.0")
+        config.trading.max_open_positions = 10
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), config)
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG, symbol="BTC/USDT")
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            open_position_count=1,
+            exposure_by_symbol={"BTC/USDT": Decimal("0.25")},  # exceeds default 0.20
+            total_exposure_pct=Decimal("0.25"),
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is False
+        assert "BTC/USDT exposure" in decision.reason
+
+    async def test_evaluate_approves_when_all_exposure_checks_pass(self) -> None:
+        config = N1V2Config()
+        config.risk.max_total_exposure_pct = Decimal("1.0")
+        config.trading.max_open_positions = 10
+        config.risk.max_symbol_exposure_pct = Decimal("0.30")
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), config)
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG, symbol="BTC/USDT")
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            open_position_count=2,
+            exposure_by_symbol={"BTC/USDT": Decimal("0.15")},
+            total_exposure_pct=Decimal("0.15"),
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is True
+
+    async def test_diversification_checks_run_before_hold_rejection(self) -> None:
+        """Total exposure check should reject before reaching HOLD check."""
+        mgr = RiskManager(MockSizer(), MockStopCalc(), MockCircuitBreaker(), N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.NEUTRAL)
+        acct = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=_TS,
+            total_exposure_pct=Decimal("0.85"),  # exceeds default 0.80 → rejected before HOLD
+        )
+        decision = await mgr.evaluate(signal, acct)
+        assert decision.approved is False
+        assert "Total portfolio exposure" in decision.reason  # diversification rejection, not HOLD
+
     async def test_evaluate_returns_not_approved_when_confidence_below_threshold(self, manager: RiskManager) -> None:
         signal = TradingSignalFactory.build(confidence=0.1, signal_type=SignalType.LONG)
         decision = await manager.evaluate(signal, _account())

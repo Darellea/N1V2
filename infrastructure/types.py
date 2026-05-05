@@ -65,6 +65,9 @@ class AccountSnapshot:
     avg_win: Decimal = Decimal("0")   # mean positive R-multiple
     avg_loss: Decimal = Decimal("0")  # mean negative R-multiple (absolute value)
     expectancy: Decimal = Decimal("0")
+    open_position_count: int = 0
+    exposure_by_symbol: dict[str, Decimal] = field(default_factory=dict)
+    total_exposure_pct: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:

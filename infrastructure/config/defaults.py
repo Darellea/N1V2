@@ -44,6 +44,8 @@ DEFAULT_RISK_FIXED_STOP_PCT: Decimal = Decimal("0.02")
 DEFAULT_RISK_MAX_DAILY_LOSS_USDT: Decimal = Decimal("1000.00")
 DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.6")
 DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES: int = 30
+DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT: Decimal = Decimal("0.20")
+DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT: Decimal = Decimal("0.80")
 
 # ---------------------------------------------------------------------------
 # ML

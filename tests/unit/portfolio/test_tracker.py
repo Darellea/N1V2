@@ -262,3 +262,37 @@ class TestPortfolioTracker:
         await tracker.close_position("BTC/USDT", fill_price, fee)
         assert tracker._r_history[-1] == Decimal("0")
         assert tracker._loss_count == 1  # zero R classified as loss
+
+    # ------------------------------------------------------------------
+    # Exposure tests (Phase B)
+    # ------------------------------------------------------------------
+
+    async def test_snapshot_exposure_by_symbol_uses_entry_price(self, tracker, buy_report, signal, stops):
+        await tracker.open_position(buy_report, signal, stops)
+        # BTC/USDT: entry=50000, qty=0.01 → notional=500, equity~10000-500-10=9490
+        snap = await tracker.snapshot()
+        btc_exposure = snap.exposure_by_symbol.get("BTC/USDT", Decimal("0"))
+        expected_exposure = (Decimal("50000") * Decimal("0.01")) / Decimal("9490")
+        assert btc_exposure == expected_exposure
+
+    async def test_snapshot_total_exposure_pct_sums_correctly(self, tracker, stops):
+        from tests.factories import ExecutionReportFactory, TradingSignalFactory
+        r1 = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        s1 = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r1, s1, stops)
+        r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+        s2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r2, s2, stops)
+        snap = await tracker.snapshot()
+        assert snap.total_exposure_pct == sum(snap.exposure_by_symbol.values(), Decimal("0"))
+
+    async def test_snapshot_open_position_count_matches_positions(self, tracker, stops):
+        from tests.factories import ExecutionReportFactory, TradingSignalFactory
+        r1 = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        s1 = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r1, s1, stops)
+        r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+        s2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r2, s2, stops)
+        snap = await tracker.snapshot()
+        assert snap.open_position_count == 2

@@ -20,7 +20,9 @@
     "atr_multiplier": 2.0,
     "require_stop_loss": true,
     "circuit_breaker_enabled": true,
-    "kelly_bootstrap_trades": 30
+    "kelly_bootstrap_trades": 30,
+    "max_symbol_exposure_pct": 0.20,
+    "max_total_exposure_pct": 0.80
   },
   "strategies": {
     "active_strategies": ["ema_cross"],

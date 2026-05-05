@@ -145,6 +145,45 @@ class TestSizerException:
         assert size == Decimal("0")
 
 
+class TestDiversification:
+    """Portfolio diversification checks in evaluate()."""
+
+    async def test_diversification_rejects_when_position_limit_reached(
+        self, config, manager, approved_signal
+    ) -> None:
+        config.risk.max_total_exposure_pct = Decimal("1.0")
+        account = AccountSnapshot(
+            balance=Decimal("10000"),
+            equity=Decimal("10000"),
+            used_margin=Decimal("0"),
+            free_margin=Decimal("10000"),
+            timestamp=datetime.now(timezone.utc),
+            open_position_count=5,
+        )
+        decision = await manager.evaluate(approved_signal, account)
+        assert decision.approved is False
+        assert "Max open positions" in decision.reason
+
+    async def test_diversification_rejects_when_symbol_cap_exceeded(
+        self, config, manager, approved_signal
+    ) -> None:
+        config.risk.max_total_exposure_pct = Decimal("1.0")
+        config.trading.max_open_positions = 10
+        account = AccountSnapshot(
+            balance=Decimal("10000"),
+            equity=Decimal("10000"),
+            used_margin=Decimal("0"),
+            free_margin=Decimal("10000"),
+            timestamp=datetime.now(timezone.utc),
+            open_position_count=1,
+            exposure_by_symbol={"BTC/USDT": Decimal("0.25")},
+            total_exposure_pct=Decimal("0.25"),
+        )
+        decision = await manager.evaluate(approved_signal, account)
+        assert decision.approved is False
+        assert "BTC/USDT exposure" in decision.reason
+
+
 class TestStopCalculatorException:
     """Exception in stop calculator → compute_stops() returns default stops — never propagates."""
 

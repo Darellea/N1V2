@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -66,6 +66,8 @@ class PortfolioSnapshot:
     avg_win: Decimal = Decimal("0")
     avg_loss: Decimal = Decimal("0")
     expectancy: Decimal = Decimal("0")
+    exposure_by_symbol: dict[str, Decimal] = field(default_factory=dict)
+    total_exposure_pct: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:
@@ -103,6 +105,9 @@ class AccountSnapshotBuilder:
                 avg_win=snapshot.avg_win,
                 avg_loss=snapshot.avg_loss,
                 expectancy=snapshot.expectancy,
+                open_position_count=snapshot.open_position_count,
+                exposure_by_symbol=snapshot.exposure_by_symbol,
+                total_exposure_pct=snapshot.total_exposure_pct,
             )
         except Exception as exc:  # noqa: BLE001 — never raise
             logger.warning(

@@ -36,6 +36,8 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
         "circuit_breaker_drawdown_pct",
     ),
     "N1V2_RISK_KELLY_BOOTSTRAP_TRADES": ("risk", "kelly_bootstrap_trades"),
+    "N1V2_RISK_MAX_SYMBOL_EXPOSURE_PCT": ("risk", "max_symbol_exposure_pct"),
+    "N1V2_RISK_MAX_TOTAL_EXPOSURE_PCT": ("risk", "max_total_exposure_pct"),
     # ------------------------------------------------------------------
     # ML
     # ------------------------------------------------------------------

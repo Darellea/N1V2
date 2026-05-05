@@ -75,7 +75,51 @@ class RiskManager(RiskManagerInterface):
                 self._log_decision(signal, decision)
                 return decision
 
-            # 3. HOLD signal rejection
+            # 3. Total portfolio exposure cap
+            if account.total_exposure_pct >= self._config.risk.max_total_exposure_pct:
+                decision = RiskDecision(
+                    approved=False,
+                    reason=(
+                        f"Total portfolio exposure {account.total_exposure_pct:.1%} "
+                        f">= limit {self._config.risk.max_total_exposure_pct:.1%}"
+                    ),
+                    max_position_size=Decimal("0"),
+                    risk_score=0.5,
+                )
+                self._log_decision(signal, decision)
+                return decision
+
+            # 4. Max open positions
+            if account.open_position_count >= self._config.trading.max_open_positions:
+                decision = RiskDecision(
+                    approved=False,
+                    reason=(
+                        f"Max open positions reached "
+                        f"({account.open_position_count}/"
+                        f"{self._config.trading.max_open_positions})"
+                    ),
+                    max_position_size=Decimal("0"),
+                    risk_score=0.5,
+                )
+                self._log_decision(signal, decision)
+                return decision
+
+            # 5. Per-symbol exposure limit
+            symbol_exposure = account.exposure_by_symbol.get(signal.symbol, Decimal("0"))
+            if symbol_exposure >= self._config.risk.max_symbol_exposure_pct:
+                decision = RiskDecision(
+                    approved=False,
+                    reason=(
+                        f"Symbol {signal.symbol} exposure {symbol_exposure:.1%} "
+                        f">= limit {self._config.risk.max_symbol_exposure_pct:.1%}"
+                    ),
+                    max_position_size=Decimal("0"),
+                    risk_score=0.5,
+                )
+                self._log_decision(signal, decision)
+                return decision
+
+            # 6. HOLD signal rejection
             if signal.signal_type == SignalType.NEUTRAL:
                 decision = RiskDecision(
                     approved=False,

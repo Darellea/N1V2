@@ -207,3 +207,33 @@ class TestAccountSnapshotBuilder:
         assert result.avg_win == Decimal("2.0")
         assert result.avg_loss == Decimal("1.0")
         assert result.expectancy == Decimal("0.5")
+
+    def test_portfolio_snapshot_exposure_defaults_to_zero(self):
+        snap = PortfolioSnapshot(
+            positions=(),
+            equity=Decimal("10000"),
+            cash=Decimal("10000"),
+            total_unrealized_pnl=Decimal("0"),
+            total_realized_pnl=Decimal("0"),
+            open_position_count=0,
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        assert snap.exposure_by_symbol == {}
+        assert snap.total_exposure_pct == Decimal("0")
+
+    def test_account_snapshot_builder_maps_exposure_fields(self):
+        snap = PortfolioSnapshot(
+            positions=(),
+            equity=Decimal("10000"),
+            cash=Decimal("10000"),
+            total_unrealized_pnl=Decimal("0"),
+            total_realized_pnl=Decimal("0"),
+            open_position_count=1,
+            exposure_by_symbol={"BTC/USDT": Decimal("0.25")},
+            total_exposure_pct=Decimal("0.25"),
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        result = AccountSnapshotBuilder.build(snap)
+        assert result.open_position_count == 1
+        assert result.exposure_by_symbol == {"BTC/USDT": Decimal("0.25")}
+        assert result.total_exposure_pct == Decimal("0.25")
