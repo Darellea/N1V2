@@ -82,7 +82,8 @@ class SignalCombiner:
     @staticmethod
     def _extract_confidence(signal: TradingSignal) -> Decimal:
         """Extract the ML confidence from a signal's metadata as Decimal."""
-        ml_raw: Any = signal.metadata.get("ml_prediction")
+        # metadata values are untyped dict payloads from TradingSignal — Any is unavoidable here
+        ml_raw: Any = signal.metadata.get("ml_prediction")  # noqa: ANN401
         if ml_raw is None:
             return Decimal("0")
 
@@ -95,7 +96,7 @@ class SignalCombiner:
         return Decimal("0")
 
     @staticmethod
-    def _deserialize_ml_prediction(data: dict[str, Any]) -> MLPrediction:
+    def _deserialize_ml_prediction(data: dict[str, Any]) -> MLPrediction:  # noqa: ANN401 — dict values are JSON-deserialized
         """Build an ``MLPrediction`` from a JSON-safe dictionary."""
         return MLPrediction(
             direction=int(data["direction"]),

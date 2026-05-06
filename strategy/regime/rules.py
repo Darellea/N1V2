@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 import structlog
 
@@ -52,11 +52,12 @@ class RegimeRuleClassifier:
             try:
                 if rule.condition(bars):
                     return rule.label
-            except Exception:
-                logger.exception(
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
                     "regime_rule_failed",
                     rule_label=rule.label.value,
                     rule_priority=rule.priority,
+                    error=str(exc),
                 )
                 continue
 

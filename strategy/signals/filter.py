@@ -42,7 +42,8 @@ class MLConfidenceFilter:
 
         for signal in signals:
             # --- 1. Extract ML prediction metadata -------------------------
-            ml_raw: Any = signal.metadata.get("ml_prediction")
+            # metadata values are untyped dict payloads from TradingSignal — Any is unavoidable here
+            ml_raw: Any = signal.metadata.get("ml_prediction")  # noqa: ANN401
             if ml_raw is None:
                 raise StrategyError(
                     f"signal {signal.idempotency_key!r} has no "

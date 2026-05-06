@@ -25,6 +25,7 @@ class RiskManagerInterface(Protocol):
         self,
         signal: TradingSignal,
         account: AccountSnapshot,
+        stops: StopLevels | None = None,
     ) -> RiskDecision:
         """Run pre-trade risk checks.
 

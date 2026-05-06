@@ -28,15 +28,15 @@ class RuleBasedRegimeDetector:
         volatility_threshold: Decimal = Decimal("0.03"),
     ) -> None:
         if lookback < 1:
-            raise ValueError("lookback must be >= 1")
+            raise StrategyRegimeError("lookback must be >= 1")
         if fast_period < 1:
-            raise ValueError("fast_period must be >= 1")
+            raise StrategyRegimeError("fast_period must be >= 1")
         if slow_period < 1:
-            raise ValueError("slow_period must be >= 1")
+            raise StrategyRegimeError("slow_period must be >= 1")
         if atr_period < 1:
-            raise ValueError("atr_period must be >= 1")
+            raise StrategyRegimeError("atr_period must be >= 1")
         if volatility_threshold <= Decimal("0"):
-            raise ValueError("volatility_threshold must be > 0")
+            raise StrategyRegimeError("volatility_threshold must be > 0")
 
         self._lookback = lookback
         self._fast_period = fast_period

@@ -143,6 +143,14 @@ class StopLevels:
             raise ValueError("StopLevels.stop_loss must be > 0")
         if self.take_profit <= Decimal("0"):
             raise ValueError("StopLevels.take_profit must be > 0")
+        if self.partial_take_profit is not None:
+            lo = min(self.stop_loss, self.take_profit)
+            hi = max(self.stop_loss, self.take_profit)
+            if not (lo < self.partial_take_profit < hi):
+                raise ValueError(
+                    f"partial_take_profit {self.partial_take_profit} must lie strictly "
+                    f"between stop_loss {self.stop_loss} and take_profit {self.take_profit}"
+                )
 
 
 @dataclass(frozen=True)
