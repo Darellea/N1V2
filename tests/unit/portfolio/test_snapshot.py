@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 
 from infrastructure.enums import SignalType
+from infrastructure.exceptions import PortfolioError
 from portfolio.snapshot import (
     AccountSnapshotBuilder,
     PortfolioSnapshot,
@@ -48,7 +49,7 @@ class TestPosition:
             pos.symbol = "ETH/USDT"  # type: ignore[misc]
 
     def test_position_rejects_neutral_side(self):
-        with pytest.raises(ValueError, match="must be LONG or SHORT"):
+        with pytest.raises(PortfolioError, match="must be LONG or SHORT"):
             Position(
                 symbol="BTC/USDT",
                 side=SignalType.NEUTRAL,
@@ -62,7 +63,7 @@ class TestPosition:
             )
 
     def test_position_rejects_naive_datetime(self):
-        with pytest.raises(ValueError, match="timezone-aware"):
+        with pytest.raises(PortfolioError, match="timezone-aware"):
             Position(
                 symbol="BTC/USDT",
                 side=SignalType.LONG,
@@ -101,7 +102,7 @@ class TestPortfolioSnapshot:
         assert isinstance(snap.positions, tuple)
 
     def test_rejects_naive_timestamp(self):
-        with pytest.raises(ValueError, match="timezone-aware"):
+        with pytest.raises(PortfolioError, match="timezone-aware"):
             PortfolioSnapshot(
                 positions=(),
                 equity=Decimal("10000"),

@@ -7,6 +7,7 @@ from decimal import Decimal
 import structlog
 
 from infrastructure.enums import SignalType
+from infrastructure.exceptions import PortfolioError
 from infrastructure.types import AccountSnapshot
 
 logger = structlog.get_logger(__name__)
@@ -28,9 +29,11 @@ class Position:
 
     def __post_init__(self) -> None:
         if self.side not in (SignalType.LONG, SignalType.SHORT):
-            raise ValueError(f"Position.side must be LONG or SHORT, got {self.side!r}")
+            raise PortfolioError(
+                f"Position.side must be LONG or SHORT, got {self.side!r}",
+            )
         if self.opened_at.tzinfo is None:
-            raise ValueError("Position.opened_at must be timezone-aware (UTC)")
+            raise PortfolioError("Position.opened_at must be timezone-aware (UTC)")
 
     @staticmethod
     def compute_unrealized_pnl(
@@ -71,7 +74,9 @@ class PortfolioSnapshot:
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:
-            raise ValueError("PortfolioSnapshot.timestamp must be timezone-aware (UTC)")
+            raise PortfolioError(
+                "PortfolioSnapshot.timestamp must be timezone-aware (UTC)",
+            )
 
 
 class AccountSnapshotBuilder:
@@ -109,7 +114,7 @@ class AccountSnapshotBuilder:
                 exposure_by_symbol=snapshot.exposure_by_symbol,
                 total_exposure_pct=snapshot.total_exposure_pct,
             )
-        except Exception as exc:  # noqa: BLE001 — never raise
+        except (AttributeError, TypeError) as exc:  # noqa: BLE001 — defensive mapping guard
             logger.warning(
                 "account_snapshot_build_failed",
                 error=str(exc),

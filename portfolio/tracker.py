@@ -286,8 +286,11 @@ class PortfolioTracker:
 
                 self._last_reconciliation = datetime.now(UTC)
 
-            except Exception:  # noqa: BLE001 — never crash
-                logger.exception("portfolio_reconciliation_error")
+            except Exception as exc:  # noqa: BLE001 — never crash on reconciliation
+                logger.warning(
+                    "portfolio_reconciliation_failed",
+                    error=str(exc),
+                )
 
     async def start(self) -> None:
         """Start the background reconciliation loop and subscribe to fills."""
@@ -365,11 +368,12 @@ class PortfolioTracker:
             await asyncio.sleep(interval)
             await self.reconcile()
 
-    def _fetch_exchange_positions(self) -> dict[str, dict[str, Any]]:
+    def _fetch_exchange_positions(self) -> dict[str, dict[str, Any]]:  # noqa: ANN401
         """Synchronous call to fetch positions from the exchange client.
 
         Returns a dict keyed by symbol with position data.
         """
+        # Exchange position payloads are untyped dict responses from external API — Any is unavoidable
         if not hasattr(self._client, "fetch_positions"):
             return {}
         # The exchange client's fetch_positions is a blocking ccxt call
