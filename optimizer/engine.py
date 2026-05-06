@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import random
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -58,7 +59,7 @@ class OptimizerEngine:
                 retryable=False,
             )
 
-        all_params = self._search_space.combinations()
+        all_params = await asyncio.to_thread(self._search_space.combinations)
         max_iterations = self._config.optimizer.max_iterations
         seed = self._config.optimizer.random_seed
         target_metric = self._config.optimizer.target_metric

@@ -39,6 +39,7 @@ class LiveExecutor(BaseExecutor):
         self._client = client
         self._config = config
         self._event_bus = event_bus
+        # TODO: Phase E — concurrent submit_order safety
         self._fill_event: asyncio.Event = asyncio.Event()
         self._pending_report: ExecutionReport | None = None
 

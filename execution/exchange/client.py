@@ -100,7 +100,8 @@ class _CcxtClientMixin:
             "enableRateLimit": False,
         })
 
-    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+     # ccxt API responses are untyped dict/list payloads — Any is unavoidable at this boundary
+      async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
         """Wrap a blocking ``ccxt`` method call in ``asyncio.to_thread``.
 
         Raises:
@@ -188,6 +189,7 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             symbol,
             order_type,
             side,
+            # ccxt requires float at API boundary — Decimal maintained internally
             float(size),
         )
 
@@ -329,6 +331,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             symbol,
             order_type,
             side,
+            # ccxt requires float at API boundary — Decimal maintained internally
             float(size),
         )
 

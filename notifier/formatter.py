@@ -24,12 +24,13 @@ def _fmt_decimal(value: Decimal) -> str:
     return f"{value:.6f}"
 
 
+# Discord embed fields are heterogeneous dict payloads — Any is unavoidable
 def _embed_base(
     title: str,
     color: int,
     fields: list[dict[str, object]],
     timestamp: datetime | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any]:  # noqa: ANN401
     return {
         "title": title,
         "color": color,

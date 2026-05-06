@@ -141,7 +141,8 @@ class BacktestExecutor(BaseExecutor):
         size: Decimal,
         stops: StopLevels,
     ) -> ExecutionReport:
-        fill_price, fee = self._fill_simulator.simulate(
+        fill_price, fee = await asyncio.to_thread(
+            self._fill_simulator.simulate,
             signal,
             size,
             self._bars,

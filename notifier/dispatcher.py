@@ -53,8 +53,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_trade(payload.report)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="TradeExecuted", title=embed.get("title"))
-        except Exception:
-            logger.warning("notification_failed", event_type="TradeExecuted")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification_failed", event_type="TradeExecuted", error=str(exc))
 
     async def _on_component_failed(self, event: Event) -> None:
         payload: ComponentFailed = event.payload
@@ -62,8 +62,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_component_failed(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="ComponentFailed", title=embed.get("title"))
-        except Exception:
-            logger.warning("notification_failed", event_type="ComponentFailed")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification_failed", event_type="ComponentFailed", error=str(exc))
 
     async def _on_bot_shutdown(self, event: Event) -> None:
         payload: BotShutdown = event.payload
@@ -71,8 +71,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_shutdown(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="BotShutdown", title=embed.get("title"))
-        except Exception:
-            logger.warning("notification_failed", event_type="BotShutdown")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification_failed", event_type="BotShutdown", error=str(exc))
 
     async def _on_shutdown_requested(self, event: Event) -> None:
         payload: BotShutdownRequested = event.payload
@@ -80,8 +80,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_shutdown_requested(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="BotShutdownRequested", title=embed.get("title"))
-        except Exception:
-            logger.warning("notification_failed", event_type="BotShutdownRequested")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification_failed", event_type="BotShutdownRequested", error=str(exc))
 
     async def _on_component_unhealthy(self, event: Event) -> None:
         payload: ComponentUnhealthy = event.payload
@@ -91,5 +91,5 @@ class NotificationDispatcher:
             embed = self._formatter.format_component_unhealthy(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="ComponentUnhealthy", title=embed.get("title"))
-        except Exception:
-            logger.warning("notification_failed", event_type="ComponentUnhealthy")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notification_failed", event_type="ComponentUnhealthy", error=str(exc))
