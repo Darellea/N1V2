@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -114,7 +115,7 @@ class AlertDispatcher:
                             title=alert.title,
                             severity=alert.severity.value,
                         )
-        except Exception as exc:  # noqa: BLE001
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:  # noqa: BLE001
             self._logger.warning(
                 "discord_alert_failed",
                 error=str(exc),

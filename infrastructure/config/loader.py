@@ -19,6 +19,7 @@ import warnings
 from pathlib import Path
 from typing import Any
 from dotenv import load_dotenv
+from pydantic import ValidationError
 
 from infrastructure.config.env_var_schema import parse_env_overrides
 from infrastructure.config.models import N1V2Config
@@ -130,7 +131,7 @@ def load_config(
     # Construct and validate via Pydantic
     try:
         config = N1V2Config(**merged)
-    except Exception as exc:
+    except (ValidationError, json.JSONDecodeError, OSError) as exc:
         raise ConfigError(f"Configuration validation failed: {exc}") from exc
 
     # Mode-aware validation
@@ -139,7 +140,6 @@ def load_config(
             config.validate_for_mode(mode)
         except ConfigError:
             raise
-        except Exception as exc:
-            raise ConfigError(f"Mode validation failed: {exc}") from exc
+
 
     return config

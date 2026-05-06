@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
+from decimal import Decimal
 
 from infrastructure.enums import Timeframe, TradingMode
 from infrastructure.exceptions import EventError

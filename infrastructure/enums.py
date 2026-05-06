@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Shared enumerations for the N1V2 cryptocurrency trading framework.
 
 This module defines the canonical set of string-backed enumerations used
