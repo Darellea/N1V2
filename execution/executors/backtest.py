@@ -6,6 +6,7 @@ from __future__ import annotations
 logic to a pluggable ``FillSimulatorProtocol``.
 """
 
+import asyncio
 from abc import abstractmethod
 from datetime import UTC, datetime
 from decimal import Decimal

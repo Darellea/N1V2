@@ -25,7 +25,14 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
 from infrastructure.events import Event, EventBus
-from infrastructure.exceptions import N1V2Error
+from infrastructure.exceptions import (
+    DataFetchError,
+    ExecutionError,
+    MLError,
+    N1V2Error,
+    RiskCalculationError,
+    StrategyError,
+)
 from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
 from infrastructure.types import AccountSnapshot, OHLCV
@@ -197,8 +204,11 @@ class BotEngine:
                     await self._process_bars(bars)
             except asyncio.TimeoutError:
                 continue
-            except Exception:  # noqa: BLE001 — per-cycle, never crash loop
-                logger.exception("live_paper_cycle_error")
+            except (StrategyError, RiskCalculationError, ExecutionError, DataFetchError) as exc:
+                logger.error("trading_loop_error", error=str(exc), error_type=type(exc).__name__)
+            except Exception as exc:  # noqa: BLE001 — truly unexpected, log + re-raise
+                logger.critical("unexpected_trading_loop_error", error=str(exc), error_type=type(exc).__name__)
+                raise
 
     async def _backtest_loop(self) -> None:
         """Historical bar iteration for BACKTEST mode.
@@ -359,11 +369,13 @@ class BotEngine:
             for signal in filtered:
                 if self._shutdown_event.is_set():
                     return
-
                 await self._process_signal(signal, bars)
 
-        except Exception:  # noqa: BLE001 — per-cycle, never crash loop
-            logger.exception("cycle_error", symbol=symbol, timeframe=timeframe.value)
+        except (DataFetchError, StrategyError, MLError, RiskCalculationError) as exc:
+            logger.error("cycle_error", error=str(exc), error_type=type(exc).__name__, symbol=symbol, timeframe=timeframe.value)
+        except Exception as exc:  # noqa: BLE001 — truly unexpected, log + re-raise
+            logger.critical("cycle_error_unexpected", error=str(exc), error_type=type(exc).__name__, symbol=symbol, timeframe=timeframe.value)
+            raise
         finally:
             clear_contextvars()
 
@@ -372,11 +384,12 @@ class BotEngine:
         signal: TradingSignal,
         bars: list[OHLCV],
     ) -> None:
-        """Evaluate risk, size position, compute stops, submit order."""
+        """Evaluate risk, compute stops, size position, and submit order."""
         try:
-            # 1. Risk evaluation
+            # 1. Risk evaluation — compute stops FIRST to enable R:R gating
             account = await self._portfolio_tracker.snapshot()
-            decision = await self._risk_manager.evaluate(signal, account)
+            stops = await self._risk_manager.compute_stops(signal, bars)
+            decision = await self._risk_manager.evaluate(signal, account, stops=stops)
             if not decision.approved:
                 return
 
@@ -385,10 +398,7 @@ class BotEngine:
             if size <= Decimal("0"):
                 return
 
-            # 3. Compute stops
-            stops = await self._risk_manager.compute_stops(signal, bars)
-
-            # 4. Submit order
+            # 3. Submit order
             report = await self._executor.submit_order(signal, size, stops)
 
             # 5. Update circuit breaker

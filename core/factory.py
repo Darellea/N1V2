@@ -9,7 +9,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.di import Container
 from infrastructure.enums import TradingMode
 from infrastructure.events import EventBus
-from infrastructure.exceptions import ConfigurationError
+from infrastructure.exceptions import ConfigurationError, StrategyError
 from infrastructure.observability.health import HealthRegistry
 
 from data.cache import OHLCVCache
@@ -393,7 +393,18 @@ class BotFactory:
                 )
             except ConfigurationError:
                 raise
+            except (ImportError, AttributeError, StrategyError) as exc:
+                logger.error(
+                    "strategy_load_failed",
+                    fqcn=fqcn,
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                )
+                raise ConfigurationError(
+                    f"Failed to load strategy {fqcn!r}: {exc}",
+                ) from exc
             except Exception as exc:
+                # Unexpected — re-raise as ConfigurationError to preserve interface
                 raise ConfigurationError(
                     f"Failed to load strategy {fqcn!r}: {exc}",
                 ) from exc

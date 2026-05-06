@@ -116,11 +116,13 @@ class TestBotEngine:
     async def test_per_cycle_error_does_not_crash_loop(
         self, config: N1V2Config, event_bus: FakeEventBus
     ) -> None:
+        """Unexpected errors from _process_bars are re-raised (not swallowed)."""
         ml_predictor = AsyncMock()
         ml_predictor.predict.side_effect = RuntimeError("boom")
         engine = self._make_engine(config, event_bus, ml_predictor=ml_predictor)
         bars = OHLCVFactory.build_sequence(n=5)
-        await engine._process_bars(bars)
+        with pytest.raises(RuntimeError, match="boom"):
+            await engine._process_bars(bars)
 
     async def test_bot_shutdown_requested_event_triggers_stop(
         self, config: N1V2Config, event_bus: FakeEventBus

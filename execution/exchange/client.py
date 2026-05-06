@@ -101,7 +101,7 @@ class _CcxtClientMixin:
         })
 
      # ccxt API responses are untyped dict/list payloads — Any is unavoidable at this boundary
-      async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
         """Wrap a blocking ``ccxt`` method call in ``asyncio.to_thread``.
 
         Raises:

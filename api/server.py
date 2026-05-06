@@ -61,7 +61,8 @@ def create_app(
         lifespan=lifespan,
     )
 
-    signal_buffer: deque[dict[str, Any]] = deque(maxlen=config.api.signal_buffer_size)
+    # Signal buffer stores untyped serialized signal dicts from event bus — Any is unavoidable
+    signal_buffer: deque[dict[str, Any]] = deque(maxlen=config.api.signal_buffer_size)  # noqa: ANN401
 
     async def _on_trade_executed(event: Event) -> None:
         """Populate the signal ring buffer on ``TradeExecuted`` events."""

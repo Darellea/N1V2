@@ -40,7 +40,8 @@ class AppState:
     health_registry: HealthRegistry
     bot_engine: BotEngine
     start_time: datetime
-    signal_buffer: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=100))
+    # Serialized signal dicts from event bus — Any is unavoidable
+    signal_buffer: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=100))  # noqa: ANN401
 
 # ---------------------------------------------------------------------------
 # Pydantic response models
@@ -163,9 +164,9 @@ async def status(
 ) -> StatusResponse:
     """Return current system status."""
     engine = app_state.bot_engine
-    strategies = [s.strategy_id for s in engine._strategies]  # type: ignore[union-attr]
+    strategies = [s.strategy_id for s in engine._strategies]  # noqa: SLF001 — read-only access to private; no public getter exists
     return StatusResponse(
-        mode=engine._mode.value,  # type: ignore[union-attr]
+        mode=engine._mode.value,  # noqa: SLF001 — read-only access to private; no public getter exists
         uptime_seconds=(datetime.now(UTC) - app_state.start_time).total_seconds(),
         active_strategies=strategies,
         timestamp=datetime.now(UTC),
