@@ -3,6 +3,7 @@ from __future__ import annotations
 """Dataset loader that reads parquet files and produces feature/label arrays."""
 
 import asyncio
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -57,10 +58,12 @@ class MLDatasetLoader:
 
         try:
             df: pd.DataFrame = await asyncio.to_thread(pd.read_parquet, file_path)
-        except Exception as exc:
+        except (pd.errors.ParserError, pd.errors.EmptyDataError, OSError, FileNotFoundError) as exc:
+            # I/O errors (OSError excluding FileNotFoundError) are retryable; others are not.
+            retryable = isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError)
             raise MLError(
                 f"Failed to read parquet file {file_path}: {exc}",
-                retryable=True,
+                retryable=retryable,
             ) from exc
 
         if df.empty:
@@ -73,11 +76,11 @@ class MLDatasetLoader:
                 symbol=symbol,
                 timeframe=None,  # type: ignore[arg-type]  # timeline is loaded externally
                 timestamp=row.get("timestamp", pd.Timestamp.now("UTC")).to_pydatetime(),
-                open=row["open"],
-                high=row["high"],
-                low=row["low"],
-                close=row["close"],
-                volume=row["volume"],
+                open=Decimal(str(row["open"])),
+                high=Decimal(str(row["high"])),
+                low=Decimal(str(row["low"])),
+                close=Decimal(str(row["close"])),
+                volume=Decimal(str(row["volume"])),
             ))
 
         # Compute features

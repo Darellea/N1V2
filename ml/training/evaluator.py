@@ -115,8 +115,11 @@ class ModelEvaluator:
             try:
                 y_proba = model.predict_proba(dataset.X)[:, 1]
                 roc_auc = float(roc_auc_score(dataset.y, y_proba))
-            except Exception:
-                roc_auc = 0.0
+            except ValueError as exc:
+                raise MLError(
+                    f"roc_auc_score failed: {exc}",
+                    retryable=False,
+                ) from exc
 
             precision = float(precision_score(dataset.y, y_pred, zero_division=0))
             recall = float(recall_score(dataset.y, y_pred, zero_division=0))

@@ -58,7 +58,7 @@ class MLPredictor:
             An ``MLPrediction`` with regime, confidence, and direction.
         """
         # 1. Compute feature vector
-        features = self._engineer.compute(bars)
+        features = await asyncio.to_thread(self._engineer.compute, bars)
         last_features = features[-1, :] if features.shape[0] > 0 else features
 
         # 2. Feature hash
@@ -102,14 +102,11 @@ class MLPredictor:
             fallback = fallback_prediction
             await self._prediction_cache.put(feature_hash, fallback)
             return fallback
-        except Exception:
-            logger.exception("ml_prediction_error", feature_hash=feature_hash)
-            cached = await self._prediction_cache.get(feature_hash)
-            if cached is not None:
-                return cached
-            fallback = fallback_prediction
-            await self._prediction_cache.put(feature_hash, fallback)
-            return fallback
+        except (MLError, asyncio.TimeoutError) as exc:
+            raise MLError(
+                f"ML prediction failed: {exc}",
+                retryable=False,
+            ) from exc
 
         # 5. Construct direction from signal metadata if available, else use confidence sign
         direction = signal.metadata.get("ml_direction", 0)

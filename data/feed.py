@@ -91,12 +91,15 @@ class LiveDataFeed(ILiveDataProvider):
             async with self._lock:
                 callback = self._subscriptions.get((symbol, timeframe))
             if callback is not None:
+                # Ensure ascending chronological order (WARN-01)
+                sorted_bars = sorted(group_bars, key=lambda bar: bar.timestamp)
                 try:
-                    await callback(group_bars)
-                except Exception:
+                    await callback(sorted_bars)
+                except Exception as exc:  # noqa: BLE001
                     logger.exception(
                         "live_data_callback_failed",
                         symbol=symbol,
                         timeframe=timeframe.value,
-                        bar_count=len(group_bars),
+                        bar_count=len(sorted_bars),
+                        error=str(exc),
                     )

@@ -16,7 +16,7 @@ from infrastructure.exceptions import MLError
 from ml.features.loader import MLDatasetLoader
 
 
-@dataclass
+@dataclass(frozen=True)
 class TrainingDataset:
     """Holds feature matrix and label vector for model training."""
 

@@ -96,10 +96,12 @@ class ParquetDataLoader(IHistoricalDataProvider):
             df: pd.DataFrame = await asyncio.to_thread(
                 pd.read_parquet, parquet_path,
             )
-        except Exception as exc:
+        except (pd.errors.ParserError, pd.errors.EmptyDataError, OSError, FileNotFoundError) as exc:
+            # I/O errors (OSError excluding FileNotFoundError) are retryable; others are not.
+            retryable = isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError)
             raise DataFetchError(
                 f"I/O error reading {parquet_path}: {exc}",
-                retryable=True,
+                retryable=retryable,
             ) from exc
 
         # Validate required columns exist.
