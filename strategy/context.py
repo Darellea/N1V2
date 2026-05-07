@@ -105,6 +105,7 @@ class SignalContextBuilder:
             bars=tuple(self._bars),
             account=self._account,
             regime=RegimeLabel(self._ml_prediction.regime),
+            ml_prediction=self._ml_prediction,
             correlation_id=correlation_id,
         )
 

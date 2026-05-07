@@ -11,7 +11,7 @@ from infrastructure.enums import Timeframe
 from infrastructure.events import EVENT_SIGNAL_GENERATED, Event
 from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import OHLCV, AccountSnapshot, SignalContext
+from infrastructure.types import MLPrediction, OHLCV, AccountSnapshot, SignalContext
 from strategy.base import BaseStrategy
 
 
@@ -73,10 +73,18 @@ class TestBaseStrategy:
             free_margin=Decimal("10000"),
             timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
         )
+        ml_pred = MLPrediction(
+            direction=0,
+            confidence=0.0,
+            regime="trending_up",
+            model_version="v1.0",
+            feature_hash="testhash123456",
+        )
         return SignalContext(
             bars=(bar,),
             account=account,
             regime="trending_up",
+            ml_prediction=ml_pred,
             correlation_id=correlation_id,
         )
 

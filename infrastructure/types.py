@@ -87,6 +87,7 @@ class SignalContext:
     bars: tuple[OHLCV, ...]
     account: AccountSnapshot
     regime: RegimeLabel
+    ml_prediction: MLPrediction
     correlation_id: str
 
     def __post_init__(self) -> None:
