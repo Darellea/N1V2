@@ -23,8 +23,13 @@ class MACDStrategy(BaseStrategy):
     SHORT signals when the MACD line crosses below the signal line.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="macd", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "macd",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.macd
         self._fast_period: int = cfg.fast_period
         self._slow_period: int = cfg.slow_period

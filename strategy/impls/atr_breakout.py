@@ -25,8 +25,13 @@ class ATRBreakoutStrategy(BaseStrategy):
     immediately before the current bar (current bar excluded).
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="atr_breakout", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "atr_breakout",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.atr_breakout
         self._atr_period: int = cfg.atr_period
         self._lookback: int = cfg.lookback

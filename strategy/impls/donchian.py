@@ -25,8 +25,13 @@ class DonchianStrategy(BaseStrategy):
     is excluded from the lookback window.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="donchian", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "donchian",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.donchian
         self._period: int = cfg.period
         self._ml_weight: Decimal = cfg.ml_weight

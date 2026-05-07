@@ -23,8 +23,13 @@ class OBVStrategy(BaseStrategy):
     when OBV crosses below its EMA.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="obv", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "obv",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.obv
         self._obv_ema_period: int = cfg.obv_ema_period
         self._ml_weight: Decimal = cfg.ml_weight

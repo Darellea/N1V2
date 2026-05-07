@@ -23,8 +23,13 @@ class RSIStrategy(BaseStrategy):
     SHORT signals when RSI crosses below the overbought threshold.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="rsi", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "rsi",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.rsi
         self._period: int = cfg.period
         self._oversold: Decimal = cfg.oversold

@@ -28,7 +28,7 @@
     "rr_tolerance": 0.05
   },
   "strategy": {
-    "enabled_strategies": ["ema_cross"],
+    "enabled_strategies": ["strategy.impls.ema_cross.EMACrossStrategy"],
     "symbols": ["BTC/USDT"],
     "timeframes": ["1h"],
     "max_signals_per_cycle": 10,

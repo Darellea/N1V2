@@ -24,8 +24,13 @@ class VWAPPullbackStrategy(BaseStrategy):
     back toward it.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="vwap_pullback", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "vwap_pullback",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.vwap_pullback
         self._vwap_period: int = cfg.vwap_period
         self._pullback_threshold: Decimal = cfg.pullback_threshold

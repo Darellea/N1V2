@@ -23,8 +23,13 @@ class EMACrossStrategy(BaseStrategy):
     SHORT signals when the fast EMA crosses below the slow EMA.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="ema_cross", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "ema_cross",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.ema_cross
         self._fast_period: int = cfg.fast_period
         self._slow_period: int = cfg.slow_period

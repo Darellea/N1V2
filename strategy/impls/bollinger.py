@@ -23,8 +23,13 @@ class BollingerStrategy(BaseStrategy):
     SHORT signals when price crosses back below the upper band.
     """
 
-    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
-        super().__init__(strategy_id="bollinger", config=config, event_bus=event_bus)
+    def __init__(
+        self,
+        strategy_id: str = "bollinger",
+        config: N1V2Config = None,  # type: ignore[assignment]
+        event_bus: EventBus = None,  # type: ignore[assignment]
+    ) -> None:
+        super().__init__(strategy_id=strategy_id, config=config, event_bus=event_bus)
         cfg = config.strategy.bollinger
         self._period: int = cfg.period
         self._num_std: Decimal = cfg.num_std
