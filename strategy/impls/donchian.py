@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import structlog
+
+from infrastructure.config.models import N1V2Config
+from infrastructure.enums import RegimeLabel, SignalStrength, SignalType
+from infrastructure.events import EventBus
+from infrastructure.exceptions import StrategyError
+from infrastructure.signals import TradingSignal
+from infrastructure.types import SignalContext
+from strategy.base import BaseStrategy
+from strategy.indicators import rolling_max, rolling_min
+
+
+class DonchianStrategy(BaseStrategy):
+    """Donchian Channel breakout strategy.
+
+    Generates LONG signals when the close price breaks above the N-bar high
+    and SHORT signals when the close price breaks below the N-bar low.
+    The channel is computed from the *previous* bars only — the current bar
+    is excluded from the lookback window.
+    """
+
+    def __init__(self, config: N1V2Config, event_bus: EventBus) -> None:
+        super().__init__(strategy_id="donchian", config=config, event_bus=event_bus)
+        cfg = config.strategy.donchian
+        self._period: int = cfg.period
+        self._ml_weight: Decimal = cfg.ml_weight
+        self._logger = structlog.get_logger()
+
+    # ------------------------------------------------------------------
+    # Config validation
+    # ------------------------------------------------------------------
+
+    async def validate_config(self) -> None:
+        """Validate Donchian Channel configuration parameters.
+
+        Raises:
+            StrategyError: On any invalid parameter combination.
+        """
+        if self._period < 2:
+            raise StrategyError("period must be >= 2")
+        if not (Decimal("0.0") <= self._ml_weight <= Decimal("1.0")):
+            raise StrategyError("ml_weight must be in [0.0, 1.0]")
+
+    # ------------------------------------------------------------------
+    # Signal generation
+    # ------------------------------------------------------------------
+
+    async def generate_signals(
+        self,
+        context: SignalContext,
+    ) -> list[TradingSignal]:
+        """Produce Donchian Channel breakout signals from *context*.
+
+        Returns a list of length 0 or 1.  Never raises.
+        """
+        try:
+            # -- minimum bars guard ------------------------------------------
+            if len(context.bars) < self._period + 1:
+                return []
+
+            # -- regime check (before indicator computation) -----------------
+            regime = context.regime
+            regime_penalty = Decimal("1.0")
+            if regime == RegimeLabel.RANGING:
+                return []
+            if regime == RegimeLabel.UNKNOWN:
+                regime_penalty = Decimal("0.5")
+
+            # -- extract high / low / close ----------------------------------
+            highs = [bar.high for bar in context.bars]
+            lows = [bar.low for bar in context.bars]
+            closes = [bar.close for bar in context.bars]
+
+            # -- compute Donchian Channel (excludes current bar) -------------
+            # Pass high[:-1] / low[:-1] so the channel uses only prior bars
+            dc_upper_series = rolling_max(highs[:-1], self._period)
+            dc_lower_series = rolling_min(lows[:-1], self._period)
+
+            dc_upper = dc_upper_series[-1]
+            dc_lower = dc_lower_series[-1]
+            dc_mid = (dc_upper + dc_lower) / Decimal("2")
+            channel_width = dc_upper - dc_lower
+
+            # -- sentinel checks ---------------------------------------------
+            if dc_upper == Decimal("0") or dc_lower == Decimal("0"):
+                return []
+            if channel_width == Decimal("0"):
+                return []
+
+            current_close = closes[-1]
+
+            # -- breakout detection ------------------------------------------
+            is_long = current_close > dc_upper
+            is_short = current_close < dc_lower
+
+            if not is_long and not is_short:
+                return []
+
+            signal_type = SignalType.LONG if is_long else SignalType.SHORT
+
+            # -- ML prediction helpers ---------------------------------------
+            ml_pred_dict = context.ml_prediction.to_dict()
+            ml_confidence = Decimal(str(context.ml_prediction.confidence))
+            ml_direction = context.ml_prediction.direction
+
+            # -- ML direction contradiction ----------------------------------
+            if (
+                signal_type == SignalType.LONG
+                and ml_direction == -1
+                and ml_confidence > Decimal("0.7")
+            ):
+                return []
+            if (
+                signal_type == SignalType.SHORT
+                and ml_direction == 1
+                and ml_confidence > Decimal("0.7")
+            ):
+                return []
+
+            # -- technical confidence ----------------------------------------
+            if signal_type == SignalType.LONG:
+                excess = current_close - dc_upper
+            else:
+                excess = dc_lower - current_close
+            excess = max(excess, Decimal("0"))
+
+            technical_confidence = min(
+                excess / (channel_width * Decimal("0.1")),
+                Decimal("1.0"),
+            )
+
+            # Apply regime penalty to technical confidence only
+            technical_confidence *= regime_penalty
+
+            # -- blend with ML confidence ------------------------------------
+            confidence = (
+                technical_confidence * (Decimal("1") - self._ml_weight)
+                + ml_confidence * self._ml_weight
+            )
+            confidence = max(Decimal("0.0"), min(confidence, Decimal("1.0")))
+
+            if confidence == Decimal("0.0"):
+                return []
+
+            # -- signal strength ---------------------------------------------
+            if confidence < Decimal("0.40"):
+                strength = SignalStrength.WEAK
+            elif confidence < Decimal("0.70"):
+                strength = SignalStrength.MODERATE
+            else:
+                strength = SignalStrength.STRONG
+
+            # -- build signal ------------------------------------------------
+            bar_timestamp = context.bars[-1].timestamp
+            current_price = current_close
+
+            idempotency_key = hashlib.sha256(
+                f"{self.strategy_id}"
+                f"|{context.bars[0].symbol}"
+                f"|{signal_type.name}"
+                f"|{bar_timestamp.isoformat()}".encode(),
+            ).hexdigest()
+
+            signal = TradingSignal(
+                symbol=context.bars[0].symbol,
+                timeframe=context.bars[0].timeframe,
+                signal_type=signal_type,
+                strength=strength,
+                bar_timestamp=bar_timestamp,
+                created_at=datetime.now(timezone.utc),
+                strategy_id=self.strategy_id,
+                idempotency_key=idempotency_key,
+                amount=Decimal("1"),
+                current_price=current_price,
+                metadata={
+                    "ml_prediction": ml_pred_dict,
+                    "indicators": {
+                        "dc_upper": str(dc_upper),
+                        "dc_lower": str(dc_lower),
+                        "dc_mid": str(dc_mid),
+                        "channel_width": str(channel_width),
+                    },
+                },
+            )
+
+            return [signal]
+
+        except Exception as exc:  # noqa: BLE001
+            self._logger.error("donchian_generate_failed", error=str(exc))
+            return []
