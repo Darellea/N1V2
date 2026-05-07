@@ -53,6 +53,35 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     ),
     "N1V2_ML_USE_REGIME_SCALING": ("ml", "use_regime_scaling"),
     # ------------------------------------------------------------------
+    # Strategy
+    # ------------------------------------------------------------------
+    "N1V2_STRATEGY_EMA_CROSS_FAST_PERIOD": ("strategy.ema_cross", "fast_period"),
+    "N1V2_STRATEGY_EMA_CROSS_SLOW_PERIOD": ("strategy.ema_cross", "slow_period"),
+    "N1V2_STRATEGY_EMA_CROSS_ML_WEIGHT": ("strategy.ema_cross", "ml_weight"),
+    "N1V2_STRATEGY_RSI_PERIOD": ("strategy.rsi", "period"),
+    "N1V2_STRATEGY_RSI_OVERSOLD": ("strategy.rsi", "oversold"),
+    "N1V2_STRATEGY_RSI_OVERBOUGHT": ("strategy.rsi", "overbought"),
+    "N1V2_STRATEGY_RSI_ML_WEIGHT": ("strategy.rsi", "ml_weight"),
+    "N1V2_STRATEGY_MACD_FAST_PERIOD": ("strategy.macd", "fast_period"),
+    "N1V2_STRATEGY_MACD_SLOW_PERIOD": ("strategy.macd", "slow_period"),
+    "N1V2_STRATEGY_MACD_SIGNAL_PERIOD": ("strategy.macd", "signal_period"),
+    "N1V2_STRATEGY_MACD_ML_WEIGHT": ("strategy.macd", "ml_weight"),
+    "N1V2_STRATEGY_BOLLINGER_PERIOD": ("strategy.bollinger", "period"),
+    "N1V2_STRATEGY_BOLLINGER_NUM_STD": ("strategy.bollinger", "num_std"),
+    "N1V2_STRATEGY_BOLLINGER_ML_WEIGHT": ("strategy.bollinger", "ml_weight"),
+    "N1V2_STRATEGY_ATR_BREAKOUT_ATR_PERIOD": ("strategy.atr_breakout", "atr_period"),
+    "N1V2_STRATEGY_ATR_BREAKOUT_LOOKBACK": ("strategy.atr_breakout", "lookback"),
+    "N1V2_STRATEGY_ATR_BREAKOUT_ATR_MULTIPLIER": ("strategy.atr_breakout", "atr_multiplier"),
+    "N1V2_STRATEGY_ATR_BREAKOUT_ML_WEIGHT": ("strategy.atr_breakout", "ml_weight"),
+    "N1V2_STRATEGY_DONCHIAN_PERIOD": ("strategy.donchian", "period"),
+    "N1V2_STRATEGY_DONCHIAN_ML_WEIGHT": ("strategy.donchian", "ml_weight"),
+    "N1V2_STRATEGY_VWAP_PULLBACK_VWAP_PERIOD": ("strategy.vwap_pullback", "vwap_period"),
+    "N1V2_STRATEGY_VWAP_PULLBACK_PULLBACK_THRESHOLD": ("strategy.vwap_pullback", "pullback_threshold"),
+    "N1V2_STRATEGY_VWAP_PULLBACK_EXTENSION_THRESHOLD": ("strategy.vwap_pullback", "extension_threshold"),
+    "N1V2_STRATEGY_VWAP_PULLBACK_ML_WEIGHT": ("strategy.vwap_pullback", "ml_weight"),
+    "N1V2_STRATEGY_OBV_OBV_EMA_PERIOD": ("strategy.obv", "obv_ema_period"),
+    "N1V2_STRATEGY_OBV_ML_WEIGHT": ("strategy.obv", "ml_weight"),
+    # ------------------------------------------------------------------
     # Backtest
     # ------------------------------------------------------------------
     "N1V2_BACKTEST_START_DATE": ("backtest", "start_date"),

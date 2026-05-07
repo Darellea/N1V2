@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
 """Safe default constants for the N1V2 configuration system.
 
@@ -147,3 +148,17 @@ DEFAULT_OPTIMIZER_SEARCH_STRATEGY: str = "random"
 # ---------------------------------------------------------------------------
 DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS: int = 30
 DEFAULT_CORE_MAX_RESTART_ATTEMPTS: int = 3
+
+# ---------------------------------------------------------------------------
+# Strategy
+# ---------------------------------------------------------------------------
+DEFAULT_STRATEGY: dict[str, Any] = {
+    "ema_cross": {"fast_period": 12, "slow_period": 26, "ml_weight": Decimal("0.3")},
+    "rsi": {"period": 14, "oversold": Decimal("30"), "overbought": Decimal("70"), "ml_weight": Decimal("0.3")},
+    "macd": {"fast_period": 12, "slow_period": 26, "signal_period": 9, "ml_weight": Decimal("0.3")},
+    "bollinger": {"period": 20, "num_std": Decimal("2.0"), "ml_weight": Decimal("0.3")},
+    "atr_breakout": {"atr_period": 14, "lookback": 20, "atr_multiplier": Decimal("1.5"), "ml_weight": Decimal("0.3")},
+    "donchian": {"period": 20, "ml_weight": Decimal("0.3")},
+    "vwap_pullback": {"vwap_period": 20, "pullback_threshold": Decimal("0.005"), "extension_threshold": Decimal("0.01"), "ml_weight": Decimal("0.3")},
+    "obv": {"obv_ema_period": 20, "ml_weight": Decimal("0.3")},
+}

@@ -27,14 +27,52 @@
     "min_reward_risk_ratio": 1.5,
     "rr_tolerance": 0.05
   },
-  "strategies": {
-    "active_strategies": ["ema_cross"],
-    "strategy_config": {
-      "ema_cross": {
-        "fast_period": 9,
-        "slow_period": 21,
-        "timeframe": "1h"
-      }
+  "strategy": {
+    "enabled_strategies": ["ema_cross"],
+    "symbols": ["BTC/USDT"],
+    "timeframes": ["1h"],
+    "max_signals_per_cycle": 10,
+    "ema_cross": {
+      "fast_period": 12,
+      "slow_period": 26,
+      "ml_weight": 0.3
+    },
+    "rsi": {
+      "period": 14,
+      "oversold": 30,
+      "overbought": 70,
+      "ml_weight": 0.3
+    },
+    "macd": {
+      "fast_period": 12,
+      "slow_period": 26,
+      "signal_period": 9,
+      "ml_weight": 0.3
+    },
+    "bollinger": {
+      "period": 20,
+      "num_std": 2.0,
+      "ml_weight": 0.3
+    },
+    "atr_breakout": {
+      "atr_period": 14,
+      "lookback": 20,
+      "atr_multiplier": 1.5,
+      "ml_weight": 0.3
+    },
+    "donchian": {
+      "period": 20,
+      "ml_weight": 0.3
+    },
+    "vwap_pullback": {
+      "vwap_period": 20,
+      "pullback_threshold": 0.005,
+      "extension_threshold": 0.01,
+      "ml_weight": 0.3
+    },
+    "obv": {
+      "obv_ema_period": 20,
+      "ml_weight": 0.3
     }
   },
   "backtest": {

@@ -282,8 +282,90 @@ class OptimizerConfig(BaseModel):
     search_strategy: str = DEFAULT_OPTIMIZER_SEARCH_STRATEGY
 
 
+class EMACrossConfig(BaseModel):
+    """Configuration for the EMA Crossover strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    fast_period: int = 12
+    slow_period: int = 26
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class RSIConfig(BaseModel):
+    """Configuration for the RSI mean-reversion strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    period: int = 14
+    oversold: Decimal = Decimal("30")
+    overbought: Decimal = Decimal("70")
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class MACDConfig(BaseModel):
+    """Configuration for the MACD trend-following strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    fast_period: int = 12
+    slow_period: int = 26
+    signal_period: int = 9
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class BollingerConfig(BaseModel):
+    """Configuration for the Bollinger Bands mean-reversion strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    period: int = 20
+    num_std: Decimal = Decimal("2.0")
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class ATRBreakoutConfig(BaseModel):
+    """Configuration for the ATR Breakout strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    atr_period: int = 14
+    lookback: int = 20
+    atr_multiplier: Decimal = Decimal("1.5")
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class DonchianConfig(BaseModel):
+    """Configuration for the Donchian Channel breakout strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    period: int = 20
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class VWAPPullbackConfig(BaseModel):
+    """Configuration for the VWAP Pullback mean-reversion strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    vwap_period: int = 20
+    pullback_threshold: Decimal = Decimal("0.005")
+    extension_threshold: Decimal = Decimal("0.01")
+    ml_weight: Decimal = Decimal("0.3")
+
+
+class OBVConfig(BaseModel):
+    """Configuration for the OBV volume-based strategy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    obv_ema_period: int = 20
+    ml_weight: Decimal = Decimal("0.3")
+
+
 class StrategyConfig(BaseModel):
-    """Strategy selection and signal limits."""
+    """Strategy selection, signal limits, and per-strategy parameters."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -313,6 +395,16 @@ class StrategyConfig(BaseModel):
         return result
 
     max_signals_per_cycle: int = 10
+
+    # Per-strategy parameter sub-configs
+    ema_cross: EMACrossConfig = EMACrossConfig()
+    rsi: RSIConfig = RSIConfig()
+    macd: MACDConfig = MACDConfig()
+    bollinger: BollingerConfig = BollingerConfig()
+    atr_breakout: ATRBreakoutConfig = ATRBreakoutConfig()
+    donchian: DonchianConfig = DonchianConfig()
+    vwap_pullback: VWAPPullbackConfig = VWAPPullbackConfig()
+    obv: OBVConfig = OBVConfig()
 
 
 class CoreConfig(BaseModel):
