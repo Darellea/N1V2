@@ -52,6 +52,7 @@ class BollingerStrategy(BaseStrategy):
             raise StrategyError("num_std must be > 0")
         if not (Decimal("0.0") <= self._ml_weight <= Decimal("1.0")):
             raise StrategyError("ml_weight must be in [0.0, 1.0]")
+        await self._mark_validated()
 
     # ------------------------------------------------------------------
     # Signal generation
