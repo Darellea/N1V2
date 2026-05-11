@@ -16,7 +16,7 @@ from data.cache import OHLCVCache
 from data.feed import LiveDataFeed
 from data.loader import ParquetDataLoader
 
-from execution.exchange.client import BybitClient
+from execution.exchange.client import BaseExchangeClient, BinanceClient, BybitClient
 from execution.exchange.rate_limiter import RateLimiter
 from execution.executors.backtest import BacktestExecutor, DefaultFillSimulator
 from execution.executors.live import LiveExecutor
@@ -105,12 +105,18 @@ class BotFactory:
         self._container.register("rate_limiter", lambda: rate_limiter)
         logger.info("wired", component="RateLimiter", mode=mode.value)
 
-        # 4. Exchange client (LIVE only)
-        exchange_client: BybitClient | None = None
+        # 4. Exchange client
+        # BinanceClient for PAPER (testnet), BybitClient for LIVE.
+        # config points to Binance testnet (https://testnet.binance.vision).
+        exchange_client: BaseExchangeClient | None = None
         if mode == TradingMode.LIVE:
             exchange_client = BybitClient(config, rate_limiter)
             self._container.register("exchange_client", lambda: exchange_client)  # type: ignore[arg-type]
             logger.info("wired", component="BybitClient", mode=mode.value)
+        elif mode == TradingMode.PAPER:
+            exchange_client = BinanceClient(config, rate_limiter)
+            self._container.register("exchange_client", lambda: exchange_client)  # type: ignore[arg-type]
+            logger.info("wired", component="BinanceClient", mode=mode.value)
 
         # 5. ML components
         engineer = FeatureEngineer()
@@ -247,8 +253,8 @@ class BotFactory:
         logger.info("wired", component=f"{type(executor).__name__}", mode=mode.value)
 
         # 13. Portfolio tracker
-        portfolio_client: BybitClient | None = exchange_client
-        if mode != TradingMode.LIVE:
+        portfolio_client: BaseExchangeClient | None = exchange_client
+        if mode not in (TradingMode.LIVE, TradingMode.PAPER):
             portfolio_client = None
         portfolio_tracker = PortfolioTracker(
             config=config,
@@ -285,6 +291,7 @@ class BotFactory:
             health_registry=health_registry,
             portfolio_tracker=portfolio_tracker,
             circuit_breaker=circuit_breaker,
+            exchange_client=exchange_client,
         )
         self._container.register("bot_engine", lambda: bot_engine)
         logger.info("wired", component="BotEngine", mode=mode.value)
@@ -332,7 +339,7 @@ class BotFactory:
     def _build_executor(
         mode: TradingMode,
         config: N1V2Config,
-        exchange_client: BybitClient | None,
+        exchange_client: BaseExchangeClient | None,
         event_bus: EventBus,
     ) -> BacktestExecutor | PaperExecutor | LiveExecutor:
         """Build the executor matching *mode*."""

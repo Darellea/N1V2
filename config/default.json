@@ -1,7 +1,7 @@
 {
   "environment": {
     "mode": "paper",
-    "log_level": "INFO"
+    "log_level": "DEBUG"
   },
   "exchange": {
     "name": "binance",

@@ -94,11 +94,14 @@ class _CcxtClientMixin:
         """Build and return a synchronous ``ccxt`` exchange instance."""
         exchange_class: type[ccxt.Exchange] = getattr(ccxt, exchange_id)  # type: ignore[arg-type]
         conf = self._config.exchange  # type: ignore[attr-defined]
-        return exchange_class({
+        exchange = exchange_class({
             "apiKey": conf.api_key,
             "secret": conf.api_secret,
             "enableRateLimit": False,
         })
+        if conf.base_url and "testnet" in conf.base_url.lower():
+            exchange.set_sandbox_mode(True)
+        return exchange
 
      # ccxt API responses are untyped dict/list payloads — Any is unavoidable at this boundary
     async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
@@ -269,7 +272,7 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
         limit: int,
     ) -> list[dict[str, Any]]:
         await self._rate_limiter.acquire_read()
-        raw = await self._call("fetch_ohlcv", symbol, timeframe, {"limit": limit})
+        raw = await self._call("fetch_ohlcv", symbol, timeframe, None, limit)
 
         result: list[dict[str, Any]] = []
         for candle in raw:
@@ -411,7 +414,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
         limit: int,
     ) -> list[dict[str, Any]]:
         await self._rate_limiter.acquire_read()
-        raw = await self._call("fetch_ohlcv", symbol, timeframe, {"limit": limit})
+        raw = await self._call("fetch_ohlcv", symbol, timeframe, None, limit)
 
         result: list[dict[str, Any]] = []
         for candle in raw:
@@ -423,7 +426,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
                 "close": candle[4],
                 "volume": candle[5],
             })
-        return result  # noqa: ANN401 — raw OHLCV dicts; caller types them
+        return result
 
     async def subscribe_order_updates(
         self,

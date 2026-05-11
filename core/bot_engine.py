@@ -50,6 +50,7 @@ from data.cache import OHLCVCache
 from data.feed import LiveDataFeed
 from data.loader import ParquetDataLoader
 
+from execution.exchange.client import BaseExchangeClient
 from execution.interfaces import BaseExecutor
 
 from ml.serving.predictor import MLPredictor
@@ -98,6 +99,7 @@ class BotEngine:
         health_registry: HealthRegistry,
         portfolio_tracker: PortfolioTracker,
         circuit_breaker: CircuitBreaker | None = None,
+        exchange_client: BaseExchangeClient | None = None,
     ) -> None:
         self._mode = mode
         self._config = config
@@ -115,9 +117,11 @@ class BotEngine:
         self._health_registry = health_registry
         self._portfolio_tracker = portfolio_tracker
         self._circuit_breaker = circuit_breaker
+        self._exchange_client = exchange_client
 
         self._shutdown_event = asyncio.Event()
         self._running = False
+        self._bar_poll_task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -159,6 +163,10 @@ class BotEngine:
             strategy_count=len(self._strategies),
             symbols=self._config.strategy.symbols,
         )
+
+        # Start bar polling for LIVE/PAPER modes
+        if self._mode != TradingMode.BACKTEST:
+            self._bar_poll_task = asyncio.create_task(self._bar_polling_loop())
 
         try:
             if self._mode == TradingMode.BACKTEST:
@@ -280,6 +288,74 @@ class BotEngine:
                 # Update backtest executor with current bar set for fill simulation
                 if hasattr(self._executor, "set_bars"):
                     self._executor.set_bars(bars)  # type: ignore[union-attr]
+
+    # ------------------------------------------------------------------
+    # Bar polling (LIVE/PAPER only)
+    # ------------------------------------------------------------------
+
+    async def _bar_polling_loop(self) -> None:
+        """Poll exchange for new bars and publish EVENT_NEW_BAR for each symbol.
+
+        Runs as an ``asyncio.Task`` in LIVE and PAPER modes only.
+        Sourced no-op in BACKTEST mode (task not created).
+        """
+        if self._live_feed is None:
+            logger.warning("bar_poll_skipped", reason="live_feed_not_initialized")
+            return
+
+        if self._exchange_client is None:
+            logger.warning("bar_poll_skipped", reason="no_exchange_client")
+            return
+
+        exchange_client = self._exchange_client
+        interval = float(self._config.execution.ws_poll_interval_seconds)
+        timeframe = self._config.trading.timeframe
+
+        while not self._shutdown_event.is_set():
+            for symbol in self._config.trading.symbols:
+                try:
+                    raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 100)
+                    if not raw_bars:
+                        continue
+
+                    ohlcv_list: list[OHLCV] = []
+                    for raw in raw_bars:
+                        try:
+                            ohlcv_list.append(OHLCV(
+                                symbol=symbol,
+                                timeframe=Timeframe(timeframe),
+                                timestamp=datetime.fromtimestamp(raw["timestamp"] / 1000, tz=UTC),
+                                open=Decimal(str(raw["open"])),
+                                high=Decimal(str(raw["high"])),
+                                low=Decimal(str(raw["low"])),
+                                close=Decimal(str(raw["close"])),
+                                volume=Decimal(str(raw["volume"])),
+                            ))
+                        except ValueError as exc:
+                            logger.warning("bar_data_invalid", symbol=symbol, error=str(exc))
+                            continue
+
+                    if ohlcv_list:
+                        await self._event_bus.publish(Event(
+                            name=EVENT_NEW_BAR,
+                            payload={"bars": ohlcv_list},
+                            timestamp=datetime.now(UTC),
+                            correlation_id=f"bar-poll-{symbol}",
+                        ))
+                        logger.debug("bar_poll_cycle", symbol=symbol, bar_count=len(ohlcv_list))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("bar_poll_error", symbol=symbol, error=str(exc))
+
+            try:
+                await asyncio.wait_for(
+                    asyncio.sleep(interval),
+                    timeout=interval + 1,
+                )
+            except asyncio.TimeoutError:
+                # Sleep was interrupted by shutdown — let loop check flag
+                continue
 
     # ------------------------------------------------------------------
     # Core pipeline
@@ -448,6 +524,12 @@ class BotEngine:
                 pass  # No tracked orders to cancel at this level
             except Exception:
                 logger.exception("cancel_pending_orders_error")
+
+        # Cancel bar polling task
+        if self._bar_poll_task is not None:
+            self._bar_poll_task.cancel()
+            await asyncio.gather(self._bar_poll_task, return_exceptions=True)
+            self._bar_poll_task = None
 
         # Emit BotShutdown event
         await self._event_bus.publish(
