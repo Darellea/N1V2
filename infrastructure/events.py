@@ -184,13 +184,18 @@ class EventBus:
                 *(_invoke(h) for h in all_handlers),
                 return_exceptions=True,
             )
+            cancelled: bool = False
             for result in results:
-                if isinstance(result, BaseException):
+                if isinstance(result, asyncio.CancelledError):
+                    cancelled = True
+                elif isinstance(result, Exception):
                     logger.error(
                         "event_handler_failed",
                         event_name=event.name,
                         error=str(result),
                     )
+            if cancelled:
+                raise asyncio.CancelledError()
 
     async def publish_many(self, events: list[Event]) -> None:
         """Publish a sequence of events sequentially."""

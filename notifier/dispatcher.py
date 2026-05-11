@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import structlog
 
 from infrastructure.config.models import N1V2Config
@@ -53,6 +55,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_trade(payload.report)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="TradeExecuted", title=embed.get("title"))
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("notification_failed", event_type="TradeExecuted", error=str(exc))
 
@@ -62,6 +66,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_component_failed(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="ComponentFailed", title=embed.get("title"))
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("notification_failed", event_type="ComponentFailed", error=str(exc))
 
@@ -71,6 +77,8 @@ class NotificationDispatcher:
             embed = self._formatter.format_shutdown(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="BotShutdown", title=embed.get("title"))
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("notification_failed", event_type="BotShutdown", error=str(exc))
 
@@ -80,8 +88,10 @@ class NotificationDispatcher:
             embed = self._formatter.format_shutdown_requested(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="BotShutdownRequested", title=embed.get("title"))
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
-            logger.warning("notification_failed", event_type="BotShutdownRequested", error=str(exc))
+            logger.warning("notification_failed", event_type="ShutdownRequested", error=str(exc))
 
     async def _on_component_unhealthy(self, event: Event) -> None:
         payload: ComponentUnhealthy = event.payload
@@ -91,5 +101,7 @@ class NotificationDispatcher:
             embed = self._formatter.format_component_unhealthy(payload)
             await self._notifier.send(embed)
             logger.info("notification_dispatched", event_type="ComponentUnhealthy", title=embed.get("title"))
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("notification_failed", event_type="ComponentUnhealthy", error=str(exc))
