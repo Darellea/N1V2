@@ -1,145 +1,185 @@
 from __future__ import annotations
 
-"""Model evaluation utilities for offline training.
+"""Evaluation metrics for regime classifier and signal filter models.
 
-Never called during LIVE or PAPER trading — training is offline only.
+This module provides the ``RegimeMetrics`` and ``SignalMetrics`` frozen
+dataclasses for holding evaluation results, and the ``ModelEvaluator``
+class for computing metrics from fitted models and held-out test data.
+
+Evaluation is offline only — never imported during LIVE or PAPER trading.
 """
 
-import asyncio
-from typing import Any
+from dataclasses import dataclass
 
 import numpy as np
 import structlog
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
-from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
-
-from infrastructure.exceptions import MLError
-from ml.training.dataset import TrainingDataset
+from sklearn.metrics import accuracy_score, roc_auc_score
 
 logger = structlog.get_logger(__name__)
 
 
+@dataclass(frozen=True)
+class RegimeMetrics:
+    """Frozen container for regime classifier evaluation results.
+
+    Attributes:
+        accuracy: Test-set accuracy (fraction correctly classified).
+        roc_auc_ovr: Multiclass ROC-AUC (one-vs-rest). Set to ``0.0``
+            when the test set contains only one unique class.
+        class_distribution: Mapping from regime label (``int``) to
+            count (``int``) in the test set.
+        test_samples: Number of test samples evaluated.
+    """
+
+    accuracy: float
+    roc_auc_ovr: float
+    class_distribution: dict[int, int]
+    test_samples: int
+
+
+@dataclass(frozen=True)
+class SignalMetrics:
+    """Frozen container for signal filter evaluation results.
+
+    Attributes:
+        accuracy: Test-set accuracy (fraction correctly classified).
+        roc_auc: Binary ROC-AUC score. Set to ``0.0`` when the test set
+            contains only one unique class.
+        positive_rate: Fraction of positive class (label=1) in the test
+            set.
+        test_samples: Number of test samples evaluated.
+    """
+
+    accuracy: float
+    roc_auc: float
+    positive_rate: float
+    test_samples: int
+
+
 class ModelEvaluator:
-    """Evaluates trained models against a held-out or validation dataset."""
+    """Computes evaluation metrics for trained ML models.
 
-    MIN_SAMPLES_FOR_EVALUATION = 10
+    Provides two evaluation methods, one for the regime classifier
+    (multiclass) and one for the signal filter (binary).  Each method
+    logs a summary of the evaluation via ``structlog``.
+    """
 
-    async def evaluate_regime(
-        self, model: RandomForestClassifier, dataset: TrainingDataset
-    ) -> dict[str, Any]:
-        """Evaluate a regime classifier.
-
-        Args:
-            model: Trained classifier.
-            dataset: Evaluation dataset.
-
-        Returns:
-            Dict with ``accuracy``, ``f1_macro``, and ``f1_per_class``.
-
-        Raises:
-            MLError: If dataset has fewer than 10 samples.
-        """
-        if dataset.n_samples < self.MIN_SAMPLES_FOR_EVALUATION:
-            raise MLError(
-                f"ModelEvaluator: dataset has {dataset.n_samples} samples, "
-                f"minimum {self.MIN_SAMPLES_FOR_EVALUATION} required",
-                retryable=False,
-            )
-
-        def _evaluate() -> tuple[float, float, dict[str, float]]:
-            y_pred = model.predict(dataset.X)
-            acc = float(accuracy_score(dataset.y, y_pred))
-            f1_macro = float(f1_score(dataset.y, y_pred, average="macro", zero_division=0))
-
-            # Per-class F1
-            unique_classes = sorted(set(int(v) for v in dataset.y))
-            f1_per_class: dict[str, float] = {}
-            for cls in unique_classes:
-                cls_mask = dataset.y == cls
-                pred_mask = y_pred == cls
-                tp = float(np.sum(cls_mask & pred_mask))
-                fp = float(np.sum(~cls_mask & pred_mask))
-                fn = float(np.sum(cls_mask & ~pred_mask))
-                precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-                recall_val = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-                f1 = 2 * precision * recall_val / (precision + recall_val) if (precision + recall_val) > 0 else 0.0
-                f1_per_class[str(cls)] = round(f1, 4)
-
-            return acc, f1_macro, f1_per_class
-
-        acc, f1_macro, f1_per_class = await asyncio.to_thread(_evaluate)
-
-        logger.info(
-            "regime_evaluation_complete",
-            accuracy=round(acc, 4),
-            f1_macro=round(f1_macro, 4),
-            f1_per_class=f1_per_class,
-        )
-
-        return {
-            "accuracy": acc,
-            "f1_macro": f1_macro,
-            "f1_per_class": f1_per_class,
-        }
-
-    async def evaluate_signal_filter(
-        self, model: GradientBoostingClassifier, dataset: TrainingDataset
-    ) -> dict[str, float]:
-        """Evaluate a signal filter model.
+    def evaluate_regime(
+        self,
+        model: object,
+        X_test: np.ndarray,
+        y_test: np.ndarray,
+    ) -> RegimeMetrics:
+        """Evaluate a fitted regime classifier on held-out test data.
 
         Args:
-            model: Trained classifier.
-            dataset: Evaluation dataset.
+            model: A fitted scikit-learn estimator with ``.predict()``
+                and ``.predict_proba()`` methods.
+            X_test: Test feature matrix, shape ``(N, 21)``.
+            y_test: Test regime labels, shape ``(N,)`` — values in
+                ``{0, 1, 2, 3}``.
 
         Returns:
-            Dict with ``roc_auc``, ``precision``, ``recall``, ``f1``.
+            A ``RegimeMetrics`` instance with computed metrics.
 
-        Raises:
-            MLError: If dataset has fewer than 10 samples.
+        Note:
+            If the test set contains only one unique class,
+            ``roc_auc_ovr`` is set to ``0.0`` and a warning is logged.
         """
-        if dataset.n_samples < self.MIN_SAMPLES_FOR_EVALUATION:
-            raise MLError(
-                f"ModelEvaluator: dataset has {dataset.n_samples} samples, "
-                f"minimum {self.MIN_SAMPLES_FOR_EVALUATION} required",
-                retryable=False,
+        y_pred = model.predict(X_test)  # type: ignore[union-attr]
+        accuracy = float(accuracy_score(y_test, y_pred))
+        test_samples = len(y_test)
+
+        unique_classes, counts = np.unique(y_test, return_counts=True)
+        class_distribution: dict[int, int] = {
+            int(k): int(v) for k, v in zip(unique_classes, counts)
+        }
+
+        try:
+            y_prob = model.predict_proba(X_test)  # type: ignore[union-attr]
+            roc_auc_ovr = float(
+                roc_auc_score(y_test, y_prob, multi_class="ovr"),
+            )
+            if np.isnan(roc_auc_ovr):
+                raise ValueError("NaN returned for single-class test set")
+        except ValueError:
+            roc_auc_ovr = 0.0
+            logger.warning(
+                "evaluator_roc_auc_skipped",
+                model_name="regime_classifier",
+                reason="single_class_in_test_set",
+                test_samples=test_samples,
             )
 
-        def _evaluate() -> tuple[float, float, float, float]:
-            y_pred = model.predict(dataset.X)
-            try:
-                y_proba = model.predict_proba(dataset.X)[:, 1]
-                roc_auc = float(roc_auc_score(dataset.y, y_proba))
-            except ValueError as exc:
-                raise MLError(
-                    f"roc_auc_score failed: {exc}",
-                    retryable=False,
-                ) from exc
-
-            precision = float(precision_score(dataset.y, y_pred, zero_division=0))
-            recall = float(recall_score(dataset.y, y_pred, zero_division=0))
-            f1 = float(f1_score(dataset.y, y_pred, zero_division=0))
-
-            return roc_auc, precision, recall, f1
-
-        roc_auc, precision, recall, f1 = await asyncio.to_thread(_evaluate)
-
         logger.info(
-            "signal_filter_evaluation_complete",
-            roc_auc=round(roc_auc, 4),
-            precision=round(precision, 4),
-            recall=round(recall, 4),
-            f1=round(f1, 4),
+            "evaluation_complete",
+            model_name="regime_classifier",
+            accuracy=accuracy,
+            roc_auc=roc_auc_ovr,
+            test_samples=test_samples,
         )
 
-        return {
-            "roc_auc": roc_auc,
-            "precision": precision,
-            "recall": recall,
-            "f1": f1,
-        }
+        return RegimeMetrics(
+            accuracy=accuracy,
+            roc_auc_ovr=roc_auc_ovr,
+            class_distribution=class_distribution,
+            test_samples=test_samples,
+        )
+
+    def evaluate_signal(
+        self,
+        model: object,
+        X_test: np.ndarray,
+        y_test: np.ndarray,
+    ) -> SignalMetrics:
+        """Evaluate a fitted signal filter on held-out test data.
+
+        Args:
+            model: A fitted scikit-learn estimator with ``.predict()``
+                and ``.predict_proba()`` methods.
+            X_test: Test feature matrix, shape ``(N, 21)``.
+            y_test: Test signal labels, shape ``(N,)`` — values in
+                ``{0, 1}``.
+
+        Returns:
+            A ``SignalMetrics`` instance with computed metrics.
+
+        Note:
+            If the test set contains only one unique class,
+            ``roc_auc`` is set to ``0.0`` and a warning is logged.
+        """
+        y_pred = model.predict(X_test)  # type: ignore[union-attr]
+        accuracy = float(accuracy_score(y_test, y_pred))
+        positive_rate = float(np.mean(y_test == 1))
+        test_samples = len(y_test)
+
+        try:
+            y_prob = model.predict_proba(X_test)  # type: ignore[union-attr]
+            if y_prob.shape[1] < 2:
+                raise ValueError("Single class in test set")
+            roc_auc = float(roc_auc_score(y_test, y_prob[:, 1]))
+            if np.isnan(roc_auc):
+                raise ValueError("NaN returned for single-class test set")
+        except (ValueError, IndexError):
+            roc_auc = 0.0
+            logger.warning(
+                "evaluator_roc_auc_skipped",
+                model_name="signal_filter",
+                reason="single_class_in_test_set",
+                test_samples=test_samples,
+            )
+
+        logger.info(
+            "evaluation_complete",
+            model_name="signal_filter",
+            accuracy=accuracy,
+            roc_auc=roc_auc,
+            test_samples=test_samples,
+        )
+
+        return SignalMetrics(
+            accuracy=accuracy,
+            roc_auc=roc_auc,
+            positive_rate=positive_rate,
+            test_samples=test_samples,
+        )
