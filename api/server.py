@@ -80,7 +80,7 @@ def create_app(
             start_time=datetime.now(UTC),
         )
 
-        event_bus.subscribe(EVENT_TRADE_EXECUTED, _on_trade_executed)
+        await event_bus.subscribe(EVENT_TRADE_EXECUTED, _on_trade_executed)
 
         logger.info("api_server_ready", host=config.api.host, port=config.api.port)
         yield

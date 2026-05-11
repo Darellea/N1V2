@@ -24,7 +24,7 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
-from infrastructure.events import Event, EventBus
+from infrastructure.events import BotShutdown, Event, EventBus
 from infrastructure.exceptions import (
     DataFetchError,
     ExecutionError,
@@ -453,7 +453,7 @@ class BotEngine:
         await self._event_bus.publish(
             Event(
                 name=EVENT_BOT_SHUTDOWN,
-                payload={"mode": self._mode.value, "reason": "shutdown"},
+                payload=BotShutdown(mode=self._mode),
                 timestamp=datetime.now(UTC),
                 correlation_id="bot-shutdown",
             ),
