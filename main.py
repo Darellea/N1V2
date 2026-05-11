@@ -81,7 +81,7 @@ async def main() -> None:
 
     # 3. Create NotificationDispatcher
     notifier = DiscordWebhookNotifier(config)
-    formatter = NotificationFormatter(config)
+    formatter = NotificationFormatter()
     event_bus: EventBus = bot_engine._event_bus  # type: ignore[union-attr]
     dispatcher = NotificationDispatcher(
         notifier=notifier,

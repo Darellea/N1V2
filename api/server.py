@@ -53,14 +53,6 @@ def create_app(
     docs_url: str | None = "/docs" if config.api.enable_docs else None
     redoc_url: str | None = "/redoc" if config.api.enable_docs else None
 
-    app = FastAPI(
-        title="N1V2 Trading API",
-        version="1.0.0",
-        docs_url=docs_url,
-        redoc_url=redoc_url,
-        lifespan=lifespan,
-    )
-
     # Signal buffer stores untyped serialized signal dicts from event bus — Any is unavoidable
     signal_buffer: deque[dict[str, Any]] = deque(maxlen=config.api.signal_buffer_size)  # noqa: ANN401
 
@@ -95,6 +87,14 @@ def create_app(
         # --- Shutdown ---
         event_bus.unsubscribe(EVENT_TRADE_EXECUTED, _on_trade_executed)
         logger.info("api_server_stopped")
+
+    app = FastAPI(
+        title="N1V2 Trading API",
+        version="1.0.0",
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        lifespan=lifespan,
+    )
 
     # Middleware order: CorrelationID acts on every request; APIKey validates auth.
     app.add_middleware(CorrelationIDMiddleware)  # type: ignore[arg-type]

@@ -41,8 +41,6 @@ from infrastructure.exceptions import ConfigurationError
 from infrastructure.types import OHLCV
 
 from core.factory import BotFactory
-from portfolio.snapshot import AccountSnapshotBuilder
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -271,7 +269,7 @@ async def main() -> int:
     # Step 5 — Final snapshot
     # ------------------------------------------------------------------
     final_snap = await engine._portfolio_tracker.snapshot()
-    account = AccountSnapshotBuilder.build(final_snap)
+    account = final_snap
     print(f"[SMOKE] Final snapshot — equity={account.equity} open_positions={account.open_position_count}")
     print(f"[SMOKE] Expectancy — win={account.win_count} loss={account.loss_count} expectancy={account.expectancy}")
     print("[SMOKE] PASS — 3 cycles completed cleanly")
