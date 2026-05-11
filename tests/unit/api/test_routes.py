@@ -9,13 +9,15 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
 
-from api.routes import AppState, router
+from api.routes._shared import AppState
 from infrastructure.observability.health import HealthRegistry, HealthStatus
 
 
 @pytest.fixture
 def app():
     app = FastAPI()
+    # Import router after AppState is defined to avoid circular import issues
+    from api.routes import router
     app.include_router(router)
     return app
 
@@ -32,11 +34,45 @@ def mock_bot_engine():
 @pytest.fixture
 def mock_portfolio_tracker():
     tracker = AsyncMock()
-    tracker.snapshot.return_value = AsyncMock()
-    snap = tracker.snapshot.return_value
+    snap = MagicMock()
+    snap.balance = Decimal("10000")
+    snap.equity = Decimal("10000")
+    snap.used_margin = Decimal("0")
+    snap.free_margin = Decimal("10000")
+    snap.win_count = 5
+    snap.loss_count = 3
+    snap.avg_win = Decimal("2.0")
+    snap.avg_loss = Decimal("1.0")
+    snap.expectancy = Decimal("0.875")
+    snap.open_position_count = 0
+    snap.total_exposure_pct = Decimal("0")
     snap.positions = ()
     snap.total_unrealized_pnl = Decimal("0")
-    snap.equity = Decimal("10000")
+    tracker.snapshot = AsyncMock(return_value=snap)
+    # Empty positions dict
+    tracker._positions = {}  # noqa: SLF001
+    return tracker
+
+
+@pytest.fixture
+def empty_portfolio_tracker():
+    tracker = AsyncMock()
+    snap = MagicMock()
+    snap.balance = Decimal("0")
+    snap.equity = Decimal("0")
+    snap.used_margin = Decimal("0")
+    snap.free_margin = Decimal("0")
+    snap.win_count = 0
+    snap.loss_count = 0
+    snap.avg_win = Decimal("0")
+    snap.avg_loss = Decimal("0")
+    snap.expectancy = Decimal("0")
+    snap.open_position_count = 0
+    snap.total_exposure_pct = Decimal("0")
+    snap.positions = ()
+    snap.total_unrealized_pnl = Decimal("0")
+    tracker.snapshot = AsyncMock(return_value=snap)
+    tracker._positions = {}  # noqa: SLF001
     return tracker
 
 
@@ -52,11 +88,21 @@ def app_state(mock_bot_engine, mock_portfolio_tracker):
 
 
 @pytest.fixture
+def app_state_no_tracker(mock_bot_engine):
+    return AppState(
+        portfolio_tracker=None,  # type: ignore[assignment]
+        health_registry=HealthRegistry(),
+        bot_engine=mock_bot_engine,
+        signal_buffer=deque(maxlen=100),
+        start_time=datetime.now(UTC),
+    )
+
+
+@pytest.fixture
 def client(app, app_state):
     app.dependency_overrides.clear()
 
-    # Override the _get_app_state dependency
-    from api.routes import _get_app_state
+    from api.routes._shared import _get_app_state
 
     app.dependency_overrides[_get_app_state] = lambda: app_state
 
@@ -109,16 +155,25 @@ class TestStatusEndpoint:
 
 class TestPositionsEndpoint:
     async def test_positions_returns_200_with_positions_and_equity(self, client):
-        response = await client.get("/positions")
+        response = await client.get("/performance/positions")
         assert response.status_code == 200
         data = response.json()
         assert "positions" in data
         assert "equity" in data
 
     async def test_positions_equity_is_str(self, client):
-        response = await client.get("/positions")
+        response = await client.get("/performance/positions")
         data = response.json()
         assert isinstance(data["equity"], str)
+
+    async def test_positions_503_when_tracker_none(self, app, app_state_no_tracker):
+        app.dependency_overrides.clear()
+        from api.routes._shared import _get_app_state
+        app.dependency_overrides[_get_app_state] = lambda: app_state_no_tracker
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            response = await c.get("/performance/positions")
+        assert response.status_code == 503
 
 
 class TestSignalsEndpoint:
@@ -139,7 +194,7 @@ class TestSignalsEndpoint:
             "idempotency_key": "key-001",
         })
 
-        from api.routes import _get_app_state
+        from api.routes._shared import _get_app_state
 
         try:
             app.dependency_overrides[_get_app_state] = lambda: app_state
@@ -150,24 +205,86 @@ class TestSignalsEndpoint:
         finally:
             app.dependency_overrides.clear()
 
+    async def test_signals_by_symbol_returns_filtered_results(self, app, app_state):
+        app_state.signal_buffer.append({
+            "signal_id": "sig-001",
+            "symbol": "BTCUSDT",
+            "signal_type": "BUY",
+            "confidence": "0.8",
+            "bar_timestamp": datetime.now(UTC),
+            "idempotency_key": "key-001",
+        })
+        app_state.signal_buffer.append({
+            "signal_id": "sig-002",
+            "symbol": "ETHUSDT",
+            "signal_type": "SELL",
+            "confidence": "0.6",
+            "bar_timestamp": datetime.now(UTC),
+            "idempotency_key": "key-002",
+        })
+
+        from api.routes._shared import _get_app_state
+
+        app.dependency_overrides[_get_app_state] = lambda: app_state
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            response = await c.get("/signals/BTCUSDT")
+        data = response.json()
+        assert data["count"] == 1
+        assert data["signals"][0]["symbol"] == "BTCUSDT"
+
+    async def test_signals_empty_buffer(self, client):
+        response = await client.get("/signals")
+        data = response.json()
+        assert data["count"] == 0
+        assert data["signals"] == []
+
 
 class TestPerformanceEndpoint:
-    async def test_performance_returns_200_with_null_fields_when_no_report(self, client):
+    async def test_performance_returns_200_with_account_snapshot(self, client):
         response = await client.get("/performance")
         assert response.status_code == 200
         data = response.json()
-        assert "total_trades" in data
-        assert data["total_trades"] is None
-        assert data["win_rate"] is None
-        assert data["total_return"] is None
+        assert "balance" in data
+        assert "equity" in data
+        assert "win_count" in data
+        assert "loss_count" in data
+        assert "win_rate" in data
+
+    async def test_performance_win_rate_calculation(self, client):
+        response = await client.get("/performance")
+        data = response.json()
+        assert data["win_count"] == 5
+        assert data["loss_count"] == 3
+        # win_rate = 5/8 = 0.625
+        assert data["win_rate"] == "0.6250"
+
+    async def test_performance_503_when_tracker_none(self, app, app_state_no_tracker):
+        app.dependency_overrides.clear()
+        from api.routes._shared import _get_app_state
+        app.dependency_overrides[_get_app_state] = lambda: app_state_no_tracker
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            response = await c.get("/performance")
+        assert response.status_code == 503
+
+
+class TestOrdersEndpoint:
+    async def test_orders_returns_empty_list_with_message(self, client):
+        response = await client.get("/orders")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["count"] == 0
+        assert data["orders"] == []
+        assert "message" in data
 
 
 class TestResponseModels:
     async def test_all_endpoints_return_valid_json(self, client):
-        endpoints = ["/health", "/ready", "/status", "/positions", "/signals", "/performance"]
+        endpoints = ["/health", "/ready", "/status", "/signals", "/performance", "/orders", "/performance/positions"]
         for endpoint in endpoints:
             response = await client.get(endpoint)
-            assert response.status_code == 200, f"Endpoint {endpoint} failed"
+            assert response.status_code == 200, f"Endpoint {endpoint} failed with {response.status_code}"
             # Verify it's valid JSON
             data = response.json()
             assert isinstance(data, dict)
