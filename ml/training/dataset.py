@@ -1,101 +1,374 @@
 from __future__ import annotations
 
-"""Training dataset builder for offline model training.
+"""Training dataset construction for ML model training.
 
-Never called during LIVE or PAPER trading — training is offline only.
+This module provides the ``TrainingDataset`` frozen dataclass and
+``DatasetBuilder`` class for loading historical parquet data, computing
+features, and deriving regime/signal labels.
+
+Training is offline only — never imported during LIVE or PAPER trading.
 """
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+import glob
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+import structlog
 
-from infrastructure.config.models import N1V2Config
-from infrastructure.exceptions import MLError
-from ml.features.loader import MLDatasetLoader
+from ml.features.engineer import FeatureEngineer
+
+logger = structlog.get_logger(__name__)
+
+_REQUIRED_COLUMNS: set[str] = {
+    "timestamp",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "symbol",
+    "timeframe",
+}
+
+_WARMUP_DROP_ROWS: int = 50
+_FORWARD_BARS: int = 5
+_SIGNAL_RETURN_THRESHOLD: float = 0.005
+_MIN_USABLE_ROWS: int = 100
+_FEATURE_COUNT: int = 21
 
 
 @dataclass(frozen=True)
 class TrainingDataset:
-    """Holds feature matrix and label vector for model training."""
+    """Frozen container for a complete training dataset.
 
-    X: np.ndarray
-    y: np.ndarray
-    symbol: str
+    All arrays are aligned along the first axis (rows).  No train/test
+    splitting is performed here — that is ``ModelTrainer``'s responsibility.
+    """
+
+    features: np.ndarray  # shape (N, 21), float32
+    regime_labels: np.ndarray  # shape (N,), int — values in {0,1,2,3}
+    signal_labels: np.ndarray  # shape (N,), int — values in {0,1}
+    feature_names: list[str]  # length 21
+    sample_count: int  # N
+    symbol_count: int
     timeframe: str
-    n_samples: int
-    n_features: int
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def __post_init__(self) -> None:
+        if self.features.shape[1] != _FEATURE_COUNT:
+            raise ValueError(
+                f"features.shape[1] must be {_FEATURE_COUNT}, "
+                f"got {self.features.shape[1]}",
+            )
+        if not (self.features.shape[0] == len(self.regime_labels) == len(self.signal_labels)):
+            raise ValueError(
+                f"Mismatched array lengths: features={self.features.shape[0]}, "
+                f"regime_labels={len(self.regime_labels)}, "
+                f"signal_labels={len(self.signal_labels)}",
+            )
+        # Validate sample_count matches features shape
+        object.__setattr__(self, "sample_count", self.features.shape[0])
 
 
-class TrainingDatasetBuilder:
-    """Async builder that loads and concatenates data from multiple symbols/timeframes."""
+class DatasetBuilder:
+    """Builds a ``TrainingDataset`` from parquet files in ``historical_data/``.
 
-    def __init__(self, loader: MLDatasetLoader | None = None, config: N1V2Config | None = None) -> None:
-        self._loader = loader or MLDatasetLoader()
-        self._config = config
+    Synchronous only — training is offline, never part of the live async loop.
+    """
 
-    async def load_all(
+    def __init__(self, data_dir: str = "historical_data") -> None:
+        self._data_dir = Path(data_dir)
+        self._engineer = FeatureEngineer()
+
+    def build(
         self,
-        symbols: list[str],
-        timeframes: list[str],
-        data_root: Path,
+        timeframe: str = "1h",
     ) -> TrainingDataset:
-        """Load and concatenate all symbol/timeframe combinations.
+        """Load all matching parquet files, compute features, and derive labels.
 
         Args:
-            symbols: Trading symbols (e.g. ``["BTC/USDT", "ETH/USDT"]``).
-            timeframes: Timeframes (e.g. ``["1h", "4h"]``).
-            data_root: Root directory of historical parquet files.
+            timeframe: Timeframe string to filter files (e.g. ``"1h"``, ``"4h"``).
 
         Returns:
-            A ``TrainingDataset`` with shuffled rows (``random_state=42``).
+            A ``TrainingDataset`` with features and labels for all symbols merged.
 
         Raises:
-            MLError: If total samples < 100 after label filtering.
+            FileNotFoundError: If no parquet files are found for the timeframe.
         """
-        all_X: list[np.ndarray] = []
-        all_y: list[np.ndarray] = []
-
-        for symbol in symbols:
-            for tf in timeframes:
-                X, y = await self._loader.load(symbol, tf, data_root)
-                if X.shape[0] > 0:
-                    all_X.append(X)
-                    all_y.append(y)
-
-        if not all_X:
-            raise MLError(
-                "TrainingDatasetBuilder: no data loaded from any symbol/timeframe combination",
-                retryable=False,
+        dfs = self._load_parquet_files(timeframe)
+        if not dfs:
+            raise FileNotFoundError(
+                f"No parquet files found for timeframe '{timeframe}' "
+                f"under {self._data_dir}",
             )
 
-        X_concat = np.concatenate(all_X, axis=0)
-        y_concat = np.concatenate(all_y, axis=0)
+        all_features: list[np.ndarray] = []
+        all_regime_labels: list[np.ndarray] = []
+        all_signal_labels: list[np.ndarray] = []
+        symbols_seen: set[str] = set()
 
-        # Shuffle with fixed seed
-        rng = np.random.default_rng(42)
-        indices = np.arange(X_concat.shape[0])
-        rng.shuffle(indices)
-        X_shuffled = X_concat[indices]
-        y_shuffled = y_concat[indices]
+        for df in dfs:
+            symbol = df["symbol"].iloc[0]
+            close_arr = df["close"].to_numpy(dtype=np.float64)
+            bar_count_before = len(df)
 
-        n_samples = X_shuffled.shape[0]
-        if n_samples < 100:
-            raise MLError(
-                f"TrainingDatasetBuilder: only {n_samples} samples after filtering, minimum 100 required",
-                retryable=False,
+            # Build OHLCV list for feature computation
+            bars = []
+            for _, row in df.iterrows():
+                from decimal import Decimal  # noqa: needed for OHLCV construction
+
+                bars.append(
+                    _make_ohlcv_from_row(row, symbol),
+                )
+
+            # Compute features (sync — training is offline)
+            features = self._engineer.compute(bars)  # (N, 21)
+
+            # Drop warmup rows (indicator stabilisation period)
+            features = features[_WARMUP_DROP_ROWS:]
+            close_arr = close_arr[_WARMUP_DROP_ROWS:]
+            df = df.iloc[_WARMUP_DROP_ROWS:]
+            bars = bars[_WARMUP_DROP_ROWS:]
+
+            # Drop rows where ALL features are 0.0 and close is non-zero
+            # (these are sentinel rows from insufficient indicator history)
+            feature_sum = np.sum(np.abs(features), axis=1)  # (N,)
+            sentinel_mask = (feature_sum == 0.0) & (close_arr != 0.0)
+            keep_mask = ~sentinel_mask
+            features = features[keep_mask]
+            close_arr = close_arr[keep_mask]
+            bars = [b for b, keep in zip(bars, keep_mask) if keep]
+
+            if len(features) < _MIN_USABLE_ROWS:
+                logger.warning(
+                    "dataset_symbol_insufficient_data",
+                    symbol=symbol,
+                    rows_available=len(features),
+                    min_required=_MIN_USABLE_ROWS,
+                )
+                continue
+
+            # Compute close array for label functions
+            close_arr_full = np.array([float(b.close) for b in bars], dtype=np.float64)
+
+            # Regime labels
+            regime_labels = self._label_regime(features, close_arr_full)
+
+            # Signal labels (drops last 5 rows internally)
+            signal_labels, usable_len = self._label_signal(close_arr_full)
+
+            # Trim features and regime_labels to match signal_labels length
+            features = features[:usable_len]
+            regime_labels = regime_labels[:usable_len]
+
+            if len(features) < _MIN_USABLE_ROWS:
+                logger.warning(
+                    "dataset_symbol_insufficient_data_after_labelling",
+                    symbol=symbol,
+                    rows_available=len(features),
+                    min_required=_MIN_USABLE_ROWS,
+                )
+                continue
+
+            all_features.append(features)
+            all_regime_labels.append(regime_labels)
+            all_signal_labels.append(signal_labels)
+            symbols_seen.add(symbol)
+
+            logger.info(
+                "dataset_symbol_processed",
+                symbol=symbol,
+                rows=len(features),
+                bar_count_before=bar_count_before,
             )
 
-        symbol_str = ",".join(symbols)
-        tf_str = ",".join(timeframes)
+        if not all_features:
+            raise FileNotFoundError(
+                f"No usable data found for timeframe '{timeframe}' "
+                f"under {self._data_dir}",
+            )
+
+        merged_features = np.vstack(all_features)
+        merged_regime = np.concatenate(all_regime_labels)
+        merged_signal = np.concatenate(all_signal_labels)
 
         return TrainingDataset(
-            X=X_shuffled,
-            y=y_shuffled,
-            symbol=symbol_str,
-            timeframe=tf_str,
-            n_samples=n_samples,
-            n_features=X_shuffled.shape[1],
+            features=merged_features.astype(np.float32),
+            regime_labels=merged_regime.astype(np.int32),
+            signal_labels=merged_signal.astype(np.int32),
+            feature_names=list(self._engineer.feature_names),
+            sample_count=merged_features.shape[0],
+            symbol_count=len(symbols_seen),
+            timeframe=timeframe,
         )
+
+    def _load_parquet_files(self, timeframe: str) -> list[pd.DataFrame]:
+        """Discover and load all parquet files matching *timeframe*.
+
+        Glob pattern: all ``.parquet`` files under *data_dir*.  Files are
+        filtered to those whose stem (filename without extension) matches
+        the requested *timeframe*.
+
+        Returns:
+            A list of DataFrames, each with validated columns.
+        """
+        pattern = str(self._data_dir / "**/*.parquet")
+        matching_files: list[Path] = []
+
+        for path_str in glob.glob(pattern, recursive=True):
+            path = Path(path_str)
+            if path.stem == timeframe:
+                matching_files.append(path)
+
+        if not matching_files:
+            logger.warning(
+                "dataset_no_parquet_files_found",
+                timeframe=timeframe,
+                pattern=pattern,
+            )
+            return []
+
+        loaded: list[pd.DataFrame] = []
+        for fpath in matching_files:
+            try:
+                df: pd.DataFrame = pd.read_parquet(fpath)
+            except Exception:
+                logger.warning(
+                    "dataset_file_skipped",
+                    path=str(fpath),
+                )
+                continue
+
+            # Validate required columns
+            missing = _REQUIRED_COLUMNS - set(df.columns)
+            if missing:
+                logger.warning(
+                    "dataset_file_skipped",
+                    path=str(fpath),
+                    reason=f"missing columns: {missing}",
+                )
+                continue
+
+            if df.empty:
+                logger.warning(
+                    "dataset_file_skipped",
+                    path=str(fpath),
+                    reason="empty dataframe",
+                )
+                continue
+
+            # Ensure symbol column is standardised
+            if df["symbol"].dtype == object:
+                df["symbol"] = df["symbol"].astype(str)
+
+            # Normalise timestamps to UTC
+            if not pd.api.types.is_datetime64_any_dtype(df["timestamp"]):
+                df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+            elif df["timestamp"].dt.tz is None:
+                df["timestamp"] = df["timestamp"].dt.tz_localize("UTC")
+            else:
+                df["timestamp"] = df["timestamp"].dt.tz_convert("UTC")
+
+            # Filter rows matching the requested timeframe
+            df = df[df["timeframe"] == timeframe].copy()
+
+            if df.empty:
+                logger.warning(
+                    "dataset_file_skipped",
+                    path=str(fpath),
+                    reason="no rows match timeframe",
+                )
+                continue
+
+            # Sort by timestamp ascending
+            df = df.sort_values("timestamp")
+            df = df.reset_index(drop=True)
+
+            loaded.append(df)
+
+        return loaded
+
+    def _label_regime(
+        self,
+        features: np.ndarray,
+        close: np.ndarray,
+    ) -> np.ndarray:
+        """Derive regime labels from the 21-column feature matrix.
+
+        Labels use ADX (column 15) and realized_volatility (column 20).
+
+        Priority order:
+            1. ADX_14 > 25 AND 20-bar close pct change > 0  → TRENDING_UP (1)
+            2. ADX_14 > 25 AND 20-bar close pct change < 0  → TRENDING_DOWN (2)
+            3. realized_volatility > 0.03                    → VOLATILE (3)
+            Default                                           → RANGING (0)
+        """
+        n = len(features)
+        labels = np.zeros(n, dtype=np.int32)
+
+        adx = features[:, 15]  # ADX_14
+        realized_vol = features[:, 20]  # realized_volatility
+
+        # 20-bar close percentage change
+        close_pct_change = np.zeros(n, dtype=np.float64)
+        close_pct_change[20:] = (close[20:] - close[:-20]) / close[:-20]
+
+        # Priority 1 & 2: TRENDING (ADX > 25)
+        adx_mask = adx > 25.0
+        up_mask = adx_mask & (close_pct_change > 0)
+        down_mask = adx_mask & (close_pct_change < 0)
+        labels[up_mask] = 1
+        labels[down_mask] = 2
+
+        # Priority 3: VOLATILE — only where not already TRENDING
+        volatile_mask = (realized_vol > 0.03) & (labels == 0)
+        labels[volatile_mask] = 3
+
+        # Default is already 0 (RANGING)
+
+        return labels
+
+    def _label_signal(
+        self,
+        close: np.ndarray,
+    ) -> tuple[np.ndarray, int]:
+        """Derive signal quality labels from forward returns.
+
+        ``forward_return = (close[i+5] - close[i]) / close[i]``
+        Label is 1 if forward_return > 0.005, else 0.
+
+        The last 5 rows are dropped (no forward return available).
+
+        Returns:
+            ``(labels, usable_length)`` where *labels* has
+            ``usable_length = len(close) - 5`` elements.
+        """
+        n = len(close)
+        usable_len = n - _FORWARD_BARS
+
+        if usable_len <= 0:
+            return np.empty((0,), dtype=np.int32), 0
+
+        forward_return = (close[_FORWARD_BARS:] - close[:usable_len]) / close[:usable_len]
+        labels = np.where(forward_return > _SIGNAL_RETURN_THRESHOLD, 1, 0).astype(np.int32)
+
+        return labels, usable_len
+
+
+def _make_ohlcv_from_row(row: pd.Series, symbol: str) -> "OHLCV":  # noqa: ANN401
+    """Construct an OHLCV named tuple from a DataFrame row."""
+    from decimal import Decimal
+
+    from infrastructure.types import OHLCV
+
+    return OHLCV(
+        symbol=symbol,
+        timeframe=None,  # type: ignore[arg-type]
+        timestamp=row["timestamp"].to_pydatetime(),
+        open=Decimal(str(row["open"])),
+        high=Decimal(str(row["high"])),
+        low=Decimal(str(row["low"])),
+        close=Decimal(str(row["close"])),
+        volume=Decimal(str(row["volume"])),
+    )
