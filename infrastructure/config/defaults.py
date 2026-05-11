@@ -55,7 +55,7 @@ DEFAULT_RISK_RR_TOLERANCE: Decimal = Decimal("0.05")
 # ---------------------------------------------------------------------------
 DEFAULT_ML_DATA_PATH: str = "data/ml"
 DEFAULT_ML_MODEL_PATH: str = "models"
-DEFAULT_ML_MAX_INFERENCE_MS: int = 50
+DEFAULT_ML_MAX_INFERENCE_MS: int = 500
 DEFAULT_ML_CONFIDENCE_THRESHOLD: float = 0.6
 DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD: float = 0.6
 DEFAULT_ML_FEATURE_STORE_TTL_SECONDS: int = 3600

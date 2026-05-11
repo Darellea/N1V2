@@ -27,7 +27,16 @@
     "rr_tolerance": 0.05
   },
   "strategy": {
-    "enabled_strategies": ["strategy.impls.ema_cross.EMACrossStrategy"],
+    "enabled_strategies": [
+      "strategy.impls.ema_cross.EMACrossStrategy",
+      "strategy.impls.macd.MACDStrategy",
+      "strategy.impls.rsi.RSIStrategy",
+      "strategy.impls.bollinger.BollingerStrategy",
+      "strategy.impls.donchian.DonchianStrategy",
+      "strategy.impls.atr_breakout.ATRBreakoutStrategy",
+      "strategy.impls.vwap_pullback.VWAPPullbackStrategy",
+      "strategy.impls.obv.OBVStrategy"
+    ],
     "symbols": ["BTC/USDT"],
     "timeframes": ["1h"],
     "max_signals_per_cycle": 10,
