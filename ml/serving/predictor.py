@@ -3,9 +3,11 @@ from __future__ import annotations
 """Central inference entry point for ML predictions, used by the strategy layer."""
 
 import asyncio
+import dataclasses
 import hashlib
 from datetime import datetime, timezone
 
+import numpy as np
 import structlog
 
 from infrastructure.config.models import N1V2Config
@@ -88,7 +90,7 @@ class MLPredictor:
         )
 
         try:
-            regime, confidence = await self._run_inference(bars, signal)
+            regime, confidence = await self._run_inference(bars, signal, features)
         except asyncio.TimeoutError:
             logger.warning(
                 "ml_prediction_timeout",
@@ -138,11 +140,21 @@ class MLPredictor:
         return prediction
 
     async def _run_inference(
-        self, bars: list[OHLCV], signal: TradingSignal
+        self, bars: list[OHLCV], signal: TradingSignal, features: np.ndarray
     ) -> tuple[RegimeLabel, float]:
         """Run regime detection and signal filtering with per-step timeout."""
         timeout_s = self._config.ml.max_inference_ms / 1000.0
         regime = await asyncio.wait_for(self._regime_classifier.detect(bars), timeout=timeout_s)
+
+        # Inject the 21-column feature vector into signal metadata for the signal filter.
+        # This is the only use of the enriched signal — the original signal is unchanged.
+        if features.shape[0] > 0:
+            feature_list: list[float] = features[-1, :].tolist()
+            signal = dataclasses.replace(
+                signal,
+                metadata={**signal.metadata, "features": feature_list},
+            )
+
         confidence = await asyncio.wait_for(self._signal_filter.filter(signal), timeout=timeout_s)
 
         # Clamp confidence to [0.0, 1.0]

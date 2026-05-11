@@ -184,3 +184,25 @@ class TestMLPredictor:
             assert log["regime"] == "trending_up"
             assert log["confidence"] == 0.8
             assert log["cache_hit"] is False
+
+    async def test_predict_injects_features_into_signal_metadata(self, predictor: MLPredictor) -> None:
+        """Assert that _run_inference enriches the signal with metadata['features'] before filter call."""
+        bars = OHLCVFactory.build_sequence(n=50)
+        features = predictor._engineer.compute(bars)
+        assert features.shape[1] == 21, "Expected 21-column feature vector"
+
+        with patch.object(predictor._regime_classifier, "detect", new_callable=AsyncMock), \
+             patch.object(predictor._signal_filter, "filter", new_callable=AsyncMock) as mock_filter:
+            predictor._regime_classifier.detect.return_value = RegimeLabel.TRENDING_UP
+            mock_filter.return_value = 0.8
+
+            await predictor.predict(bars, self._signal())
+
+            # The filter should have been called with a signal that has metadata["features"]
+            call_args, _ = mock_filter.call_args
+            filtered_signal = call_args[0]
+            injected_features = filtered_signal.metadata.get("features")
+            assert injected_features is not None, "metadata['features'] should be injected"
+            assert isinstance(injected_features, list), "features must be a list"
+            assert all(isinstance(f, float) for f in injected_features), "all elements must be float"
+            assert len(injected_features) == 21, f"expected 21 features, got {len(injected_features)}"
