@@ -1,138 +1,230 @@
 from __future__ import annotations
 
-"""Offline model trainers for regime classification and signal filtering.
+"""Model training pipeline for regime classifier and signal filter.
 
-Never called during LIVE or PAPER trading — training is offline only.
+This module provides the ``TrainingResult`` frozen dataclass and
+``ModelTrainer`` class for fitting scikit-learn RandomForest models
+on a ``TrainingDataset`` and serialising the fitted artifacts as
+joblib dumps.
+
+Training is offline only — never imported during LIVE or PAPER trading.
 """
 
-import asyncio
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import joblib
 import numpy as np
 import structlog
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
 
-from infrastructure.config.models import N1V2Config
-from ml.features.engineer import FeatureEngineer
 from ml.training.dataset import TrainingDataset
 
 logger = structlog.get_logger(__name__)
 
+_TRAIN_TEST_SPLIT: float = 0.2
 
-class RegimeTrainer:
-    """Trains a ``RandomForestClassifier`` for regime detection."""
 
-    def __init__(self, config: N1V2Config) -> None:
-        self._config = config
+@dataclass(frozen=True)
+class TrainingResult:
+    """Frozen container for the output of a training run.
 
-    async def train(self, dataset: TrainingDataset) -> RandomForestClassifier:
-        """Train a regime classifier.
+    Attributes:
+        regime_classifier_path: Absolute path to the saved
+            ``regime_classifier.joblib`` artifact.
+        signal_filter_path: Absolute path to the saved
+            ``signal_filter.joblib`` artifact.
+        regime_train_samples: Number of training samples used for the
+            regime classifier.
+        signal_train_samples: Number of training samples used for the
+            signal filter.
+        training_timestamp: ISO 8601 UTC timestamp of when training
+            completed.
+    """
+
+    regime_classifier_path: str
+    signal_filter_path: str
+    regime_train_samples: int
+    signal_train_samples: int
+    training_timestamp: str
+
+
+class ModelTrainer:
+    """Fits and serialises regime and signal-filter Random Forest models.
+
+    The training pipeline:
+
+    1. Validates the dataset is non-empty.
+    2. Splits data into 80 % train / 20 % test (time-ordered,
+       ``shuffle=False``).
+    3. Fits ``_train_regime_classifier()`` and
+       ``_train_signal_filter()``.
+    4. Saves each fitted model via ``_save_artifact()``.
+    5. Returns a ``TrainingResult`` with paths and metadata.
+
+    Evaluation metrics are the responsibility of ``ModelEvaluator``
+    (Phase 3) — only sample counts are logged here.
+    """
+
+    def __init__(self, models_dir: str = "models") -> None:
+        """Initialise the trainer.
 
         Args:
-            dataset: Labelled training data.
+            models_dir: Directory under which joblib artifacts are saved.
+                Created automatically if it does not exist.
+        """
+        self._models_dir = Path(models_dir)
+        self._models_dir.mkdir(parents=True, exist_ok=True)
+
+    def train(self, dataset: TrainingDataset) -> TrainingResult:
+        """Run the full training pipeline.
+
+        Args:
+            dataset: A validated ``TrainingDataset`` with features and
+                labels.
 
         Returns:
-            The trained ``RandomForestClassifier``.
+            A ``TrainingResult`` with paths to the saved artifacts and
+            metadata.
+
+        Raises:
+            ValueError: If ``dataset.sample_count`` is zero.
         """
+        if dataset.sample_count == 0:
+            raise ValueError("Dataset is empty — cannot train")
+
         logger.info(
-            "regime_trainer_start",
-            n_samples=dataset.n_samples,
-            n_features=dataset.n_features,
+            "training_started",
+            sample_count=dataset.sample_count,
+            symbol_count=dataset.symbol_count,
+            timeframe=dataset.timeframe,
         )
 
+        # ── Regime classifier ──────────────────────────────────────────
+        X_reg_train, X_reg_test, y_reg_train, y_reg_test = train_test_split(
+            dataset.features,
+            dataset.regime_labels,
+            test_size=_TRAIN_TEST_SPLIT,
+            shuffle=False,
+        )
+        regime_model = self._train_regime_classifier(X_reg_train, y_reg_train)
+
+        logger.info(
+            "model_trained",
+            model_name="regime_classifier",
+            train_samples=len(X_reg_train),
+            test_samples=len(X_reg_test),
+        )
+
+        regime_path = self._save_artifact(regime_model, "regime_classifier")
+
+        # ── Signal filter ──────────────────────────────────────────────
+        X_sig_train, X_sig_test, y_sig_train, y_sig_test = train_test_split(
+            dataset.features,
+            dataset.signal_labels,
+            test_size=_TRAIN_TEST_SPLIT,
+            shuffle=False,
+        )
+        signal_model = self._train_signal_filter(X_sig_train, y_sig_train)
+
+        logger.info(
+            "model_trained",
+            model_name="signal_filter",
+            train_samples=len(X_sig_train),
+            test_samples=len(X_sig_test),
+        )
+
+        signal_path = self._save_artifact(signal_model, "signal_filter")
+
+        return TrainingResult(
+            regime_classifier_path=regime_path,
+            signal_filter_path=signal_path,
+            regime_train_samples=len(X_reg_train),
+            signal_train_samples=len(X_sig_train),
+            training_timestamp=datetime.now(UTC).isoformat(),
+        )
+
+    def _train_regime_classifier(
+        self,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+    ) -> RandomForestClassifier:
+        """Fit a Random Forest for regime classification.
+
+        Args:
+            X_train: Training feature matrix, shape ``(N, 21)``.
+            y_train: Training regime labels, shape ``(N,)``.
+
+        Returns:
+            A fitted ``RandomForestClassifier``.
+        """
         model = RandomForestClassifier(
-            n_estimators=200,
+            n_estimators=100,
             max_depth=10,
             random_state=42,
-            class_weight="balanced",
+            n_jobs=-1,
         )
+        model.fit(X_train, y_train)
+        return model
 
-        def _fit() -> RandomForestClassifier:
-            model.fit(dataset.X, dataset.y)
-            return model
+    def _train_signal_filter(
+        self,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+    ) -> RandomForestClassifier:
+        """Fit a Random Forest for signal quality scoring.
 
-        start = datetime.now(timezone.utc)
-        trained = await asyncio.to_thread(_fit)
-        duration = (datetime.now(timezone.utc) - start).total_seconds()
-
-        # Save artifact with metadata
-        model_dir = self._config.ml.model_dir
-        model_dir.mkdir(parents=True, exist_ok=True)
-        model_path = model_dir / "regime_model.joblib"
-
-        artifact = {
-            "model": trained,
-            "model_version": datetime.now(timezone.utc).isoformat(),
-            "feature_names": FeatureEngineer.feature_names,
-        }
-
-        await asyncio.to_thread(joblib.dump, artifact, str(model_path))
-
-        logger.info(
-            "regime_trainer_done",
-            duration_seconds=round(duration, 3),
-            n_samples=dataset.n_samples,
-            model_path=str(model_path),
-        )
-
-        return trained
-
-
-class SignalFilterTrainer:
-    """Trains a ``GradientBoostingClassifier`` for signal confidence scoring."""
-
-    def __init__(self, config: N1V2Config) -> None:
-        self._config = config
-
-    async def train(self, dataset: TrainingDataset) -> GradientBoostingClassifier:
-        """Train a signal filter.
+        ``class_weight="balanced"`` is used to handle the expected class
+        imbalance (most bars are not tradeable signals).
 
         Args:
-            dataset: Labelled training data.
+            X_train: Training feature matrix, shape ``(N, 21)``.
+            y_train: Training signal labels, shape ``(N,)``.
 
         Returns:
-            The trained ``GradientBoostingClassifier``.
+            A fitted ``RandomForestClassifier``.
         """
-        logger.info(
-            "signal_filter_trainer_start",
-            n_samples=dataset.n_samples,
-            n_features=dataset.n_features,
-        )
-
-        model = GradientBoostingClassifier(
+        model = RandomForestClassifier(
             n_estimators=100,
-            max_depth=4,
+            max_depth=8,
             random_state=42,
+            n_jobs=-1,
+            class_weight="balanced",
         )
+        model.fit(X_train, y_train)
+        return model
 
-        def _fit() -> GradientBoostingClassifier:
-            model.fit(dataset.X, dataset.y)
-            return model
+    def _save_artifact(
+        self,
+        model: RandomForestClassifier,
+        name: str,
+    ) -> str:
+        """Serialise a fitted model as a joblib artifact.
 
-        start = datetime.now(timezone.utc)
-        trained = await asyncio.to_thread(_fit)
-        duration = (datetime.now(timezone.utc) - start).total_seconds()
+        The artifact is a dict with keys:
+            - ``"model"``: the fitted ``RandomForestClassifier``.
+            - ``"model_version"``: ISO 8601 UTC timestamp of save time.
 
-        # Save artifact with metadata
-        model_dir = self._config.ml.model_dir
-        model_dir.mkdir(parents=True, exist_ok=True)
-        model_path = model_dir / "signal_filter_model.joblib"
+        Args:
+            model: A fitted scikit-learn estimator.
+            name: Base name for the file (e.g. ``"regime_classifier"``).
+                The extension ``.joblib`` is appended automatically.
 
+        Returns:
+            Absolute path string of the saved file.
+        """
         artifact = {
-            "model": trained,
-            "model_version": datetime.now(timezone.utc).isoformat(),
-            "feature_names": FeatureEngineer.feature_names,
+            "model": model,
+            "model_version": datetime.now(UTC).isoformat(),
         }
-
-        await asyncio.to_thread(joblib.dump, artifact, str(model_path))
+        path = str((self._models_dir / f"{name}.joblib").resolve())
+        joblib.dump(artifact, path)
 
         logger.info(
-            "signal_filter_trainer_done",
-            duration_seconds=round(duration, 3),
-            n_samples=dataset.n_samples,
-            model_path=str(model_path),
+            "artifact_saved",
+            model_name=name,
+            path=path,
         )
-
-        return trained
+        return path
