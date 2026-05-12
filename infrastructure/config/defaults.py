@@ -71,6 +71,8 @@ DEFAULT_BACKTEST_END_DATE: None = None
 DEFAULT_BACKTEST_INITIAL_CAPITAL: str = "10000.00"
 DEFAULT_BACKTEST_SLIPPAGE_PCT: str = "0.001"
 DEFAULT_BACKTEST_REPORT_DIR: str = "reports/"
+DEFAULT_BACKTEST_DATA_PATH: str = "historical_data"
+DEFAULT_BACKTEST_REPORTS_DIR: str = "reports"
 
 # ---------------------------------------------------------------------------
 # Observability

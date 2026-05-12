@@ -22,7 +22,9 @@ from infrastructure.config.defaults import (
     DEFAULT_API_SIGNAL_BUFFER_SIZE,
     DEFAULT_BACKTEST_END_DATE,
     DEFAULT_BACKTEST_INITIAL_CAPITAL,
+    DEFAULT_BACKTEST_DATA_PATH,
     DEFAULT_BACKTEST_REPORT_DIR,
+    DEFAULT_BACKTEST_REPORTS_DIR,
     DEFAULT_BACKTEST_SLIPPAGE_PCT,
     DEFAULT_BACKTEST_START_DATE,
     DEFAULT_CACHE_MAX_SIZE,
@@ -174,6 +176,8 @@ class BacktestConfig(BaseModel):
     initial_capital: Decimal = DEFAULT_BACKTEST_INITIAL_CAPITAL
     slippage_pct: Decimal = DEFAULT_BACKTEST_SLIPPAGE_PCT
     report_dir: str = DEFAULT_BACKTEST_REPORT_DIR
+    data_path: str = DEFAULT_BACKTEST_DATA_PATH
+    reports_dir: str = DEFAULT_BACKTEST_REPORTS_DIR
 
     @field_validator("start_date", "end_date")
     @classmethod

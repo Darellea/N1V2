@@ -89,7 +89,12 @@
     "timeframe": "1h",
     "commission": 0.001,
     "simulated_latency_ms": 0,
-    "random_seed": 42
+    "random_seed": 42,
+    "initial_capital": "10000.00",
+    "slippage_pct": "0.001",
+    "report_dir": "reports/",
+    "data_path": "historical_data",
+    "reports_dir": "reports"
   },
   "ml": {
     "use_regime_scaling": true
