@@ -202,7 +202,10 @@ class BotFactory:
         data_loader: ParquetDataLoader | None = None
         data_cache: OHLCVCache | None = None
         if mode in (TradingMode.BACKTEST, TradingMode.PAPER):
-            data_root = Path(config.ml.data_path)
+            if mode == TradingMode.BACKTEST:
+                data_root = Path(config.backtest.data_path)
+            else:
+                data_root = Path(config.ml.data_path)
             data_loader = ParquetDataLoader(data_root, config)
             self._container.register("data_loader", lambda: data_loader)  # type: ignore[arg-type]
             logger.info("wired", component="ParquetDataLoader", mode=mode.value)
