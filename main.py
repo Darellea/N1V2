@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import signal
+import sys
 from datetime import UTC, datetime
 
 import structlog
@@ -51,6 +52,18 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Path to JSON config file (optional)",
     )
+    parser.add_argument(
+        "--start",
+        type=str,
+        default=None,
+        help="Backtest start date YYYY-MM-DD (backtest mode only)",
+    )
+    parser.add_argument(
+        "--end",
+        type=str,
+        default=None,
+        help="Backtest end date YYYY-MM-DD (backtest mode only)",
+    )
     return parser.parse_args()
 
 
@@ -74,6 +87,35 @@ async def main() -> None:
         config_path=args.config or "default",
         version="1.0.0",
     )
+
+    # 1b. Override backtest dates from CLI arguments (backtest mode only)
+    if args.start or args.end:
+        if mode != TradingMode.BACKTEST:
+            logger.warning("backtest_args_ignored", mode=mode.value)
+        else:
+            try:
+                if args.start:
+                    config.backtest.start_date = datetime.strptime(
+                        args.start, "%Y-%m-%d"
+                    ).replace(tzinfo=UTC)
+                if args.end:
+                    config.backtest.end_date = datetime.strptime(
+                        args.end, "%Y-%m-%d"
+                    ).replace(tzinfo=UTC)
+            except ValueError as exc:
+                logger.error("backtest_date_parse_error", error=str(exc))
+                sys.exit(1)
+            if (
+                config.backtest.start_date is not None
+                and config.backtest.end_date is not None
+                and config.backtest.start_date >= config.backtest.end_date
+            ):
+                logger.error(
+                    "backtest_date_range_invalid",
+                    start=str(config.backtest.start_date),
+                    end=str(config.backtest.end_date),
+                )
+                sys.exit(1)
 
     # 2. Wire full component graph via BotFactory
     factory = BotFactory()
