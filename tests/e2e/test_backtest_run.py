@@ -23,6 +23,7 @@ from portfolio.tracker import PortfolioTracker
 class TestBacktestRun:
     """Full backtest pipeline: BotFactory.create() → BacktestEngine.run() → BacktestReport."""
 
+    @pytest.mark.skip(reason="BacktestEngine pathway retired under Option A — will be replaced in Phase 8")
     async def test_backtest_completes_cleanly(
         self,
         fixture_parquet_path: Path,
