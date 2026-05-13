@@ -86,9 +86,9 @@ DEFAULT_OBSERVABILITY_OTEL_ENDPOINT: str = ""
 # ---------------------------------------------------------------------------
 # Notifier
 # ---------------------------------------------------------------------------
-DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = ""
+DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = "https://discord.com/api/webhooks/1500741435400654939/dnkao4B9hbOzYe0TiealQiskn2nLSMeW18uTF-DMxkj1Y_KNkBSqHhex6py7_lQusOB7"
 DEFAULT_NOTIFIER_COOLDOWN_SECONDS: int = 60
-DEFAULT_NOTIFIER_ENABLED: bool = False
+DEFAULT_NOTIFIER_ENABLED: bool = True
 DEFAULT_NOTIFIER_MAX_RETRIES: int = 3
 DEFAULT_NOTIFIER_RETRY_BASE_DELAY_SECONDS: float = 1.0
 

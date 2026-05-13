@@ -26,6 +26,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
 from infrastructure.events import BotShutdown, Event, EventBus
 from infrastructure.exceptions import (
+    BacktestError,
     DataFetchError,
     ExecutionError,
     MLError,
@@ -64,6 +65,12 @@ from strategy.signals.combiner import SignalCombiner
 from strategy.signals.filter import MLConfidenceFilter
 
 logger = structlog.get_logger(__name__)
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+BACKTEST_WARMUP_BARS: int = 50
 
 # ---------------------------------------------------------------------------
 # Domain event names for the trading loop
@@ -244,6 +251,12 @@ class BotEngine:
                 retryable=False,
             )
 
+        snapshots: list[AccountSnapshot] = []
+        all_symbols_processed: set[str] = set()
+        all_timeframes_processed: set[str] = set()
+        total_bars: int = 0
+        bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
+
         for symbol in symbols:
             for timeframe in timeframes:
                 logger.info(
@@ -269,25 +282,65 @@ class BotEngine:
                     )
                     continue
 
-                # Emit NewBarEvent internally for each bar
+                all_symbols_processed.add(symbol)
+                all_timeframes_processed.add(timeframe.value)
+                total_bars += len(bars)
+
+                # Iterate bars through the pipeline using a sliding window accumulator
+                # so FeatureEngineer and indicators receive sufficient historical context.
+                key = (symbol, timeframe.value)
                 for i in range(len(bars)):
                     if self._shutdown_event.is_set():
                         return
 
-                    single_bar = [bars[i]]
-                    await self._event_bus.publish(
-                        Event(
-                            name=EVENT_NEW_BAR,
-                            payload={"bars": single_bar, "symbol": symbol, "timeframe": timeframe},
-                            timestamp=bars[i].timestamp,
-                            correlation_id=f"backtest-{symbol}-{timeframe.value}-{i}",
-                        ),
-                    )
-                    await self._process_bars(single_bar)
+                    if key not in bar_buffers:
+                        bar_buffers[key] = []
+                    bar_buffers[key].append(bars[i])
+                    if len(bar_buffers[key]) <= BACKTEST_WARMUP_BARS:
+                        snapshot = await self._portfolio_tracker.snapshot()
+                        snapshots.append(snapshot)
+                        continue
+                    await self._process_bars(list(bar_buffers[key]))
+                    snapshot = await self._portfolio_tracker.snapshot()
+                    snapshots.append(snapshot)
 
                 # Update backtest executor with current bar set for fill simulation
                 if hasattr(self._executor, "set_bars"):
                     self._executor.set_bars(bars)  # type: ignore[union-attr]
+
+        # After all symbols/timeframes processed — generate report
+        if snapshots:
+            try:
+                # Lazy imports to break circular dependency
+                from backtest.report import BacktestReportGenerator
+                from backtest.simulator import BacktestResult
+
+                result = BacktestResult(
+                    snapshots=snapshots,
+                    start=start,
+                    end=end,
+                    symbols=list(all_symbols_processed),
+                    timeframes=list(all_timeframes_processed),
+                    total_bars=total_bars,
+                )
+                report_generator = BacktestReportGenerator(config=self._config)
+                report = await report_generator.generate(result)
+                logger.info(
+                    "backtest_complete",
+                    total_bars=total_bars,
+                    total_return_pct=str(report.total_return_pct),
+                    max_drawdown_pct=str(report.max_drawdown_pct),
+                    sharpe_ratio=str(report.sharpe_ratio),
+                    win_rate=str(report.win_rate),
+                    total_trades=report.total_trades,
+                )
+            except BacktestError as exc:
+                logger.error("backtest_report_failed", error=str(exc))
+        else:
+            logger.warning(
+                "backtest_no_data",
+                reason="No bars loaded for any symbol/timeframe combination",
+            )
 
     # ------------------------------------------------------------------
     # Bar polling (LIVE/PAPER only)

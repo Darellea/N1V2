@@ -121,8 +121,9 @@ class ParquetDataLoader(IHistoricalDataProvider):
         # effectively a no-op guard.
         df = df[df["exchange"] == file_exchange]
 
-        # Normalise symbol column to match internal format (e.g. "BTC/USDT").
-        df["symbol"] = df["symbol"].str.replace("USDT", "/USDT", n=1)
+        # Normalise symbol column only if not already in slash format (e.g. "BTCUSDT" → "BTC/USDT")
+        if not df.empty and "/" not in str(df["symbol"].iloc[0]):
+            df["symbol"] = df["symbol"].str.replace("USDT", "/USDT", n=1)
 
         # Filter by symbol (the column is authoritative).
         df = df[df["symbol"] == symbol]
