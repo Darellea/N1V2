@@ -97,10 +97,10 @@ class FixedFractionalSizer(BasePositionSizer):
             )
         stop_price = Decimal(str(stop_price_str))
 
-        risk_distance = entry_price - stop_price
+        risk_distance = abs(entry_price - stop_price)
         if risk_distance <= Decimal("0"):
             raise RiskCalculationError(
-                f"entry_price ({entry_price}) must be > stop_price ({stop_price})",
+                f"entry_price ({entry_price}) must != stop_price ({stop_price})",
             )
 
         position_size = risk_amount / risk_distance

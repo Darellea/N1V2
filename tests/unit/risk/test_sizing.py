@@ -121,8 +121,9 @@ class TestFixedFractionalSizer:
         assert isinstance(result, Decimal)
         assert result > Decimal("0")
 
-    async def test_entry_less_than_stop_raises(self, sizer: FixedFractionalSizer) -> None:
-        signal = TradingSignalFactory.build(metadata={"stop_price": "51000"})
+    async def test_entry_equals_stop_raises(self, sizer: FixedFractionalSizer) -> None:
+        """entry_price == stop_price yields zero risk distance -> raises."""
+        signal = TradingSignalFactory.build(metadata={"stop_price": "50000"})
         with pytest.raises(RiskCalculationError, match="entry_price"):
             await sizer.calculate(signal, _account(), _decision())
 

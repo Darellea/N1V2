@@ -15,6 +15,7 @@ on its own event bus to trigger a graceful stop.
 
 import asyncio
 import signal
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -286,6 +287,11 @@ class BotEngine:
                 all_timeframes_processed.add(timeframe.value)
                 total_bars += len(bars)
 
+                # Update backtest executor with current bar set for fill simulation
+                # BEFORE iterating bars so the fill simulator has historical context
+                if hasattr(self._executor, "set_bars"):
+                    self._executor.set_bars(bars)  # type: ignore[union-attr]
+
                 # Iterate bars through the pipeline using a sliding window accumulator
                 # so FeatureEngineer and indicators receive sufficient historical context.
                 key = (symbol, timeframe.value)
@@ -303,10 +309,6 @@ class BotEngine:
                     await self._process_bars(list(bar_buffers[key]))
                     snapshot = await self._portfolio_tracker.snapshot()
                     snapshots.append(snapshot)
-
-                # Update backtest executor with current bar set for fill simulation
-                if hasattr(self._executor, "set_bars"):
-                    self._executor.set_bars(bars)  # type: ignore[union-attr]
 
         # After all symbols/timeframes processed — generate report
         if snapshots:
@@ -522,13 +524,23 @@ class BotEngine:
             if not decision.approved:
                 return
 
-            # 2. Size position
+            # 2. Inject stop prices into signal metadata so the position
+            #    sizer can read signal.metadata["stop_price"].
+            enriched_metadata = dict(signal.metadata)
+            enriched_metadata["stop_price"] = str(stops.stop_loss)
+            enriched_metadata["take_profit_price"] = str(stops.take_profit)
+            signal = replace(signal, metadata=enriched_metadata)
+
+            # 3. Size position
             size = await self._risk_manager.size_position(signal, account, decision)
             if size <= Decimal("0"):
                 return
 
             # 3. Submit order
             report = await self._executor.submit_order(signal, size, stops)
+
+            # 4. Track position in portfolio
+            await self._portfolio_tracker.open_position(report, signal, stops)
 
             # 5. Update circuit breaker
             cb = self._circuit_breaker
