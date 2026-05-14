@@ -221,8 +221,8 @@ class TestDatasetBuilder:
         # Monkey-patch to track close array length
         original_label_signal = builder._label_signal
 
-        def tracking_label_signal(close):
-            result, usable_len = original_label_signal(close)
+        def tracking_label_signal(close, volume=None):
+            result, usable_len = original_label_signal(close, volume)
             # Verify usable_len = len(close) - 5
             assert usable_len == len(close) - 5
             return result, usable_len
@@ -350,43 +350,53 @@ class TestSignalLabelling:
         return DatasetBuilder(data_dir="/tmp/nonexistent")
 
     def test_signal_label_positive(self, builder: DatasetBuilder) -> None:
-        """forward_return > 0.005 → label 1."""
-        n = 20
-        # Start at 100, go up significantly
+        """All 3 conditions met: strong return, directional consistency, volume confirmation → label 1."""
+        n = 30
+        # Start at 100, go up significantly (step 2 = 2% per bar)
         close = np.array([100.0 + i * 2 for i in range(n)], dtype=np.float64)
-        # For i=0, forward return = (close[5] - close[0]) / close[0]
-        # = (110 - 100) / 100 = 0.1 > 0.005 → label 1
+        # For i=19, forward return = (close[24] - close[19]) / close[19]
+        # = (148 - 138) / 138 ≈ 0.072 > 0.008 ✓
+        # Condition 2: close[21]=142 > 138, close[22]=144 > 138, close[24]=148 > 138 → consistent ✓
+        # Condition 3: volume[19] > rolling_mean_20[19]. Set volume low for first 20 bars,
+        # high at bar 19 so it exceeds the trailing mean
+        volume = np.zeros(n, dtype=np.float64)
+        volume[:19] = 50.0  # low volume for first 19 bars
+        volume[19] = 200.0  # spike at bar 19 → above rolling mean of 50.0
 
-        labels, usable_len = builder._label_signal(close)
+        labels, usable_len = builder._label_signal(close, volume)
 
         assert usable_len == n - 5
         assert len(labels) == usable_len
-        # First few labels should be positive since price is rising
-        assert labels[0] == 1, f"Expected label 1, got {labels[0]}"
+        # Position i=19 maps directly to label index 19 (close[:25] has same indices)
+        # All 3 conditions should be met
+        assert labels[19] == 1, f"Expected label 1 at close index 19, got {labels[19]}"
 
     def test_signal_label_negative(self, builder: DatasetBuilder) -> None:
-        """forward_return ≤ 0.005 → label 0."""
-        n = 20
-        # Nearly flat with tiny oscillations
+        """Flat close: forward_return = 0.0 < 0.008 → label 0."""
+        n = 25
         close = np.full(n, 100.0, dtype=np.float64)
-        # For i=0, forward return = (100 - 100) / 100 = 0.0 ≤ 0.005 → label 0
+        # forward_return = 0.0 < 0.008 → label 0 regardless of volume
 
-        labels, usable_len = builder._label_signal(close)
+        volume = np.full(n, 100.0, dtype=np.float64)
+        labels, usable_len = builder._label_signal(close, volume)
 
         assert usable_len == n - 5
         assert len(labels) == usable_len
         assert np.all(labels == 0), f"Expected all 0s, got {labels}"
 
     def test_signal_label_edge_case(self, builder: DatasetBuilder) -> None:
-        """Forward return exactly at threshold should be label 0."""
+        """Forward return below tightened 0.008 threshold should be label 0."""
         close = np.array([100.0, 100.5, 101.0, 101.5, 102.0, 100.6], dtype=np.float64)
         # n=6, usable_len=1
-        # forward_return = (100.6 - 100.0) / 100.0 = 0.006 > 0.005 → label 1
+        # forward_return = (100.6 - 100.0) / 100.0 = 0.006 < 0.008 → label 0
+        # (also fails condition 2: close_i5=100.6 > 100 but close_i2=101.0 > 100,
+        #  close_i3=101.5 > 100 — direction IS consistent, but condition 1 fails)
 
-        labels, usable_len = builder._label_signal(close)
+        volume = np.full(6, 100.0, dtype=np.float64)
+        labels, usable_len = builder._label_signal(close, volume)
 
         assert usable_len == 1
-        assert labels[0] == 1
+        assert labels[0] == 0
 
     def test_signal_too_few_bars(self, builder: DatasetBuilder) -> None:
         """Fewer than 6 bars should return empty labels."""

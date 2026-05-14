@@ -116,7 +116,7 @@ class MLPredictor:
             direction = raw_direction
         else:
             # Derive from signal_type + confidence — no strategy sets ml_direction
-            if confidence > 0.3:
+            if confidence > 0.5:
                 direction = 1 if signal.signal_type == SignalType.LONG else -1
             else:
                 direction = 0

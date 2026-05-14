@@ -34,7 +34,7 @@ _REQUIRED_COLUMNS: set[str] = {
 
 _WARMUP_DROP_ROWS: int = 50
 _FORWARD_BARS: int = 5
-_SIGNAL_RETURN_THRESHOLD: float = 0.005
+_SIGNAL_RETURN_THRESHOLD: float = 0.008
 _MIN_USABLE_ROWS: int = 100
 _FEATURE_COUNT: int = 21
 
@@ -156,7 +156,8 @@ class DatasetBuilder:
             regime_labels = self._label_regime(features, close_arr_full)
 
             # Signal labels (drops last 5 rows internally)
-            signal_labels, usable_len = self._label_signal(close_arr_full)
+            volume_arr_full = np.array([float(b.volume) for b in bars], dtype=np.float64)
+            signal_labels, usable_len = self._label_signal(close_arr_full, volume_arr_full)
 
             # Trim features and regime_labels to match signal_labels length
             features = features[:usable_len]
@@ -332,13 +333,20 @@ class DatasetBuilder:
     def _label_signal(
         self,
         close: np.ndarray,
+        volume: np.ndarray | None = None,
     ) -> tuple[np.ndarray, int]:
-        """Derive signal quality labels from forward returns.
+        """Derive signal quality labels from multi-condition forward return analysis.
 
-        ``forward_return = (close[i+5] - close[i]) / close[i]``
-        Label is 1 if forward_return > 0.005, else 0.
+        All three conditions are required for a positive label (logical AND):
+
+            1. Strong forward return: ``(close[i+5] - close[i]) / close[i] > 0.008``
+            2. Directional consistency: intermediate bars must not reverse > 50% of the move
+               (``close[i+2] > close[i]) == (close[i+5] > close[i]``) AND
+               (``close[i+3] > close[i]) == (close[i+5] > close[i]``)
+            3. Volume confirmation: ``volume[i] > 20-bar trailing rolling mean volume``
 
         The last 5 rows are dropped (no forward return available).
+        Positions ``i < 19`` cannot satisfy condition 3 (insufficient rolling window).
 
         Returns:
             ``(labels, usable_length)`` where *labels* has
@@ -350,8 +358,40 @@ class DatasetBuilder:
         if usable_len <= 0:
             return np.empty((0,), dtype=np.int32), 0
 
+        # Condition 1: strong forward return (> 0.8%)
         forward_return = (close[_FORWARD_BARS:] - close[:usable_len]) / close[:usable_len]
-        labels = np.where(forward_return > _SIGNAL_RETURN_THRESHOLD, 1, 0).astype(np.int32)
+        strong_return = forward_return > _SIGNAL_RETURN_THRESHOLD
+
+        # Condition 2: directional consistency
+        # close[i+2] and close[i+3] must be in same direction as close[i+5]
+        close_i = close[:usable_len]
+        close_i2 = close[2:2 + usable_len]
+        close_i3 = close[3:3 + usable_len]
+        close_i5 = close[5:5 + usable_len]
+
+        direction_i2 = close_i2 > close_i
+        direction_i3 = close_i3 > close_i
+        direction_i5 = close_i5 > close_i
+
+        intermediate_consistent = (direction_i2 == direction_i5) & (direction_i3 == direction_i5)
+
+        # Condition 3: volume confirmation
+        # volume[i] > 20-bar trailing rolling mean volume
+        if volume is not None and len(volume) >= n:
+            volume_float = volume.astype(np.float64)
+            cumsum = np.zeros(len(volume) + 1, dtype=np.float64)
+            np.cumsum(volume_float, out=cumsum[1:])
+            rolling_mean = np.full(len(volume), np.nan, dtype=np.float64)
+            rolling_mean[19:] = (cumsum[20:] - cumsum[:-20]) / 20.0
+            volume_confirmed = volume[:usable_len] > rolling_mean[:usable_len]
+        else:
+            volume_confirmed = np.ones(usable_len, dtype=bool)
+
+        labels = np.where(
+            strong_return & intermediate_consistent & volume_confirmed,
+            1,
+            0,
+        ).astype(np.int32)
 
         return labels, usable_len
 
