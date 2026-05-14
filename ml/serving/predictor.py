@@ -11,7 +11,7 @@ import numpy as np
 import structlog
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.enums import RegimeLabel
+from infrastructure.enums import RegimeLabel, SignalType
 from infrastructure.exceptions import MLError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import MLPrediction, OHLCV
@@ -110,10 +110,16 @@ class MLPredictor:
                 retryable=False,
             ) from exc
 
-        # 5. Construct direction from signal metadata if available, else use confidence sign
-        direction = signal.metadata.get("ml_direction", 0)
-        if not isinstance(direction, int) or direction not in {-1, 0, 1}:
-            direction = 1 if confidence > 0.5 else -1 if confidence < 0.5 else 0
+        # 5. Construct direction from signal metadata if available, else derive from signal_type + confidence
+        raw_direction = signal.metadata.get("ml_direction")
+        if isinstance(raw_direction, int) and raw_direction in {-1, 0, 1}:
+            direction = raw_direction
+        else:
+            # Derive from signal_type + confidence — no strategy sets ml_direction
+            if confidence > 0.3:
+                direction = 1 if signal.signal_type == SignalType.LONG else -1
+            else:
+                direction = 0
 
         prediction = MLPrediction(
             direction=direction,
