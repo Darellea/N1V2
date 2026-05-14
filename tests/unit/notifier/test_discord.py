@@ -41,6 +41,7 @@ def notifier(config):
 class TestDiscordWebhookNotifier:
     async def test_successful_post_200_raises_no_exception(self, notifier, embed):
         mock_session = MagicMock()
+        mock_session.closed = False
         mock_resp = MagicMock()
         mock_resp.status = 200
         mock_cm = AsyncMock()
@@ -56,6 +57,7 @@ class TestDiscordWebhookNotifier:
 
     async def test_http_429_sleeps_retry_after_then_retries(self, notifier, embed):
         mock_session = MagicMock()
+        mock_session.closed = False
 
         mock_response_429 = AsyncMock()
         mock_response_429.status = 429
@@ -82,6 +84,7 @@ class TestDiscordWebhookNotifier:
 
     async def test_http_5xx_retries_with_exponential_backoff(self, notifier, embed):
         mock_session = MagicMock()
+        mock_session.closed = False
 
         mock_response_500 = AsyncMock()
         mock_response_500.status = 500
@@ -105,6 +108,7 @@ class TestDiscordWebhookNotifier:
 
     async def test_http_4xx_non_429_returns_without_retry(self, notifier, embed):
         mock_session = MagicMock()
+        mock_session.closed = False
         mock_resp = MagicMock()
         mock_resp.status = 403
         mock_cm = AsyncMock()
@@ -120,6 +124,7 @@ class TestDiscordWebhookNotifier:
 
     async def test_all_retries_exhausted_raises_notifier_error(self, notifier, embed):
         mock_session = MagicMock()
+        mock_session.closed = False
         mock_resp = MagicMock()
         mock_resp.status = 500
         mock_cm = AsyncMock()
@@ -136,6 +141,7 @@ class TestDiscordWebhookNotifier:
 
     async def test_critical_embed_bypasses_cooldown(self, notifier, critical_embed):
         mock_session = MagicMock()
+        mock_session.closed = False
         mock_resp = MagicMock()
         mock_resp.status = 200
         mock_cm = AsyncMock()
@@ -153,6 +159,7 @@ class TestDiscordWebhookNotifier:
 
     async def test_non_critical_embed_within_cooldown_skipped(self, notifier, embed):
         mock_session = MagicMock()
+        mock_session.closed = False
         mock_resp = MagicMock()
         mock_resp.status = 200
         mock_cm = AsyncMock()
