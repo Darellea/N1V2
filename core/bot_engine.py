@@ -252,6 +252,10 @@ class BotEngine:
                 retryable=False,
             )
 
+        # Reset circuit breaker so each backtest run starts with clean state
+        if self._circuit_breaker is not None:
+            await self._circuit_breaker.reset()
+
         snapshots: list[AccountSnapshot] = []
         all_symbols_processed: set[str] = set()
         all_timeframes_processed: set[str] = set()

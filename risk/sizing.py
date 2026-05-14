@@ -104,6 +104,11 @@ class FixedFractionalSizer(BasePositionSizer):
             )
 
         position_size = risk_amount / risk_distance
+
+        # Cap notional value to decision.max_position_size × equity
+        notional_cap = (decision.max_position_size * account.equity) / entry_price
+        position_size = min(position_size, notional_cap)
+
         return max(position_size, Decimal("0"))
 
 

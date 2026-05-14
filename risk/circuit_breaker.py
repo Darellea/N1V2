@@ -29,6 +29,18 @@ class CircuitBreaker:
         self._daily_loss_usdt: Decimal = Decimal("0")
         self._last_reset_date: datetime | None = None
 
+    async def reset(self) -> None:
+        """Reset all circuit-breaker state.
+
+        Called at the start of each backtest run so that residual state
+        from a previous run does not bleed into the next run.
+        """
+        async with self._lock:
+            self._peak_equity = None
+            self._consecutive_losses = 0
+            self._daily_loss_usdt = Decimal("0")
+            self._last_reset_date = None
+
     async def check(
         self,
         account: AccountSnapshot,

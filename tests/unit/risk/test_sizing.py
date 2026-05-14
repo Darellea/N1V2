@@ -46,7 +46,9 @@ class TestKellySizer:
         signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
         result = await sizer.calculate(signal, _account(), _decision())
         # FixedFractional: risk = 10000 * 0.02 = 200, distance = 50000-49000 = 1000 -> 0.2
-        assert result == Decimal("0.2")
+        # Notional cap: max_position_size(0.5) * equity(10000) / entry(50000) = 0.1
+        # min(0.2, 0.1) = 0.1
+        assert result == Decimal("0.1")
 
     async def test_negative_b_returns_zero(self, sizer: KellySizer) -> None:
         """When b <= 0 (avg_loss == 0), return 0."""
@@ -89,7 +91,8 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        assert result == Decimal("0.2")
+        # Notional cap: max_position_size(0.5) * equity(10000) / entry(50000) = 0.1
+        assert result == Decimal("0.1")
 
     async def test_kelly_bootstrap_threshold_configurable(self) -> None:
         """Set bootstrap_trades=5, provide 5 trades -> live path used."""
