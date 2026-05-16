@@ -554,7 +554,17 @@ class BotEngine:
             if size <= Decimal("0"):
                 return
 
-            # 3. Submit order
+            # 3a. Guard: skip if position already open for this symbol
+            open_positions = await self._portfolio_tracker.get_open_positions()
+            if signal.symbol in open_positions:
+                logger.debug(
+                    "signal_skipped_position_already_open",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                )
+                return
+
+            # 3b. Submit order
             report = await self._executor.submit_order(signal, size, stops)
 
             # 4. Track position in portfolio

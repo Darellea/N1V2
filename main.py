@@ -12,10 +12,18 @@ Usage:
 
 from __future__ import annotations
 
+import sys
+
+# Force UTF-8 encoding on Windows console (cp1252 cannot encode certain
+# Unicode characters used in log output — PnL symbols, ±, currency signs).
+# Must be set before any logging or structlog initialisation.
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import asyncio
 import signal
-import sys
 from datetime import UTC, datetime
 
 import structlog

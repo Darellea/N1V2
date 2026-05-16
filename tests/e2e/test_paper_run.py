@@ -17,7 +17,7 @@ from tests.factories import OHLCVFactory
 
 @pytest.mark.e2e
 class TestPaperRun:
-    """Full paper pipeline: BotFactory.create() → emit 5 bars → snapshot → stop."""
+    """Full paper pipeline: BotFactory.create() -> emit 5 bars -> snapshot -> stop."""
 
     async def test_paper_run_completes_cleanly(
         self,
@@ -34,6 +34,9 @@ class TestPaperRun:
                 "mode": TradingMode.PAPER,
                 "symbols": ["BTC/USDT"],
                 "timeframe": "1h",
+            },
+            strategy={
+                "enabled_strategies": [],
                 "max_signals_per_cycle": 5,
             },
             ml={
@@ -44,10 +47,7 @@ class TestPaperRun:
                 "min_ml_confidence": "0.0",
                 "max_drawdown_pct": "10.0",
                 "max_consecutive_losses": 10,
-                "max_daily_loss": "10000",
-            },
-            strategy={
-                "enabled_strategies": [],
+                "max_daily_loss_usdt": "10000",
             },
         )
 

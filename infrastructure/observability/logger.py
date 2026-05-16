@@ -33,7 +33,13 @@ def configure_logging(log_level: str = "INFO", mode: str = "development") -> Non
     if lower_mode == "production":
         renderer: structlog.types.Processor = structlog.processors.JSONRenderer()
     else:
-        renderer = structlog.dev.ConsoleRenderer(colors=sys.stdout.isatty())
+        if sys.stdout.isatty():
+            renderer = structlog.dev.ConsoleRenderer(colors=True)
+        else:
+            renderer = structlog.dev.ConsoleRenderer(
+                colors=False,
+                exception_formatter=structlog.dev.plain_traceback,
+            )
 
     level_map = {
         "DEBUG": 10,

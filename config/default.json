@@ -1,29 +1,19 @@
 {
-  "environment": {
-    "mode": "paper",
-    "log_level": "DEBUG"
-  },
-  "exchange": {
-    "name": "binance",
-    "markets": ["BTC/USDT"],
-    "rate_limit_per_second": 10
-  },
+  "exchange": {},
   "trading": {
-    "initial_balance": 10000.0,
-    "portfolio_mode": false,
+    "mode": "paper",
+    "symbols": ["BTC/USDT"],
+    "timeframe": "1h",
     "max_open_positions": 5
   },
   "risk": {
-    "max_position_size": 0.02,
-    "max_daily_drawdown": 0.05,
-    "position_sizing_method": "atr",
+    "max_drawdown_pct": 0.05,
+    "max_position_size_pct": 0.10,
     "atr_multiplier": 2.0,
-    "require_stop_loss": true,
-    "circuit_breaker_enabled": true,
+    "min_ml_confidence": 0.55,
     "kelly_bootstrap_trades": 30,
     "max_symbol_exposure_pct": 0.20,
     "max_total_exposure_pct": 0.80,
-    "min_ml_confidence": 0.55,
     "min_reward_risk_ratio": 1.5,
     "rr_tolerance": 0.05
   },
@@ -87,10 +77,6 @@
   "backtest": {
     "start_date": "2024-01-01T00:00:00Z",
     "end_date": "2024-06-01T00:00:00Z",
-    "timeframe": "1h",
-    "commission": 0.001,
-    "simulated_latency_ms": 0,
-    "random_seed": 42,
     "initial_capital": "10000.00",
     "slippage_pct": "0.001",
     "report_dir": "reports/",
@@ -100,13 +86,13 @@
   "ml": {
     "use_regime_scaling": true
   },
-  "cache": {
-    "enabled": true,
-    "ttl_seconds": 300
+  "observability": {
+    "log_level": "DEBUG"
   },
-  "notifications": {
-    "discord": {
-      "enabled": true
-    }
+  "execution": {
+    "paper_initial_balance": "10000.00"
+  },
+  "cache": {
+    "ttl_seconds": 300
   }
 }

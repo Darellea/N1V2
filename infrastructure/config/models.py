@@ -104,7 +104,7 @@ from infrastructure.exceptions import ConfigError
 class ExchangeConfig(BaseModel):
     """Exchange connection settings."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     api_key: str = DEFAULT_EXCHANGE_API_KEY
     api_secret: str = DEFAULT_EXCHANGE_API_SECRET
@@ -116,7 +116,7 @@ class ExchangeConfig(BaseModel):
 class TradingConfig(BaseModel):
     """Runtime trading parameters."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     mode: TradingMode = DEFAULT_TRADING_MODE
     symbols: list[str] = DEFAULT_TRADING_SYMBOLS
@@ -127,7 +127,7 @@ class TradingConfig(BaseModel):
 class RiskConfig(BaseModel):
     """Risk limits and circuit-breaker thresholds."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     max_drawdown_pct: Decimal = DEFAULT_RISK_MAX_DRAWDOWN_PCT
     max_position_size_pct: Decimal = DEFAULT_RISK_MAX_POSITION_SIZE_PCT
@@ -153,7 +153,7 @@ class RiskConfig(BaseModel):
 class MLConfig(BaseModel):
     """ML subsystem configuration."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     data_path: str = DEFAULT_ML_DATA_PATH
     model_path: str = DEFAULT_ML_MODEL_PATH
@@ -169,7 +169,7 @@ class MLConfig(BaseModel):
 class BacktestConfig(BaseModel):
     """Backtest-specific parameters."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     start_date: datetime | None = DEFAULT_BACKTEST_START_DATE
     end_date: datetime | None = DEFAULT_BACKTEST_END_DATE
@@ -194,7 +194,7 @@ class BacktestConfig(BaseModel):
 class ObservabilityConfig(BaseModel):
     """Logging, metrics, and tracing controls."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     log_level: str = DEFAULT_OBSERVABILITY_LOG_LEVEL
     prometheus_enabled: bool = DEFAULT_OBSERVABILITY_PROMETHEUS_ENABLED
@@ -206,7 +206,7 @@ class ObservabilityConfig(BaseModel):
 class NotifierConfig(BaseModel):
     """Notification channel settings."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     discord_webhook_url: str = DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL
     cooldown_seconds: int = DEFAULT_NOTIFIER_COOLDOWN_SECONDS
@@ -218,7 +218,7 @@ class NotifierConfig(BaseModel):
 class ApiConfig(BaseModel):
     """Internal REST API settings."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     api_key: str = DEFAULT_API_API_KEY
     host: str = DEFAULT_API_HOST
@@ -231,7 +231,7 @@ class ApiConfig(BaseModel):
 class SecurityConfig(BaseModel):
     """Input-sanitisation and bounds."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     sanitize_inputs: bool = DEFAULT_SECURITY_SANITIZE_INPUTS
     max_input_length: int = DEFAULT_SECURITY_MAX_INPUT_LENGTH
@@ -240,7 +240,7 @@ class SecurityConfig(BaseModel):
 class CacheConfig(BaseModel):
     """In-memory / ephemeral cache settings."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS
     max_size: int = DEFAULT_CACHE_MAX_SIZE
@@ -249,7 +249,7 @@ class CacheConfig(BaseModel):
 class PortfolioConfig(BaseModel):
     """Portfolio tracking and snapshot behaviour."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     tracking_enabled: bool = DEFAULT_PORTFOLIO_TRACKING_ENABLED
     snapshot_interval_seconds: int = DEFAULT_PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS
@@ -260,7 +260,7 @@ class PortfolioConfig(BaseModel):
 class ExecutionConfig(BaseModel):
     """Execution-layer settings."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     order_rate_limit: int = DEFAULT_EXECUTION_ORDER_RATE_LIMIT
     read_rate_limit: int = DEFAULT_EXECUTION_READ_RATE_LIMIT
@@ -277,7 +277,7 @@ class ExecutionConfig(BaseModel):
 class OptimizerConfig(BaseModel):
     """Strategy-optimiser hyper-parameters."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     enabled: bool = DEFAULT_OPTIMIZER_ENABLED
     max_iterations: int = DEFAULT_OPTIMIZER_MAX_ITERATIONS
@@ -289,7 +289,7 @@ class OptimizerConfig(BaseModel):
 class EMACrossConfig(BaseModel):
     """Configuration for the EMA Crossover strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     fast_period: int = 12
     slow_period: int = 26
@@ -299,7 +299,7 @@ class EMACrossConfig(BaseModel):
 class RSIConfig(BaseModel):
     """Configuration for the RSI mean-reversion strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     period: int = 14
     oversold: Decimal = Decimal("30")
@@ -310,7 +310,7 @@ class RSIConfig(BaseModel):
 class MACDConfig(BaseModel):
     """Configuration for the MACD trend-following strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     fast_period: int = 12
     slow_period: int = 26
@@ -321,7 +321,7 @@ class MACDConfig(BaseModel):
 class BollingerConfig(BaseModel):
     """Configuration for the Bollinger Bands mean-reversion strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     period: int = 20
     num_std: Decimal = Decimal("2.0")
@@ -331,7 +331,7 @@ class BollingerConfig(BaseModel):
 class ATRBreakoutConfig(BaseModel):
     """Configuration for the ATR Breakout strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     atr_period: int = 14
     lookback: int = 20
@@ -342,7 +342,7 @@ class ATRBreakoutConfig(BaseModel):
 class DonchianConfig(BaseModel):
     """Configuration for the Donchian Channel breakout strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     period: int = 20
     ml_weight: Decimal = Decimal("0.3")
@@ -351,7 +351,7 @@ class DonchianConfig(BaseModel):
 class VWAPPullbackConfig(BaseModel):
     """Configuration for the VWAP Pullback mean-reversion strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     vwap_period: int = 20
     pullback_threshold: Decimal = Decimal("0.005")
@@ -362,7 +362,7 @@ class VWAPPullbackConfig(BaseModel):
 class OBVConfig(BaseModel):
     """Configuration for the OBV volume-based strategy."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     obv_ema_period: int = 20
     ml_weight: Decimal = Decimal("0.3")
@@ -371,7 +371,7 @@ class OBVConfig(BaseModel):
 class StrategyConfig(BaseModel):
     """Strategy selection, signal limits, and per-strategy parameters."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     enabled_strategies: list[str] = Field(
         default_factory=lambda: [],
@@ -414,7 +414,7 @@ class StrategyConfig(BaseModel):
 class CoreConfig(BaseModel):
     """Core-layer lifecycle settings."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     watchdog_interval_seconds: int = DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS
     max_restart_attempts: int = DEFAULT_CORE_MAX_RESTART_ATTEMPTS
@@ -423,7 +423,7 @@ class CoreConfig(BaseModel):
 class N1V2Config(BaseModel):
     """Root configuration object — imported by every layer."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     exchange: ExchangeConfig = Field(default_factory=ExchangeConfig)
     trading: TradingConfig = Field(default_factory=TradingConfig)
