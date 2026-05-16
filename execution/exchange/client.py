@@ -187,6 +187,18 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
         side = "buy" if signal.signal_type.value == "long" else "sell"
         order_type = "market"
 
+        # Inject stop-loss and take-profit params when valid — LIVE broker-side OCO
+        params: dict[str, float] = {}
+        if stops.stop_loss > Decimal("0") and stops.take_profit > Decimal("0"):
+            params["stopLoss"] = float(stops.stop_loss)
+            params["takeProfit"] = float(stops.take_profit)
+            logger.debug(
+                "submitting_order_with_stops",
+                symbol=signal.symbol,
+                stop_loss=str(stops.stop_loss),
+                take_profit=str(stops.take_profit),
+            )
+
         ccxt_order = await self._call(
             "create_order",
             symbol,
@@ -194,6 +206,7 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             side,
             # ccxt requires float at API boundary — Decimal maintained internally
             float(size),
+            params if params else None,
         )
 
         order_id: str = str(ccxt_order.get("id", ""))
@@ -329,6 +342,18 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
         side = "buy" if signal.signal_type.value == "long" else "sell"
         order_type = "market"
 
+        # Inject stop-loss and take-profit params when valid — LIVE broker-side OCO
+        params: dict[str, float] = {}
+        if stops.stop_loss > Decimal("0") and stops.take_profit > Decimal("0"):
+            params["stopLossPrice"] = float(stops.stop_loss)
+            params["takeProfitPrice"] = float(stops.take_profit)
+            logger.debug(
+                "submitting_order_with_stops",
+                symbol=signal.symbol,
+                stop_loss=str(stops.stop_loss),
+                take_profit=str(stops.take_profit),
+            )
+
         ccxt_order = await self._call(
             "create_order",
             symbol,
@@ -336,6 +361,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             side,
             # ccxt requires float at API boundary — Decimal maintained internally
             float(size),
+            params if params else None,
         )
 
         order_id: str = str(ccxt_order.get("id", ""))
