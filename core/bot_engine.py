@@ -310,6 +310,13 @@ class BotEngine:
                         snapshot = await self._portfolio_tracker.snapshot()
                         snapshots.append(snapshot)
                         continue
+                    # 1. Evaluate stop-loss / take-profit exits before new signal processing
+                    await self._evaluate_exits(bars[i])
+                    # 2. Mark-to-market only for symbols still holding positions after exit eval
+                    remaining_positions = await self._portfolio_tracker.get_open_positions()
+                    if symbol in remaining_positions:
+                        await self._portfolio_tracker.update_prices({symbol: bars[i].close})
+                    # 3. Process new signals / strategy logic
                     await self._process_bars(list(bar_buffers[key]))
                     snapshot = await self._portfolio_tracker.snapshot()
                     snapshots.append(snapshot)
@@ -574,6 +581,63 @@ class BotEngine:
                 symbol=signal.symbol,
                 signal_id=signal.idempotency_key,
             )
+
+    # ------------------------------------------------------------------
+    # Backtest exit evaluation
+    # ------------------------------------------------------------------
+
+    async def _evaluate_exits(self, bar: OHLCV) -> None:
+        """Check all open positions against the current bar OHLC for stop/TP hits.
+
+        Called once per bar during backtest, **before** ``_process_bars()``.
+        Stop-loss is evaluated before take-profit so that a gap bar triggering
+        both exits at the (conservative) stop price.
+        """
+        positions = await self._portfolio_tracker.get_open_positions()
+        symbol = bar.symbol
+        position = positions.get(symbol)
+        if position is None:
+            return
+
+        fill_price: Decimal | None = None
+        reason: str | None = None
+
+        # Stop-loss checked before take-profit (conservative — gap bar priority)
+        if position.side is SignalType.LONG:
+            if bar.low <= position.stop_loss:
+                fill_price = position.stop_loss
+                reason = "stop_loss"
+            elif bar.high >= position.take_profit:
+                fill_price = position.take_profit
+                reason = "take_profit"
+        else:  # SHORT
+            if bar.high >= position.stop_loss:
+                fill_price = position.stop_loss
+                reason = "stop_loss"
+            elif bar.low <= position.take_profit:
+                fill_price = position.take_profit
+                reason = "take_profit"
+
+        if fill_price is None or reason is None:
+            return
+
+        # Fee on close: commission × quantity × fill_price
+        close_fee = (
+            self._config.execution.taker_fee_pct * position.quantity * fill_price
+        )
+        realized_pnl = await self._portfolio_tracker.close_position(
+            symbol=symbol,
+            fill_price=fill_price,
+            fee=close_fee,
+        )
+
+        logger.info(
+            "backtest_position_closed",
+            symbol=symbol,
+            reason=reason,
+            fill_price=str(fill_price),
+            realized_pnl=str(realized_pnl),
+        )
 
     # ------------------------------------------------------------------
     # Shutdown

@@ -73,6 +73,9 @@ class TestBacktestPipeline:
         ml_predictor = AsyncMock()
         ml_predictor.predict.return_value = _make_valid_prediction()
 
+        portfolio_tracker_mock = AsyncMock()
+        portfolio_tracker_mock.get_open_positions.return_value = {}
+
         defaults = {
             "mode": TradingMode.BACKTEST,
             "config": config,
@@ -88,7 +91,7 @@ class TestBacktestPipeline:
             "live_feed": None,
             "watchdog": AsyncMock(),
             "health_registry": MagicMock(),
-            "portfolio_tracker": AsyncMock(),
+            "portfolio_tracker": portfolio_tracker_mock,
             "circuit_breaker": None,
         }
         defaults.update(overrides)
@@ -117,6 +120,7 @@ class TestBacktestPipeline:
         tracker = AsyncMock()
         tracker.snapshot.return_value = _make_snapshot()
         tracker.open_position = AsyncMock()
+        tracker.get_open_positions.return_value = {}
 
         # Configure a strategy that produces signals
         strategy = AsyncMock()

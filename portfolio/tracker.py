@@ -175,6 +175,13 @@ class PortfolioTracker:
 
             return realized_after_fee
 
+    async def get_open_positions(self) -> dict[str, Position]:
+        """Return a snapshot of current open positions keyed by symbol.
+
+        Returns a shallow copy so callers cannot mutate internal state.
+        """
+        return dict(self._positions)
+
     async def update_prices(self, prices: dict[str, Decimal]) -> None:
         """Update current prices on all open positions.
 
