@@ -51,12 +51,18 @@ class PaperExecutor(BaseExecutor):
         fee = fill_price * size * fee_rate
 
         async with self._lock:
-            if fee > self._simulated_balance:
+            cost = fill_price * size + fee
+            if cost > self._simulated_balance:
+                logger.warning(
+                    "paper_rejected_insufficient_balance",
+                    balance=str(self._simulated_balance),
+                    cost=str(cost),
+                )
                 raise ExecutionError(
-                    f"Insufficient simulated balance: {self._simulated_balance} < {fee}",
+                    f"Insufficient paper balance: {self._simulated_balance} < {cost}",
                     retryable=False,
                 )
-            self._simulated_balance -= fee
+            self._simulated_balance -= cost
 
         side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
         report = ExecutionReport(

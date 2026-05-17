@@ -12,10 +12,12 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType
 from infrastructure.events import (
     EVENT_ORDER_FILLED,
+    EVENT_POSITION_CLOSED,
     EVENT_PORTFOLIO_RECONCILIATION_WARNING,
     Event,
     EventBus,
     PortfolioReconciliationWarning,
+    PositionClosed,
 )
 from infrastructure.exceptions import PortfolioError
 from infrastructure.signals import TradingSignal
@@ -163,6 +165,9 @@ class PortfolioTracker:
                 self._loss_count += 1
                 self._total_loss_r += abs(r_multiple)
 
+            # Capture values needed for event emission (outside lock)
+            _realized_pnl = realized_after_fee
+
             logger.info(
                 "position_closed",
                 symbol=symbol,
@@ -173,7 +178,21 @@ class PortfolioTracker:
                 r_multiple=str(r_multiple),
             )
 
-            return realized_after_fee
+        # Emit position closed event outside the lock to avoid deadlock on snapshot()
+        snapshot = await self.snapshot()
+        await self._event_bus.publish(
+            Event(
+                name=EVENT_POSITION_CLOSED,
+                payload=PositionClosed(
+                    realized_pnl=_realized_pnl,
+                    account=snapshot,
+                ),
+                timestamp=datetime.now(UTC),
+                correlation_id=f"close-{symbol}",
+            ),
+        )
+
+        return _realized_pnl
 
     async def get_open_positions(self) -> dict[str, Position]:
         """Return a snapshot of current open positions keyed by symbol.

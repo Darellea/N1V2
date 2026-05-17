@@ -29,6 +29,7 @@ EVENT_BOT_SHUTDOWN_REQUESTED = "bot.shutdown_requested"
 EVENT_BOT_SHUTDOWN = "bot.shutdown"
 EVENT_TRADE_EXECUTED = "trade.executed"
 EVENT_PORTFOLIO_RECONCILIATION_WARNING = "portfolio.reconciliation_warning"
+EVENT_POSITION_CLOSED = "position.closed"
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,15 @@ class TradeExecuted:
     """Emitted when an order is successfully filled."""
 
     report: ExecutionReport
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True)
+class PositionClosed:
+    """Emitted when a position is fully closed with realized PnL."""
+
+    realized_pnl: Decimal
+    account: AccountSnapshot
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 

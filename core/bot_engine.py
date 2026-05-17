@@ -25,7 +25,13 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
-from infrastructure.events import BotShutdown, Event, EventBus
+from infrastructure.events import (
+    BotShutdown,
+    Event,
+    EventBus,
+    EVENT_POSITION_CLOSED,
+    PositionClosed,
+)
 from infrastructure.exceptions import (
     BacktestError,
     DataFetchError,
@@ -149,6 +155,13 @@ class BotEngine:
             EVENT_BOT_SHUTDOWN_REQUESTED,
             self._on_shutdown_requested,
         )
+
+        # Subscribe to position closed events for circuit breaker recording
+        if self._circuit_breaker is not None:
+            await self._event_bus.subscribe(
+                EVENT_POSITION_CLOSED,
+                self._on_position_closed,
+            )
 
         # Register signal handlers for graceful termination
         loop = asyncio.get_running_loop()
@@ -570,20 +583,6 @@ class BotEngine:
             # 4. Track position in portfolio
             await self._portfolio_tracker.open_position(report, signal, stops)
 
-            # 5. Update circuit breaker
-            cb = self._circuit_breaker
-            if cb is not None:
-                is_long = signal.signal_type is SignalType.LONG
-                price_moved_in_favour = (
-                    (is_long and report.filled_price > signal.current_price)
-                    or (not is_long and report.filled_price < signal.current_price)
-                )
-                if price_moved_in_favour:
-                    await cb.record_win(account)
-                else:
-                    loss_amount = abs(report.filled_price - signal.current_price) * report.filled_quantity
-                    await cb.record_loss(loss_amount, account)
-
             logger.info(
                 "order_submitted",
                 symbol=signal.symbol,
@@ -701,6 +700,18 @@ class BotEngine:
         clear_contextvars()
 
         logger.info("bot_shutdown_complete", mode=self._mode.value)
+
+    async def _on_position_closed(self, event: Event) -> None:
+        """Handle ``PositionClosed`` event — update circuit breaker with realized PnL."""
+        cb = self._circuit_breaker
+        if cb is None:
+            return
+
+        payload: PositionClosed = event.payload
+        if payload.realized_pnl > Decimal("0"):
+            await cb.record_win(payload.account)
+        else:
+            await cb.record_loss(abs(payload.realized_pnl), payload.account)
 
     async def _on_shutdown_requested(self, event: Event) -> None:
         """Handle ``BotShutdownRequested`` event from the watchdog."""

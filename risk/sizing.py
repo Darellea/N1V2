@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from decimal import Decimal
-from math import sqrt
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.exceptions import RiskCalculationError
@@ -37,6 +36,15 @@ class KellySizer(BasePositionSizer):
     to ``FixedFractionalSizer`` for conservative fixed-fraction sizing.
 
     The bootstrap threshold is controlled by ``risk.kelly_bootstrap_trades``.
+
+    Kelly formula (variable win/loss sizes)::
+
+        f* = (W * W_avg - (1-W) * L_avg) / (W_avg * L_avg)
+
+    where:
+        W     = win rate
+        W_avg = mean winning R-multiple
+        L_avg = mean losing R-multiple (absolute value)
     """
 
     async def calculate(
@@ -60,13 +68,12 @@ class KellySizer(BasePositionSizer):
         avg_win = account.avg_win    # mean positive R
         avg_loss = account.avg_loss  # mean |negative R|
 
-        q = Decimal("1") - win_rate
-        b = avg_win / avg_loss if avg_loss != Decimal("0") else Decimal("0")
-
-        if b <= Decimal("0"):
+        # Guard: no edge if either average is zero
+        if avg_loss == Decimal("0") or avg_win == Decimal("0"):
             return Decimal("0")
 
-        raw_fraction = (win_rate * b - q) / b
+        q = Decimal("1") - win_rate
+        raw_fraction = (win_rate * avg_win - q * avg_loss) / (avg_win * avg_loss)
         half_kelly = raw_fraction * Decimal("0.5")
 
         capped = min(half_kelly, decision.max_position_size)
@@ -147,7 +154,7 @@ class VolatilityAdjustedSizer(FixedFractionalSizer):
         variance = sum((r - mean) ** Decimal("2") for r in recent_decimals) / Decimal(
             str(len(recent_decimals)),
         )
-        realized_vol = Decimal(str(sqrt(float(variance))))
+        realized_vol = variance.sqrt()
 
         target_vol = self._config.risk.target_volatility
         if realized_vol == Decimal("0"):
