@@ -85,7 +85,7 @@
   },
   "ml": {
     "use_regime_scaling": true,
-    "max_inference_ms": 100,
+    "max_inference_ms": 500,
     "prediction_cache_ttl_seconds": 3600,
     "prediction_cache_max_size": 1000
   },
