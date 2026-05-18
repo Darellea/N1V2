@@ -48,6 +48,7 @@ class MLPredictor:
         self._prediction_cache = prediction_cache
         self._engineer = engineer
         self._config = config
+        self._inference_semaphore = asyncio.Semaphore(4)
 
     async def predict(self, bars: list[OHLCV], signal: TradingSignal) -> MLPrediction:
         """Produce an ``MLPrediction`` for the given bars and signal.
@@ -90,7 +91,8 @@ class MLPredictor:
         )
 
         try:
-            regime, confidence = await self._run_inference(bars, signal, features)
+            async with self._inference_semaphore:
+                regime, confidence = await self._run_inference(bars, signal, features)
         except asyncio.TimeoutError:
             logger.warning(
                 "ml_prediction_timeout",

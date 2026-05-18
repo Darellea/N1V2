@@ -8,7 +8,7 @@
   },
   "risk": {
     "max_drawdown_pct": 0.05,
-    "max_position_size_pct": 0.10,
+    "max_position_size_pct": 0.03,
     "atr_multiplier": 2.0,
     "min_ml_confidence": 0.55,
     "kelly_bootstrap_trades": 30,
@@ -84,7 +84,10 @@
     "reports_dir": "reports"
   },
   "ml": {
-    "use_regime_scaling": true
+    "use_regime_scaling": true,
+    "max_inference_ms": 100,
+    "prediction_cache_ttl_seconds": 3600,
+    "prediction_cache_max_size": 1000
   },
   "observability": {
     "log_level": "DEBUG"

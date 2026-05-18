@@ -54,6 +54,7 @@ from infrastructure.config.defaults import (
     DEFAULT_ML_USE_REGIME_SCALING,
     DEFAULT_ML_MODEL_PATH,
     DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS,
+    DEFAULT_ML_PREDICTION_CACHE_MAX_SIZE,
     DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD,
     DEFAULT_NOTIFIER_COOLDOWN_SECONDS,
     DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL,
@@ -162,6 +163,7 @@ class MLConfig(BaseModel):
     regime_confidence_threshold: float = DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD
     feature_store_ttl_seconds: int = DEFAULT_ML_FEATURE_STORE_TTL_SECONDS
     prediction_cache_ttl_seconds: int = DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS
+    prediction_cache_max_size: int = DEFAULT_ML_PREDICTION_CACHE_MAX_SIZE
     model_dir: Path = Path(DEFAULT_ML_MODEL_DIR)
     use_regime_scaling: bool = DEFAULT_ML_USE_REGIME_SCALING
 

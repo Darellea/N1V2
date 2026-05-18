@@ -20,7 +20,7 @@ class TestN1V2Config:
 
     def test_ml_config_max_inference_ms_default(self) -> None:
         config = N1V2Config()
-        assert config.ml.max_inference_ms == 500
+        assert config.ml.max_inference_ms == 100
 
     def test_api_config_enable_docs_defaults_to_false(self) -> None:
         config = N1V2Config()
