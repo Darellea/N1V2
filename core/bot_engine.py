@@ -136,6 +136,7 @@ class BotEngine:
         self._shutdown_event = asyncio.Event()
         self._running = False
         self._bar_poll_task: asyncio.Task[None] | None = None
+        self._current_bar_timestamp: datetime | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -331,6 +332,7 @@ class BotEngine:
                         snapshots.append(snapshot)
                         continue
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
+                    self._current_bar_timestamp = bars[i].timestamp
                     await self._evaluate_exits(bars[i])
                     # 2. Mark-to-market only for symbols still holding positions after exit eval
                     remaining_positions = await self._portfolio_tracker.get_open_positions()
@@ -551,7 +553,7 @@ class BotEngine:
             # 1. Risk evaluation — compute stops FIRST to enable R:R gating
             account = await self._portfolio_tracker.snapshot()
             stops = await self._risk_manager.compute_stops(signal, bars)
-            decision = await self._risk_manager.evaluate(signal, account, stops=stops)
+            decision = await self._risk_manager.evaluate(signal, account, stops=stops, current_time=self._current_bar_timestamp)
             if not decision.approved:
                 return
 
@@ -709,9 +711,9 @@ class BotEngine:
 
         payload: PositionClosed = event.payload
         if payload.realized_pnl > Decimal("0"):
-            await cb.record_win(payload.account)
+            await cb.record_win(payload.account, current_time=self._current_bar_timestamp)
         else:
-            await cb.record_loss(abs(payload.realized_pnl), payload.account)
+            await cb.record_loss(abs(payload.realized_pnl), payload.account, current_time=self._current_bar_timestamp)
 
     async def _on_shutdown_requested(self, event: Event) -> None:
         """Handle ``BotShutdownRequested`` event from the watchdog."""

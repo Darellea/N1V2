@@ -38,13 +38,13 @@ class MockStopCalc(StopCalculatorProtocol):
 
 
 class MockCircuitBreaker:
-    async def check(self, account: AccountSnapshot) -> CircuitBreakerResult:
+    async def check(self, account: AccountSnapshot, **kwargs: object) -> CircuitBreakerResult:
         return CircuitBreakerResult(tripped=False, reason="", size_multiplier=Decimal("1.0"))
 
-    async def record_loss(self, amount: Decimal, account: AccountSnapshot) -> None:
+    async def record_loss(self, amount: Decimal, account: AccountSnapshot, **kwargs: object) -> None:
         pass
 
-    async def record_win(self, account: AccountSnapshot) -> None:
+    async def record_win(self, account: AccountSnapshot, **kwargs: object) -> None:
         pass
 
 

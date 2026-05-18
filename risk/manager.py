@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 
 import structlog
@@ -41,10 +42,11 @@ class RiskManager(RiskManagerInterface):
         signal: TradingSignal,
         account: AccountSnapshot,
         stops: StopLevels | None = None,
+        current_time: datetime | None = None,
     ) -> RiskDecision:
         try:
             # 1. Circuit breaker check — graduated size reduction
-            cb_result = await self._circuit_breaker.check(account)
+            cb_result = await self._circuit_breaker.check(account, current_time=current_time)
             if cb_result.tripped:
                 decision = RiskDecision(
                     approved=False,

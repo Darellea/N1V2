@@ -44,25 +44,40 @@ class CircuitBreaker:
     async def check(
         self,
         account: AccountSnapshot,
+        current_time: datetime | None = None,
     ) -> CircuitBreakerResult:
         """Evaluate all trip conditions.
+
+        Args:
+            account: Current account snapshot.
+            current_time: Override for backtest mode — use the current bar's
+                timestamp instead of wall-clock time.  Pass ``None`` to use
+                ``datetime.now(UTC)`` (live/paper mode).
 
         Returns:
             A ``CircuitBreakerResult`` with graduated size multiplier.
             ``tripped=False`` with ``size_multiplier=1.0`` when healthy.
         """
         async with self._lock:
-            result = await self._check_all(account)
+            result = await self._check_all(account, current_time=current_time)
         return result
 
     async def record_loss(
         self,
         amount: Decimal,
         account: AccountSnapshot,
+        current_time: datetime | None = None,
     ) -> None:
-        """Record a losing trade and update all trackers."""
+        """Record a losing trade and update all trackers.
+
+        Args:
+            amount: Absolute loss amount in USDT.
+            account: Current account snapshot.
+            current_time: Override for backtest mode — use the current bar's
+                timestamp instead of wall-clock time.
+        """
         async with self._lock:
-            self._reset_daily_if_midnight()
+            self._reset_daily_if_midnight(current_time=current_time)
             self._daily_loss_usdt += amount
             self._consecutive_losses += 1
             self._update_peak_equity(account)
@@ -70,8 +85,15 @@ class CircuitBreaker:
     async def record_win(
         self,
         account: AccountSnapshot,
+        current_time: datetime | None = None,
     ) -> None:
-        """Record a winning trade — resets loss streak, updates peak equity."""
+        """Record a winning trade — resets loss streak, updates peak equity.
+
+        Args:
+            account: Current account snapshot.
+            current_time: Override for backtest mode — use the current bar's
+                timestamp instead of wall-clock time.
+        """
         async with self._lock:
             self._consecutive_losses = 0
             self._update_peak_equity(account)
@@ -80,9 +102,17 @@ class CircuitBreaker:
     # Internal helpers (must be called under self._lock)
     # ------------------------------------------------------------------
 
-    def _reset_daily_if_midnight(self) -> None:
-        """Reset daily loss tracker if the UTC date has changed."""
-        now = datetime.now(UTC)
+    def _reset_daily_if_midnight(self, current_time: datetime | None = None) -> None:
+        """Reset daily loss tracker if the UTC date has changed.
+
+        Args:
+            current_time: Override for backtest mode — use the current bar's
+                timestamp instead of wall-clock time.  Pass ``None`` to use
+                ``datetime.now(UTC)`` (live/paper mode).
+        """
+        if current_time is not None:
+            assert current_time.tzinfo is not None, "current_time must be UTC-aware"
+        now = current_time if current_time is not None else datetime.now(UTC)
         if self._last_reset_date is None:
             self._last_reset_date = now.replace(microsecond=0)
             return
@@ -98,13 +128,19 @@ class CircuitBreaker:
     async def _check_all(
         self,
         account: AccountSnapshot,
+        current_time: datetime | None = None,
     ) -> CircuitBreakerResult:
         """Run all three checks in priority order.
+
+        Args:
+            account: Current account snapshot.
+            current_time: Override for backtest mode — use the current bar's
+                timestamp instead of wall-clock time.
 
         Returns:
             A ``CircuitBreakerResult`` with graduated size reduction.
         """
-        self._reset_daily_if_midnight()
+        self._reset_daily_if_midnight(current_time=current_time)
 
         # 1. Daily loss limit — hard trip
         max_daily_loss = Decimal(str(self._config.risk.max_daily_loss_usdt))
