@@ -59,8 +59,18 @@ class CircuitBreaker:
             ``tripped=False`` with ``size_multiplier=1.0`` when healthy.
         """
         async with self._lock:
+            self._update_peak_equity(account)
             result = await self._check_all(account, current_time=current_time)
         return result
+
+    def sync_peak_equity(self, peak: Decimal) -> None:
+        """Sync bar-level peak from PortfolioTracker into CircuitBreaker.
+
+        Called from core/bot_engine.py after update_prices() on every bar.
+        Does NOT acquire the lock — callers must hold self._lock when calling.
+        """
+        if self._peak_equity is None or peak > self._peak_equity:
+            self._peak_equity = peak
 
     async def record_loss(
         self,
@@ -156,6 +166,16 @@ class CircuitBreaker:
             max_drawdown = Decimal(str(self._config.risk.max_drawdown_pct))
             drawdown = (self._peak_equity - account.equity) / self._peak_equity
             drawdown_ratio = drawdown / max_drawdown if max_drawdown > Decimal("0") else Decimal("0")
+
+            logger.debug(
+                "circuit_breaker_drawdown",
+                current_equity=str(account.equity),
+                peak_equity=str(self._peak_equity),
+                drawdown_pct=f"{float(drawdown * 100):.2f}%",
+                limit_pct=f"{float(max_drawdown * 100):.2f}%",
+                drawdown_ratio=f"{float(drawdown_ratio):.3f}",
+            )
+
             if drawdown_ratio >= Decimal("1.0"):
                 return CircuitBreakerResult(
                     tripped=True,

@@ -66,6 +66,11 @@ class PortfolioTracker:
     # Public API
     # ------------------------------------------------------------------
 
+    @property
+    def peak_equity(self) -> Decimal:
+        """Bar-level accurate peak equity — updated on every snapshot() call."""
+        return self._peak_equity
+
     async def open_position(
         self,
         report: ExecutionReport,

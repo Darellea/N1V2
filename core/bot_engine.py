@@ -466,6 +466,26 @@ class BotEngine:
         )
 
         try:
+            # 1a. Sync bar-level peak equity from portfolio tracker
+            if self._circuit_breaker is not None:
+                self._circuit_breaker.sync_peak_equity(
+                    self._portfolio_tracker.peak_equity
+                )
+
+            # 1b. Check circuit breaker on every bar — not just when signals exist
+            if self._circuit_breaker is not None:
+                account = await self._portfolio_tracker.snapshot()
+                cb_result = await self._circuit_breaker.check(
+                    account, current_time=bar.timestamp
+                )
+                if cb_result.tripped:
+                    logger.warning(
+                        "circuit_breaker_tripped_no_signal",
+                        reason=cb_result.reason,
+                        equity=str(account.equity),
+                    )
+                    return
+
             # 1. Build signal context
             account = await self._portfolio_tracker.snapshot()
 
