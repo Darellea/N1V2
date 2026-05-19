@@ -37,18 +37,26 @@ class PredictionCache:
     async def put(self, feature_hash: str, prediction: MLPrediction) -> None:
         """Cache a prediction.
 
-        Evicts the oldest entry (by insertion order) when the store exceeds
-        ``max_size``.
+        When the store exceeds ``max_size``, the oldest ~30% of entries (by
+        insertion order) are evicted in a single batch.  This avoids paying
+        the eviction cost on every single insert when processing many new
+        unique feature hashes in sequence.
         """
         self._store[feature_hash] = (prediction, datetime.now(timezone.utc))
         if len(self._store) > self._max_size:
-            oldest_key = next(iter(self._store))
-            del self._store[oldest_key]
-            logger.debug(
-                "prediction_cache_evicted",
-                evicted_key=oldest_key,
-                cache_size=len(self._store),
-            )
+            # Evict down to 70% capacity in one pass
+            target_size = max(1, int(self._max_size * 0.7))
+            excess = len(self._store) - target_size
+            if excess > 0:
+                keys_to_evict = list(self._store.keys())[:excess]  # oldest N keys
+                for k in keys_to_evict:
+                    del self._store[k]
+                logger.debug(
+                    "prediction_cache_evicted_batch",
+                    evicted_count=excess,
+                    cache_size=len(self._store),
+                    target_size=target_size,
+                )
 
     async def get(self, feature_hash: str) -> MLPrediction | None:
         """Retrieve a cached prediction.

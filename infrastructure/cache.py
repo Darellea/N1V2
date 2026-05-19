@@ -52,13 +52,23 @@ class InProcessCache:
     async def set(self, key: str, value: Any, ttl_seconds: int | None = None) -> None:
         """Store *value* under *key*.
 
-        If the cache is at capacity, the single oldest entry (by
-        :attr:`CacheEntry.created_at`) is evicted before insertion.
+        If the cache is at capacity, the oldest ~30% of entries (by
+        :attr:`CacheEntry.created_at`) are evicted in a single batch.
+        This avoids O(N) ``min()`` scans on every insert.
         """
         async with self._lock:
             if len(self._store) >= self._max_size and key not in self._store:
-                oldest_key = min(self._store, key=lambda k: self._store[k].created_at)
-                del self._store[oldest_key]
+                # Evict down to 70% capacity in one pass — O(K log K) once
+                # instead of O(N) per insert.
+                target_size = max(1, int(self._max_size * 0.7))
+                sorted_keys = sorted(
+                    self._store,
+                    key=lambda k: self._store[k].created_at,
+                )
+                excess = len(self._store) - target_size
+                if excess > 0:
+                    for k in sorted_keys[:excess]:
+                        del self._store[k]
 
             ttl = ttl_seconds if ttl_seconds is not None else self._default_ttl_seconds
             self._store[key] = CacheEntry(
