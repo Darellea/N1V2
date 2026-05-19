@@ -201,8 +201,8 @@ class BotFactory:
         # 8. Data components (BACKTEST / PAPER)
         data_loader: ParquetDataLoader | None = None
         data_cache: OHLCVCache | None = None
-        if mode in (TradingMode.BACKTEST, TradingMode.PAPER):
-            if mode == TradingMode.BACKTEST:
+        if mode in (TradingMode.BACKTEST, TradingMode.PAPER, TradingMode.OPTIMIZE):
+            if mode in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
                 data_root = Path(config.backtest.data_path)
             else:
                 data_root = Path(config.ml.data_path)
@@ -258,6 +258,8 @@ class BotFactory:
         # 13. Portfolio tracker
         portfolio_client: BaseExchangeClient | None = exchange_client
         if mode not in (TradingMode.LIVE, TradingMode.PAPER):
+            portfolio_client = None
+        if mode == TradingMode.OPTIMIZE:
             portfolio_client = None
         portfolio_tracker = PortfolioTracker(
             config=config,
@@ -346,7 +348,7 @@ class BotFactory:
         event_bus: EventBus,
     ) -> BacktestExecutor | PaperExecutor | LiveExecutor:
         """Build the executor matching *mode*."""
-        if mode == TradingMode.BACKTEST:
+        if mode in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
             fill_simulator = DefaultFillSimulator(config)
             return BacktestExecutor(fill_simulator=fill_simulator, config=config)
         if mode == TradingMode.PAPER:

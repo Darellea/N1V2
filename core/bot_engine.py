@@ -23,6 +23,9 @@ from typing import Any
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from backtest.report import BacktestReport
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
 from infrastructure.events import (
@@ -137,6 +140,7 @@ class BotEngine:
         self._running = False
         self._bar_poll_task: asyncio.Task[None] | None = None
         self._current_bar_timestamp: datetime | None = None
+        self._last_report: BacktestReport | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -186,12 +190,12 @@ class BotEngine:
             symbols=self._config.strategy.symbols,
         )
 
-        # Start bar polling for LIVE/PAPER modes
-        if self._mode != TradingMode.BACKTEST:
+        # Start bar polling for LIVE/PAPER modes only
+        if self._mode not in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
             self._bar_poll_task = asyncio.create_task(self._bar_polling_loop())
 
         try:
-            if self._mode == TradingMode.BACKTEST:
+            if self._mode in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
                 await self._backtest_loop()
             else:
                 await self._live_paper_loop()
@@ -206,6 +210,11 @@ class BotEngine:
             return
         self._shutdown_event.set()
         logger.info("bot_stop_requested")
+
+    @property
+    def last_report(self) -> BacktestReport | None:
+        """BacktestReport from the most recent _backtest_loop() run. None if not yet run."""
+        return self._last_report
 
     # ------------------------------------------------------------------
     # Trading loops
@@ -360,6 +369,7 @@ class BotEngine:
                 )
                 report_generator = BacktestReportGenerator(config=self._config)
                 report = await report_generator.generate(result)
+                self._last_report = report
                 logger.info(
                     "backtest_complete",
                     total_bars=total_bars,

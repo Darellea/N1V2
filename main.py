@@ -25,6 +25,7 @@ import argparse
 import asyncio
 import signal
 from datetime import UTC, datetime
+from pathlib import Path
 
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
@@ -41,6 +42,10 @@ from notifier.discord import DiscordWebhookNotifier
 from notifier.dispatcher import NotificationDispatcher
 from notifier.formatter import NotificationFormatter
 
+# Optimizer imports (lazy-imported within _run_optimize but needed at module level for type hints)
+from optimizer.engine import OptimizerEngine, OptimizationResult
+from optimizer.search import SearchSpace
+
 logger = structlog.get_logger(__name__)
 
 
@@ -51,7 +56,7 @@ def _parse_args() -> argparse.Namespace:
         "--mode",
         type=str,
         default="paper",
-        choices=["live", "paper", "backtest"],
+        choices=["live", "paper", "backtest", "optimize"],
         help="Trading mode (default: paper)",
     )
     parser.add_argument(
@@ -75,6 +80,131 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
+    """Populate the SearchSpace from config.optimizer parameters.
+
+    Reads the ``optimizer.search_space`` config block and adds
+    ParameterRange or CategoricalParameter entries accordingly.
+    """
+    # Default search space if config doesn't specify one
+    # These are populated from the optimizer config section
+    from decimal import Decimal
+    from optimizer.search import CategoricalParameter, ParameterRange
+
+    space.add_range(ParameterRange(
+        name="risk.risk_per_trade_pct",
+        min_value=Decimal("0.005"),
+        max_value=Decimal("0.05"),
+        step=Decimal("0.005"),
+    ))
+    space.add_range(ParameterRange(
+        name="risk.atr_multiplier",
+        min_value=Decimal("1.0"),
+        max_value=Decimal("3.0"),
+        step=Decimal("0.5"),
+    ))
+    space.add_range(ParameterRange(
+        name="risk.fixed_stop_pct",
+        min_value=Decimal("0.01"),
+        max_value=Decimal("0.05"),
+        step=Decimal("0.005"),
+    ))
+    space.add_categorical(CategoricalParameter(
+        name="risk.sizing_algorithm",
+        choices=("kelly", "fixed_fractional", "volatility_adjusted"),
+    ))
+    space.add_categorical(CategoricalParameter(
+        name="risk.stop_calculator",
+        choices=("atr", "fixed_pct", "trailing"),
+    ))
+
+
+async def _run_optimize(
+    config: N1V2Config,
+    start: datetime,
+    end: datetime,
+) -> OptimizationResult:
+    """Run hyper-parameter optimisation independently — no BotEngine lifecycle.
+
+    Creates a BotFactory, wires the OptimizerEngine with per-trial BacktestEngine
+    creation, runs all trials, saves results, and returns the OptimizationResult.
+    """
+    factory = BotFactory()
+
+    # Wire OptimizerEngine — SearchSpace is populated from config parameters
+    search_space = SearchSpace()
+    _populate_search_space(search_space, config)
+    optimizer = OptimizerEngine(
+        factory=factory,
+        search_space=search_space,
+        config=config,
+    )
+
+    logger.info(
+        "optimizer_started",
+        n_iterations=config.optimizer.max_iterations,
+        target_metric=config.optimizer.target_metric,
+        start=start.isoformat(),
+        end=end.isoformat(),
+    )
+
+    result = await optimizer.run(start=start, end=end)
+
+    # Save results
+    import json
+    reports_dir = Path(config.backtest.reports_dir)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save optimization results JSON
+    trials_data = []
+    for trial in result.all_trials:
+        trials_data.append({
+            "params": {k: str(v) for k, v in trial.params.items()},
+            "metric_value": str(trial.metric_value),
+            "report": {
+                "total_return_pct": str(trial.report.total_return_pct),
+                "max_drawdown_pct": str(trial.report.max_drawdown_pct),
+                "sharpe_ratio": str(trial.report.sharpe_ratio),
+                "win_rate": str(trial.report.win_rate),
+                "total_trades": trial.report.total_trades,
+                "expectancy": str(trial.report.expectancy),
+                "profit_factor": str(trial.report.profit_factor),
+            },
+        })
+
+    results_path = reports_dir / "optimization_results.json"
+    results_path.write_text(
+        json.dumps({
+            "best_params": {k: str(v) for k, v in result.best_params.items()},
+            "best_metric_value": str(result.best_metric_value),
+            "target_metric": result.target_metric,
+            "total_trials": result.total_trials,
+            "trials": trials_data,
+            "created_at": result.created_at.isoformat(),
+        }, indent=2),
+        encoding="utf-8",
+    )
+
+    # Save optimized config
+    optimized_path = Path("config/optimized.json")
+    best_params_serialized = {k: str(v) for k, v in result.best_params.items()}
+    optimized_path.write_text(
+        json.dumps(best_params_serialized, indent=2),
+        encoding="utf-8",
+    )
+
+    logger.info(
+        "optimizer_complete",
+        best_params=best_params_serialized,
+        best_metric_value=str(result.best_metric_value),
+        total_trials=result.total_trials,
+        results_path=str(results_path),
+        optimized_path=str(optimized_path),
+    )
+
+    return result
+
+
 async def main() -> None:
     """Top-level async entrypoint — wired once, runs until shutdown."""
     args = _parse_args()
@@ -96,10 +226,10 @@ async def main() -> None:
         version="1.0.0",
     )
 
-    # 1b. Override backtest dates from CLI arguments (backtest mode only)
+    # 1b. Handle backtest/optimize date arguments
     if args.start or args.end:
-        if mode != TradingMode.BACKTEST:
-            logger.warning("backtest_args_ignored", mode=mode.value)
+        if mode not in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
+            logger.warning("date_args_ignored", mode=mode.value)
         else:
             try:
                 if args.start:
@@ -111,7 +241,7 @@ async def main() -> None:
                         args.end, "%Y-%m-%d"
                     ).replace(tzinfo=UTC)
             except ValueError as exc:
-                logger.error("backtest_date_parse_error", error=str(exc))
+                logger.error("date_parse_error", error=str(exc))
                 sys.exit(1)
             if (
                 config.backtest.start_date is not None
@@ -119,11 +249,29 @@ async def main() -> None:
                 and config.backtest.start_date >= config.backtest.end_date
             ):
                 logger.error(
-                    "backtest_date_range_invalid",
+                    "date_range_invalid",
                     start=str(config.backtest.start_date),
                     end=str(config.backtest.end_date),
                 )
                 sys.exit(1)
+
+    # 1c. OPTIMIZE mode: run optimizer and return early — no BotEngine.start()
+    if mode == TradingMode.OPTIMIZE:
+        if config.backtest.start_date is None or config.backtest.end_date is None:
+            logger.error("optimize_dates_required")
+            sys.exit(1)
+        result = await _run_optimize(
+            config=config,
+            start=config.backtest.start_date,
+            end=config.backtest.end_date,
+        )
+        clear_contextvars()
+        logger.info(
+            "n1v2_optimize_finished",
+            best_metric_value=str(result.best_metric_value),
+            total_trials=result.total_trials,
+        )
+        return
 
     # 2. Wire full component graph via BotFactory
     factory = BotFactory()

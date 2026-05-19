@@ -36,6 +36,7 @@ class TradingMode(StrEnum):
     LIVE = "live"         # Real capital on a live exchange
     PAPER = "paper"       # Simulated trading with live market data
     BACKTEST = "backtest" # Historical bar replay without market interaction
+    OPTIMIZE = "optimize" # Hyper-parameter optimisation via repeated backtests
 
 
 class SignalType(StrEnum):

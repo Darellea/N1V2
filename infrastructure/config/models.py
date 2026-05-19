@@ -472,3 +472,13 @@ class N1V2Config(BaseModel):
         elif mode == TradingMode.PAPER:
             if not self.exchange.base_url:
                 raise ConfigError("exchange.base_url is required for PAPER mode")
+
+        elif mode == TradingMode.OPTIMIZE:
+            if self.backtest.start_date is None:
+                raise ConfigError("backtest.start_date is required for OPTIMIZE mode")
+            if self.backtest.end_date is None:
+                raise ConfigError("backtest.end_date is required for OPTIMIZE mode")
+            if self.backtest.start_date >= self.backtest.end_date:
+                raise ConfigError(
+                    "backtest.start_date must be before backtest.end_date"
+                )

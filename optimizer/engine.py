@@ -9,12 +9,17 @@ from typing import Any
 
 import structlog
 
-from backtest.engine import BacktestEngine
 from backtest.report import BacktestReport
+from core.factory import BotFactory
 from infrastructure.config.models import N1V2Config
+from infrastructure.enums import TradingMode
 from infrastructure.exceptions import BacktestError, OptimizerError
 
 from optimizer.search import SearchSpace
+
+_MIN_TRADES: int = 20
+_MAX_DRAWDOWN_PCT: Decimal = Decimal("25")
+_MIN_WIN_RATE: Decimal = Decimal("0.35")
 
 logger = structlog.get_logger(__name__)
 
@@ -44,11 +49,11 @@ class OptimizationResult:
 class OptimizerEngine:
     def __init__(
         self,
-        backtest_engine: BacktestEngine,
+        factory: BotFactory,
         search_space: SearchSpace,
         config: N1V2Config,
     ) -> None:
-        self._backtest_engine = backtest_engine
+        self._factory = factory
         self._search_space = search_space
         self._config = config
 
@@ -64,6 +69,12 @@ class OptimizerEngine:
         seed = self._config.optimizer.random_seed
         target_metric = self._config.optimizer.target_metric
 
+        logger.debug("optimizer_cb_relaxed",
+            max_drawdown_pct="0.99",
+            max_daily_loss_usdt="999999",
+            loss_streak="999",
+        )
+
         if len(all_params) <= max_iterations:
             sampled = all_params
         else:
@@ -78,8 +89,50 @@ class OptimizerEngine:
         for idx, params in enumerate(sampled):
             trial_config = _apply_params(self._config, params)
 
+            # Relax circuit breaker for optimizer trials — prevent premature CB trips
+            # that would cut trades short and produce insufficient_trades filtered results.
+            # Production CB limits are preserved in config/default.json.
+            trial_config = trial_config.model_copy(update={
+                "risk": trial_config.risk.model_copy(update={
+                    "max_drawdown_pct": Decimal("0.99"),
+                    "max_daily_loss_usdt": Decimal("999999"),
+                    "circuit_breaker_loss_streak": 999,
+                    "max_consecutive_losses": 999,
+                })
+            })
+
+            # Inject date range into trial config for BotEngine._backtest_loop()
+            trial_config = trial_config.model_copy(update={
+                "backtest": trial_config.backtest.model_copy(update={
+                    "start_date": start,
+                    "end_date": end,
+                })
+            })
+
+            # Create fresh BotEngine per trial —
+            # prevents cross-trial state contamination (Bug 2 fix).
             try:
-                report = await self._backtest_engine.run(start, end)
+                bot_engine = await self._factory.create(
+                    TradingMode.BACKTEST, trial_config,
+                )
+            except Exception:
+                logger.warning(
+                    "optimizer_trial_factory_failed",
+                    trial_number=idx + 1,
+                    params=_serialize_params(params),
+                )
+                continue
+
+            try:
+                await bot_engine.start()
+                report = bot_engine.last_report
+                if report is None:
+                    logger.warning(
+                        "optimizer_trial_no_report",
+                        trial_number=idx + 1,
+                        params=_serialize_params(params),
+                    )
+                    continue
             except BacktestError:
                 logger.warning(
                     "optimizer_trial_failed",
@@ -98,6 +151,32 @@ class OptimizerEngine:
                 continue
 
             metric_value = _to_decimal(metric_raw)
+
+            # Constraint filtering — discard invalid trials (Fix 3)
+            if report.total_trades < _MIN_TRADES:
+                logger.debug(
+                    "optimizer_trial_filtered",
+                    reason="insufficient_trades",
+                    total_trades=report.total_trades,
+                    trial_number=idx + 1,
+                )
+                continue
+            if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
+                logger.debug(
+                    "optimizer_trial_filtered",
+                    reason="excessive_drawdown",
+                    max_drawdown_pct=str(report.max_drawdown_pct),
+                    trial_number=idx + 1,
+                )
+                continue
+            if report.win_rate < _MIN_WIN_RATE:
+                logger.debug(
+                    "optimizer_trial_filtered",
+                    reason="low_win_rate",
+                    win_rate=str(report.win_rate),
+                    trial_number=idx + 1,
+                )
+                continue
 
             logger.info(
                 "optimizer_trial_complete",
