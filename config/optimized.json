@@ -1,0 +1,7 @@
+{
+  "risk.risk_per_trade_pct": "0.015",
+  "risk.atr_multiplier": "2.5",
+  "risk.fixed_stop_pct": "0.050",
+  "risk.sizing_algorithm": "kelly",
+  "risk.stop_calculator": "fixed_pct"
+}
