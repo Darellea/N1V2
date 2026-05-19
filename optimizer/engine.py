@@ -18,7 +18,7 @@ from infrastructure.exceptions import BacktestError, OptimizerError
 from optimizer.search import SearchSpace
 
 _MIN_TRADES: int = 20
-_MAX_DRAWDOWN_PCT: Decimal = Decimal("25")
+_MAX_DRAWDOWN_PCT: Decimal = Decimal("60")
 _MIN_WIN_RATE: Decimal = Decimal("0.35")
 
 logger = structlog.get_logger(__name__)
@@ -166,6 +166,7 @@ class OptimizerEngine:
                     "optimizer_trial_filtered",
                     reason="excessive_drawdown",
                     max_drawdown_pct=str(report.max_drawdown_pct),
+                    limit=str(_MAX_DRAWDOWN_PCT),
                     trial_number=idx + 1,
                 )
                 continue
