@@ -85,120 +85,136 @@ class OptimizerEngine:
         best_params: dict[str, Decimal | str] = {}
         best_metric_value = Decimal("-Inf")
         best_report: BacktestReport | None = None
+        interrupted = False
 
         for idx, params in enumerate(sampled):
-            trial_config = _apply_params(self._config, params)
-
-            # Relax circuit breaker for optimizer trials — prevent premature CB trips
-            # that would cut trades short and produce insufficient_trades filtered results.
-            # Production CB limits are preserved in config/default.json.
-            trial_config = trial_config.model_copy(update={
-                "risk": trial_config.risk.model_copy(update={
-                    "max_drawdown_pct": Decimal("0.99"),
-                    "max_daily_loss_usdt": Decimal("999999"),
-                    "circuit_breaker_loss_streak": 999,
-                    "max_consecutive_losses": 999,
-                })
-            })
-
-            # Inject date range into trial config for BotEngine._backtest_loop()
-            trial_config = trial_config.model_copy(update={
-                "backtest": trial_config.backtest.model_copy(update={
-                    "start_date": start,
-                    "end_date": end,
-                })
-            })
-
-            # Create fresh BotEngine per trial —
-            # prevents cross-trial state contamination (Bug 2 fix).
             try:
-                bot_engine = await self._factory.create(
-                    TradingMode.BACKTEST, trial_config,
-                )
-            except Exception:
-                logger.warning(
-                    "optimizer_trial_factory_failed",
-                    trial_number=idx + 1,
-                    params=_serialize_params(params),
-                )
-                continue
+                trial_config = _apply_params(self._config, params)
 
-            try:
-                await bot_engine.start()
-                report = bot_engine.last_report
-                if report is None:
+                # Relax circuit breaker for optimizer trials — prevent premature CB trips
+                # that would cut trades short and produce insufficient_trades filtered results.
+                # Production CB limits are preserved in config/default.json.
+                trial_config = trial_config.model_copy(update={
+                    "risk": trial_config.risk.model_copy(update={
+                        "max_drawdown_pct": Decimal("0.99"),
+                        "max_daily_loss_usdt": Decimal("999999"),
+                        "circuit_breaker_loss_streak": 999,
+                        "max_consecutive_losses": 999,
+                    })
+                })
+
+                # Inject date range into trial config for BotEngine._backtest_loop()
+                trial_config = trial_config.model_copy(update={
+                    "backtest": trial_config.backtest.model_copy(update={
+                        "start_date": start,
+                        "end_date": end,
+                    })
+                })
+
+                # Create fresh BotEngine per trial —
+                # prevents cross-trial state contamination (Bug 2 fix).
+                try:
+                    bot_engine = await self._factory.create(
+                        TradingMode.BACKTEST, trial_config,
+                    )
+                except Exception:
                     logger.warning(
-                        "optimizer_trial_no_report",
+                        "optimizer_trial_factory_failed",
                         trial_number=idx + 1,
                         params=_serialize_params(params),
                     )
                     continue
-            except BacktestError:
-                logger.warning(
-                    "optimizer_trial_failed",
+
+                try:
+                    await bot_engine.start()
+                    report = bot_engine.last_report
+                    if report is None:
+                        logger.warning(
+                            "optimizer_trial_no_report",
+                            trial_number=idx + 1,
+                            params=_serialize_params(params),
+                        )
+                        continue
+                except BacktestError:
+                    logger.warning(
+                        "optimizer_trial_failed",
+                        trial_number=idx + 1,
+                        params=_serialize_params(params),
+                    )
+                    continue
+
+                metric_raw = getattr(report, target_metric, None)
+                if metric_raw is None:
+                    logger.warning(
+                        "optimizer_trial_missing_metric",
+                        trial_number=idx + 1,
+                        target_metric=target_metric,
+                    )
+                    continue
+
+                metric_value = _to_decimal(metric_raw)
+
+                # Constraint filtering — discard invalid trials (Fix 3)
+                if report.total_trades < _MIN_TRADES:
+                    logger.debug(
+                        "optimizer_trial_filtered",
+                        reason="insufficient_trades",
+                        total_trades=report.total_trades,
+                        trial_number=idx + 1,
+                    )
+                    continue
+                if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
+                    logger.debug(
+                        "optimizer_trial_filtered",
+                        reason="excessive_drawdown",
+                        max_drawdown_pct=str(report.max_drawdown_pct),
+                        limit=str(_MAX_DRAWDOWN_PCT),
+                        trial_number=idx + 1,
+                    )
+                    continue
+                if report.win_rate < _MIN_WIN_RATE:
+                    logger.debug(
+                        "optimizer_trial_filtered",
+                        reason="low_win_rate",
+                        win_rate=str(report.win_rate),
+                        trial_number=idx + 1,
+                    )
+                    continue
+
+                logger.info(
+                    "optimizer_trial_complete",
                     trial_number=idx + 1,
                     params=_serialize_params(params),
+                    metric_value=str(metric_value),
                 )
-                continue
 
-            metric_raw = getattr(report, target_metric, None)
-            if metric_raw is None:
+                trial = TrialResult(
+                    params=dict(params),
+                    metric_value=metric_value,
+                    report=report,
+                )
+                trials.append(trial)
+
+                if metric_value > best_metric_value:
+                    best_metric_value = metric_value
+                    best_params = dict(params)
+                    best_report = report
+
+            except (KeyboardInterrupt, asyncio.CancelledError):
                 logger.warning(
-                    "optimizer_trial_missing_metric",
-                    trial_number=idx + 1,
-                    target_metric=target_metric,
+                    "optimizer_interrupted",
+                    completed_trials=len(trials),
+                    total_planned=len(sampled),
                 )
-                continue
-
-            metric_value = _to_decimal(metric_raw)
-
-            # Constraint filtering — discard invalid trials (Fix 3)
-            if report.total_trades < _MIN_TRADES:
-                logger.debug(
-                    "optimizer_trial_filtered",
-                    reason="insufficient_trades",
-                    total_trades=report.total_trades,
-                    trial_number=idx + 1,
-                )
-                continue
-            if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
-                logger.debug(
-                    "optimizer_trial_filtered",
-                    reason="excessive_drawdown",
-                    max_drawdown_pct=str(report.max_drawdown_pct),
-                    limit=str(_MAX_DRAWDOWN_PCT),
-                    trial_number=idx + 1,
-                )
-                continue
-            if report.win_rate < _MIN_WIN_RATE:
-                logger.debug(
-                    "optimizer_trial_filtered",
-                    reason="low_win_rate",
-                    win_rate=str(report.win_rate),
-                    trial_number=idx + 1,
-                )
-                continue
-
-            logger.info(
-                "optimizer_trial_complete",
-                trial_number=idx + 1,
-                params=_serialize_params(params),
-                metric_value=str(metric_value),
-            )
-
-            trial = TrialResult(
-                params=dict(params),
-                metric_value=metric_value,
-                report=report,
-            )
-            trials.append(trial)
-
-            if metric_value > best_metric_value:
-                best_metric_value = metric_value
-                best_params = dict(params)
-                best_report = report
+                interrupted = True
+                break
 
         if best_report is None:
+            if interrupted:
+                raise OptimizerError(
+                    "Optimizer interrupted before any valid trials completed",
+                    retryable=False,
+                )
             raise OptimizerError(
                 "All optimizer trials failed — no valid result",
                 retryable=False,
@@ -209,6 +225,7 @@ class OptimizerEngine:
             best_params=_serialize_params(best_params),
             best_metric_value=str(best_metric_value),
             total_trials=len(trials),
+            interrupted=interrupted,
         )
 
         return OptimizationResult(
