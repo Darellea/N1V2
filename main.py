@@ -92,30 +92,34 @@ def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
     from optimizer.search import CategoricalParameter, ParameterRange
 
     space.add_range(ParameterRange(
-        name="risk.risk_per_trade_pct",
-        min_value=Decimal("0.005"),
-        max_value=Decimal("0.05"),
-        step=Decimal("0.005"),
+        name="risk.atr_multiplier",
+        min_value=Decimal("1.5"),
+        max_value=Decimal("4.0"),
+        step=Decimal("0.5"),
     ))
     space.add_range(ParameterRange(
-        name="risk.atr_multiplier",
-        min_value=Decimal("1.0"),
+        name="risk.min_reward_risk_ratio",
+        min_value=Decimal("1.5"),
         max_value=Decimal("3.0"),
         step=Decimal("0.5"),
     ))
     space.add_range(ParameterRange(
-        name="risk.fixed_stop_pct",
+        name="risk.min_ml_confidence",
+        min_value=Decimal("0.50"),
+        max_value=Decimal("0.70"),
+        step=Decimal("0.05"),
+    ))
+    space.add_range(ParameterRange(
+        name="risk.max_position_size_pct",
         min_value=Decimal("0.01"),
         max_value=Decimal("0.05"),
-        step=Decimal("0.005"),
+        step=Decimal("0.01"),
     ))
-    space.add_categorical(CategoricalParameter(
-        name="risk.sizing_algorithm",
-        choices=("kelly", "fixed_fractional", "volatility_adjusted"),
-    ))
-    space.add_categorical(CategoricalParameter(
-        name="risk.stop_calculator",
-        choices=("atr", "fixed_pct", "trailing"),
+    space.add_range(ParameterRange(
+        name="risk.kelly_bootstrap_trades",
+        min_value=Decimal("10"),
+        max_value=Decimal("50"),
+        step=Decimal("10"),
     ))
 
 

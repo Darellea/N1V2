@@ -97,5 +97,10 @@
   },
   "cache": {
     "ttl_seconds": 300
+  },
+  "optimizer": {
+    "max_iterations": 20,
+    "random_seed": 42,
+    "target_metric": "expectancy"
   }
 }
