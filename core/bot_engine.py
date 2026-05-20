@@ -367,7 +367,10 @@ class BotEngine:
                     timeframes=list(all_timeframes_processed),
                     total_bars=total_bars,
                 )
-                report_generator = BacktestReportGenerator(config=self._config)
+                report_generator = BacktestReportGenerator(
+                    config=self._config,
+                    tracker=self._portfolio_tracker,
+                )
                 report = await report_generator.generate(result)
                 self._last_report = report
                 logger.info(

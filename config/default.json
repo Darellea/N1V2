@@ -99,7 +99,7 @@
     "ttl_seconds": 300
   },
   "optimizer": {
-    "max_iterations": 20,
+    "max_iterations": 3,
     "random_seed": 42,
     "target_metric": "expectancy"
   }

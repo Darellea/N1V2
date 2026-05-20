@@ -202,7 +202,15 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         # Point report dir to tmp_path
         config.backtest.report_dir = str(tmp_path)
 
-        generator = BacktestReportGenerator(config=config)
+        tracker = AsyncMock(spec=["get_r_history"])
+        tracker.get_r_history.return_value = [
+            Decimal("1.0"),  # win
+            Decimal("-0.5"), # loss
+            Decimal("0.8"),  # win
+            Decimal("-0.3"), # loss
+        ]
+
+        generator = BacktestReportGenerator(config=config, tracker=tracker)
         report = await generator.generate(result)
 
         # Check output files exist
@@ -270,7 +278,16 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         report_dir = P(__file__).parent / "_test_reports"
         config.backtest.report_dir = str(report_dir)
 
-        generator = BacktestReportGenerator(config=config)
+        tracker = AsyncMock(spec=["get_r_history"])
+        tracker.get_r_history.return_value = [
+            Decimal("1.2"),  # win
+            Decimal("-0.8"), # loss
+            Decimal("0.5"),  # win
+            Decimal("-1.1"), # loss
+            Decimal("2.0"),  # win
+        ]
+
+        generator = BacktestReportGenerator(config=config, tracker=tracker)
         report = await generator.generate(result)
 
         # Verify all metrics are computed and non-zero

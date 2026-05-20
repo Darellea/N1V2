@@ -13,6 +13,8 @@ import structlog
 from infrastructure.config.models import N1V2Config
 from infrastructure.exceptions import BacktestError
 
+from portfolio.tracker import PortfolioTracker
+
 from backtest.simulator import BacktestResult
 
 logger = structlog.get_logger(__name__)
@@ -58,9 +60,10 @@ class BacktestReportGenerator:
     output files (CSV, JSON, HTML).
     """
 
-    def __init__(self, config: N1V2Config) -> None:
+    def __init__(self, config: N1V2Config, tracker: PortfolioTracker) -> None:
         self._report_dir = Path(config.backtest.report_dir)
         self._report_dir.mkdir(parents=True, exist_ok=True)
+        self._tracker = tracker
 
     async def generate(self, result: BacktestResult) -> BacktestReport:
         """Compute all metrics from *result* and write output files.
@@ -88,54 +91,62 @@ class BacktestReportGenerator:
         sharpe_ratio = self._compute_sharpe(equity_curve)
         sortino_ratio = self._compute_sortino(equity_curve)
 
-        # Derive trade stats from equity curve — wins/losses estimated as
-        # positive/negative equity deltas between snapshots.
-        deltas = [
-            equity_curve[i + 1] - equity_curve[i]
-            for i in range(len(equity_curve) - 1)
-        ]
-        wins = [d for d in deltas if d > Decimal("0")]
-        losses = [d for d in deltas if d < Decimal("0")]
-        total_trades = len(wins) + len(losses)
-
-        if total_trades == 0:
-            win_rate = Decimal("0")
-            avg_win = Decimal("0")
-            avg_loss = Decimal("0")
-            profit_factor = Decimal("0")
-        else:
-            win_rate = Decimal(len(wins)) / Decimal(total_trades)
-            avg_win = sum(wins) / Decimal(len(wins)) if wins else Decimal("0")
-            avg_loss = sum(losses) / Decimal(len(losses)) if losses else Decimal("0")
-            sum_wins = sum(wins)
-            sum_losses = abs(sum(losses))
-            profit_factor = (
-                Decimal("Inf")
-                if sum_losses == Decimal("0") and sum_wins > Decimal("0")
-                else (
-                    sum_wins / sum_losses if sum_losses > Decimal("0") else Decimal("0")
-                )
-            )
-
-        # avg_loss is a negative Decimal (equity delta) — additive formula
-        expectancy = (win_rate * avg_win) + ((Decimal("1") - win_rate) * avg_loss)
+        trade_stats = self._compute_trade_stats()
 
         report = BacktestReport(
             total_return_pct=total_return_pct,
             max_drawdown_pct=max_drawdown_pct,
             sharpe_ratio=sharpe_ratio,
             sortino_ratio=sortino_ratio,
-            total_trades=total_trades,
-            win_rate=win_rate,
-            avg_win=avg_win,
-            avg_loss=avg_loss,
-            profit_factor=profit_factor,
-            expectancy=expectancy,
+            total_trades=trade_stats["total_trades"],
+            win_rate=trade_stats["win_rate"],
+            avg_win=trade_stats["avg_win_r"],
+            avg_loss=trade_stats["avg_loss_r"],
+            profit_factor=trade_stats["profit_factor"],
+            expectancy=trade_stats["expectancy"],
             equity_curve=equity_curve,
         )
 
         await self._write_outputs(result, report)
         return report
+
+    # ------------------------------------------------------------------
+    # Trade statistics from R-multiple history
+    # ------------------------------------------------------------------
+
+    def _compute_trade_stats(self) -> dict:
+        r_history = self._tracker.get_r_history()
+        if not r_history:
+            return {
+                "total_trades": 0,
+                "win_rate": Decimal("0"),
+                "avg_win_r": Decimal("0"),
+                "avg_loss_r": Decimal("0"),
+                "expectancy": Decimal("0"),
+                "profit_factor": Decimal("0"),
+            }
+        wins = [r for r in r_history if r > Decimal("0")]
+        losses = [r for r in r_history if r <= Decimal("0")]
+        total = len(r_history)
+        win_rate = Decimal(len(wins)) / Decimal(total)
+        avg_win = sum(wins) / Decimal(len(wins)) if wins else Decimal("0")
+        avg_loss = sum(losses) / Decimal(len(losses)) if losses else Decimal("0")
+        expectancy = (win_rate * avg_win) + ((Decimal("1") - win_rate) * avg_loss)
+        gross_profit = sum(wins)
+        gross_loss = abs(sum(losses))
+        profit_factor = (
+            gross_profit / gross_loss
+            if gross_loss > Decimal("0")
+            else Decimal("0")
+        )
+        return {
+            "total_trades": total,
+            "win_rate": win_rate,
+            "avg_win_r": avg_win,
+            "avg_loss_r": avg_loss,
+            "expectancy": expectancy,
+            "profit_factor": profit_factor,
+        }
 
     # ------------------------------------------------------------------
     # Metric computations (all Decimal, pure Python)

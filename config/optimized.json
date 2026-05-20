@@ -1,7 +1,7 @@
 {
-  "risk.risk_per_trade_pct": "0.015",
-  "risk.atr_multiplier": "2.5",
-  "risk.fixed_stop_pct": "0.050",
-  "risk.sizing_algorithm": "kelly",
-  "risk.stop_calculator": "fixed_pct"
+  "risk.atr_multiplier": "4.0",
+  "risk.min_reward_risk_ratio": "1.5",
+  "risk.min_ml_confidence": "0.70",
+  "risk.max_position_size_pct": "0.04",
+  "risk.kelly_bootstrap_trades": "50"
 }

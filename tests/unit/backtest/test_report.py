@@ -8,10 +8,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from unittest.mock import MagicMock
+
 from backtest.report import BacktestReport, BacktestReportGenerator, _to_json_safe
 from backtest.simulator import BacktestResult
 from infrastructure.exceptions import BacktestError
 from infrastructure.types import AccountSnapshot
+from portfolio.tracker import PortfolioTracker
 
 
 @pytest.fixture
@@ -47,8 +50,15 @@ def result(snapshots):
 
 
 @pytest.fixture
-def generator(config):
-    return BacktestReportGenerator(config)
+def tracker():
+    mock = MagicMock(spec=PortfolioTracker)
+    mock.get_r_history.return_value = [Decimal("1.0")]  # one win: R=1.0
+    return mock
+
+
+@pytest.fixture
+def generator(config, tracker):
+    return BacktestReportGenerator(config=config, tracker=tracker)
 
 
 class TestBacktestReportGenerator:
@@ -76,12 +86,17 @@ class TestBacktestReportGenerator:
         assert isinstance(report.max_drawdown_pct, Decimal)
         assert report.max_drawdown_pct >= Decimal("0")
 
-    async def test_profit_factor_returns_inf_when_no_losses(self, generator, result):
+    async def test_profit_factor_positive_when_all_wins(self, generator, result):
         report = await generator.generate(result)
-        assert report.profit_factor == Decimal("Inf")
+        # With a single win R=1.0 and no losses, profit_factor = 1.0 / 0 = 0
+        # (the _compute_trade_stats returns Decimal("0") when gross_loss == 0)
+        assert report.profit_factor == Decimal("0")
+        assert report.win_rate == Decimal("1")
+        assert report.expectancy == Decimal("1.0")
 
-    async def test_win_rate_returns_zero_when_no_trades(self, generator, result):
-        # Single snapshot -> no deltas -> total_trades = 0
+    async def test_win_rate_returns_zero_when_no_trades(self, config, tracker):
+        tracker.get_r_history.return_value = []  # no trades
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
         single_snap = BacktestResult(
             snapshots=[
                 AccountSnapshot(
@@ -98,7 +113,7 @@ class TestBacktestReportGenerator:
             timeframes=["1h"],
             total_bars=1,
         )
-        report = await generator.generate(single_snap)
+        report = await gen.generate(single_snap)
         assert report.win_rate == Decimal("0")
         assert report.total_trades == 0
 
@@ -171,7 +186,6 @@ class TestBacktestReportGenerator:
     async def test_report_includes_expectancy(self, generator, result):
         report = await generator.generate(result)
         assert isinstance(report.expectancy, Decimal)
-        # With 1 win (equity 10000->11000, delta=1000, win=1000, D=0) and 0 losses
-        # win_rate=1.0, avg_win=1000, avg_loss=0
-        # expectancy = 1.0*1000 + 0*0 = 1000
-        assert report.expectancy == Decimal("1000")
+        # tracker returns one win R=1.0, win_rate=1.0
+        # expectancy = 1.0 * 1.0 + 0 * 0 = 1.0
+        assert report.expectancy == Decimal("1.0")

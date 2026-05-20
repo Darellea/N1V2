@@ -71,6 +71,10 @@ class PortfolioTracker:
         """Bar-level accurate peak equity — updated on every snapshot() call."""
         return self._peak_equity
 
+    def get_r_history(self) -> list[Decimal]:
+        """Return a copy of closed-trade R-multiples in close order."""
+        return list(self._r_history)
+
     async def open_position(
         self,
         report: ExecutionReport,
