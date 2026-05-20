@@ -137,7 +137,7 @@ class BacktestReportGenerator:
         profit_factor = (
             gross_profit / gross_loss
             if gross_loss > Decimal("0")
-            else Decimal("0")
+            else Decimal("999")  # sentinel: no losses recorded, uncapped upside
         )
         return {
             "total_trades": total,

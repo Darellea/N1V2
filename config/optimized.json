@@ -1,7 +1,7 @@
 {
-  "risk.atr_multiplier": "4.0",
-  "risk.min_reward_risk_ratio": "1.5",
-  "risk.min_ml_confidence": "0.70",
-  "risk.max_position_size_pct": "0.04",
-  "risk.kelly_bootstrap_trades": "50"
+  "risk.atr_multiplier": "3.5",
+  "risk.min_reward_risk_ratio": "2.0",
+  "risk.min_ml_confidence": "0.55",
+  "risk.max_position_size_pct": "0.03",
+  "risk.kelly_bootstrap_trades": "40"
 }

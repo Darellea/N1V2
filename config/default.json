@@ -7,7 +7,7 @@
     "max_open_positions": 5
   },
   "risk": {
-    "max_drawdown_pct": 0.05,
+    "max_drawdown_pct": 0.10,
     "max_position_size_pct": 0.03,
     "atr_multiplier": 2.0,
     "min_ml_confidence": 0.55,
@@ -99,7 +99,7 @@
     "ttl_seconds": 300
   },
   "optimizer": {
-    "max_iterations": 3,
+    "max_iterations": 20,
     "random_seed": 42,
     "target_metric": "expectancy"
   }

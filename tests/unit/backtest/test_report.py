@@ -86,11 +86,11 @@ class TestBacktestReportGenerator:
         assert isinstance(report.max_drawdown_pct, Decimal)
         assert report.max_drawdown_pct >= Decimal("0")
 
-    async def test_profit_factor_positive_when_all_wins(self, generator, result):
+    async def test_profit_factor_sentinel_when_no_losses(self, generator, result):
         report = await generator.generate(result)
-        # With a single win R=1.0 and no losses, profit_factor = 1.0 / 0 = 0
-        # (the _compute_trade_stats returns Decimal("0") when gross_loss == 0)
-        assert report.profit_factor == Decimal("0")
+        # With a single win R=1.0 and no losses, profit_factor sentinel = 999
+        # (the _compute_trade_stats returns Decimal("999") when gross_loss == 0)
+        assert report.profit_factor == Decimal("999")
         assert report.win_rate == Decimal("1")
         assert report.expectancy == Decimal("1.0")
 
