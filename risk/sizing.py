@@ -77,7 +77,13 @@ class KellySizer(BasePositionSizer):
         half_kelly = raw_fraction * Decimal("0.5")
 
         capped = min(half_kelly, decision.max_position_size)
-        return max(capped, Decimal("0"))
+        position_fraction = max(capped, Decimal("0"))
+        if signal.current_price <= Decimal("0"):
+            return Decimal("0")
+        notional = position_fraction * account.equity
+        notional_cap = (decision.max_position_size * account.equity) / signal.current_price
+        units = notional / signal.current_price
+        return min(units, notional_cap)
 
 
 class FixedFractionalSizer(BasePositionSizer):
@@ -175,6 +181,11 @@ class VolatilityAdjustedSizer(FixedFractionalSizer):
                 "unknown":       Decimal("0.50"),
             }
             regime_scale = regime_multipliers.get(regime, Decimal("0.50"))
-            return base * scale * regime_scale
+            scaled = base * scale * regime_scale
+        else:
+            scaled = base * scale
 
-        return base * scale
+        if signal.current_price <= Decimal("0"):
+            return Decimal("0")
+        notional_cap = (decision.max_position_size * account.equity) / signal.current_price
+        return min(scaled, notional_cap)

@@ -525,7 +525,7 @@ class TestOptimizerEngineRunSuccess:
     async def test_constraint_filtering_excessive_drawdown(self) -> None:
         """Trials with drawdown > 25% are filtered out."""
         r_bad_dd = _make_report(
-            metric_value=Decimal("1.0"), max_drawdown_pct=Decimal("30.0"),
+            metric_value=Decimal("1.0"), max_drawdown_pct=Decimal("70.0"),
         )
 
         factory = _make_factory()

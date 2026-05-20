@@ -77,7 +77,8 @@ class TestKellySizer:
         )
         result = await sizer.calculate(signal, acc, _decision())
         # win_rate=0.533..., b=2.0, f=(0.533*2-0.467)/2=0.3, half=0.15
-        assert round(result, 10) == Decimal("0.15")
+        # post-bootstrap: fraction 0.15 -> notional=1500 -> units=0.03, cap=0.1 -> 0.03
+        assert round(result, 10) == Decimal("0.03")
 
     async def test_kelly_delegates_to_fixed_fractional_below_bootstrap(self, sizer: KellySizer) -> None:
         """5 wins + 5 losses < 30 -> fixed fractional path."""
@@ -110,7 +111,8 @@ class TestKellySizer:
         )
         result = await sizer.calculate(signal, acc, _decision())
         # Live path: win_rate=0.6, b=2.0, f=(0.6*2-0.4)/2=0.4, half=0.2, capped at 0.2
-        assert result == Decimal("0.2")
+        # post-bootstrap: fraction 0.2 -> notional=2000 -> units=0.04, cap=0.1 -> 0.04
+        assert result == Decimal("0.04")
 
 
 class TestFixedFractionalSizer:
