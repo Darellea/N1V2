@@ -34,6 +34,7 @@ class BacktestReport:
     avg_loss: Decimal
     profit_factor: Decimal
     expectancy: Decimal
+    total_fees_paid: Decimal
     equity_curve: list[Decimal]
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -104,6 +105,7 @@ class BacktestReportGenerator:
             avg_loss=trade_stats["avg_loss_r"],
             profit_factor=trade_stats["profit_factor"],
             expectancy=trade_stats["expectancy"],
+            total_fees_paid=self._tracker.get_total_fees_paid(),
             equity_curve=equity_curve,
         )
 

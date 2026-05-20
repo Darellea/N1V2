@@ -53,6 +53,7 @@ def result(snapshots):
 def tracker():
     mock = MagicMock(spec=PortfolioTracker)
     mock.get_r_history.return_value = [Decimal("1.0")]  # one win: R=1.0
+    mock.get_total_fees_paid.return_value = Decimal("0")
     return mock
 
 
@@ -149,6 +150,7 @@ class TestBacktestReportGenerator:
             avg_loss=Decimal("0"),
             profit_factor=Decimal("0"),
             expectancy=Decimal("0"),
+            total_fees_paid=Decimal("0"),
             equity_curve=[Decimal("10000")],
         )
         assert report.created_at.tzinfo is not None

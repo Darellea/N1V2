@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from backtest.report import BacktestReport
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
+from strategy.indicators import atr as atr_indicator
 from infrastructure.events import (
     BotShutdown,
     Event,
@@ -141,6 +142,7 @@ class BotEngine:
         self._bar_poll_task: asyncio.Task[None] | None = None
         self._current_bar_timestamp: datetime | None = None
         self._last_report: BacktestReport | None = None
+        self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -336,6 +338,7 @@ class BotEngine:
                     if key not in bar_buffers:
                         bar_buffers[key] = []
                     bar_buffers[key].append(bars[i])
+                    self._bar_buffers = bar_buffers
                     if len(bar_buffers[key]) <= BACKTEST_WARMUP_BARS:
                         snapshot = await self._portfolio_tracker.snapshot()
                         snapshots.append(snapshot)
@@ -679,6 +682,25 @@ class BotEngine:
 
         if fill_price is None or reason is None:
             return
+
+        # Fix 1 — Apply ATR-based slippage in backtest mode only (adverse direction)
+        if self._mode is TradingMode.BACKTEST:
+            key = (symbol, bar.timeframe.value)
+            buffer = self._bar_buffers.get(key, [])
+            if len(buffer) >= 15:
+                highs = [b.high for b in buffer]
+                lows = [b.low for b in buffer]
+                closes = [b.close for b in buffer]
+                atr_values = atr_indicator(highs, lows, closes, 14)
+                atr_value = atr_values[-1] if atr_values else Decimal("0")
+                slippage = atr_value * self._config.execution.backtest_slippage_atr_multiplier
+                if position.side is SignalType.LONG:
+                    # LONG: stop-loss and take-profit both fill below the trigger price
+                    fill_price = fill_price - slippage
+                else:
+                    # SHORT: stop-loss and take-profit both fill above the trigger price
+                    fill_price = fill_price + slippage
+                fill_price = max(fill_price, Decimal("0.01"))
 
         # Fee on close: commission × quantity × fill_price
         close_fee = (

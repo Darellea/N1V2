@@ -89,6 +89,7 @@ class TestBacktestEngine:
             avg_loss=Decimal("0"),
             profit_factor=Decimal("0"),
             expectancy=Decimal("0"),
+            total_fees_paid=Decimal("0"),
             equity_curve=[Decimal("10000")],
         )
         report_generator.generate.return_value = report
@@ -144,6 +145,7 @@ class TestBacktestEngine:
             avg_loss=Decimal("50"),
             profit_factor=Decimal("2.0"),
             expectancy=Decimal("0"),
+            total_fees_paid=Decimal("0"),
             equity_curve=[Decimal("10000"), Decimal("10500")],
         )
         report_generator.generate.return_value = expected_report

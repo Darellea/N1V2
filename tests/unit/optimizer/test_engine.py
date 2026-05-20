@@ -58,6 +58,7 @@ def _make_report(
         avg_loss=Decimal("-50"),
         profit_factor=Decimal("1.5"),
         expectancy=Decimal("0.25"),
+        total_fees_paid=Decimal("0"),
         equity_curve=[Decimal("10000"), Decimal("11000")],
     )
 
