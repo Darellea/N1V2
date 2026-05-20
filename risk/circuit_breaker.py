@@ -87,7 +87,7 @@ class CircuitBreaker:
                 timestamp instead of wall-clock time.
         """
         async with self._lock:
-            self._reset_daily_if_midnight(current_time=current_time)
+            self._reset_daily_counters(current_time=current_time)
             self._daily_loss_usdt += amount
             self._consecutive_losses += 1
             self._update_peak_equity(account)
@@ -112,13 +112,21 @@ class CircuitBreaker:
     # Internal helpers (must be called under self._lock)
     # ------------------------------------------------------------------
 
-    def _reset_daily_if_midnight(self, current_time: datetime | None = None) -> None:
-        """Reset daily loss tracker if the UTC date has changed.
+    def _reset_daily_counters(
+        self,
+        current_time: datetime | None = None,
+        reset_peak_equity: bool = False,
+    ) -> None:
+        """Reset daily counters if the UTC date has changed.
 
         Args:
             current_time: Override for backtest mode — use the current bar's
                 timestamp instead of wall-clock time.  Pass ``None`` to use
                 ``datetime.now(UTC)`` (live/paper mode).
+            reset_peak_equity: If ``True``, also reset ``_peak_equity`` to
+                ``None`` so that the next bar sets a fresh peak.  Used in
+                backtest mode to mimic realistic daily risk limits.
+                Default ``False`` preserves current live/paper behavior.
         """
         if current_time is not None:
             assert current_time.tzinfo is not None, "current_time must be UTC-aware"
@@ -129,6 +137,9 @@ class CircuitBreaker:
 
         if now.date() != self._last_reset_date.date():
             self._daily_loss_usdt = Decimal("0")
+            self._consecutive_losses = 0
+            if reset_peak_equity:
+                self._peak_equity = None
             self._last_reset_date = now.replace(microsecond=0)
 
     def _update_peak_equity(self, account: AccountSnapshot) -> None:
@@ -150,7 +161,7 @@ class CircuitBreaker:
         Returns:
             A ``CircuitBreakerResult`` with graduated size reduction.
         """
-        self._reset_daily_if_midnight(current_time=current_time)
+        self._reset_daily_counters(current_time=current_time)
 
         # 1. Daily loss limit — hard trip
         max_daily_loss = Decimal(str(self._config.risk.max_daily_loss_usdt))

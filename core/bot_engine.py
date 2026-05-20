@@ -485,7 +485,15 @@ class BotEngine:
                     self._portfolio_tracker.peak_equity
                 )
 
-            # 1b. Check circuit breaker on every bar — not just when signals exist
+            # 1b. Reset daily counters before checking — in backtest mode, also
+            #     reset peak equity each day so that drawdown is measured per-day.
+            if self._circuit_breaker is not None:
+                self._circuit_breaker._reset_daily_counters(
+                    current_time=bar.timestamp,
+                    reset_peak_equity=self._mode == TradingMode.BACKTEST,
+                )
+
+            # 1c. Check circuit breaker on every bar — not just when signals exist
             if self._circuit_breaker is not None:
                 account = await self._portfolio_tracker.snapshot()
                 cb_result = await self._circuit_breaker.check(

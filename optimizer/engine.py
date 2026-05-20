@@ -69,12 +69,6 @@ class OptimizerEngine:
         seed = self._config.optimizer.random_seed
         target_metric = self._config.optimizer.target_metric
 
-        logger.debug("optimizer_cb_relaxed",
-            max_drawdown_pct="0.99",
-            max_daily_loss_usdt="999999",
-            loss_streak="999",
-        )
-
         if len(all_params) <= max_iterations:
             sampled = all_params
         else:
@@ -90,18 +84,6 @@ class OptimizerEngine:
         for idx, params in enumerate(sampled):
             try:
                 trial_config = _apply_params(self._config, params)
-
-                # Relax circuit breaker for optimizer trials — prevent premature CB trips
-                # that would cut trades short and produce insufficient_trades filtered results.
-                # Production CB limits are preserved in config/default.json.
-                trial_config = trial_config.model_copy(update={
-                    "risk": trial_config.risk.model_copy(update={
-                        "max_drawdown_pct": Decimal("0.99"),
-                        "max_daily_loss_usdt": Decimal("999999"),
-                        "circuit_breaker_loss_streak": 999,
-                        "max_consecutive_losses": 999,
-                    })
-                })
 
                 # Inject date range into trial config for BotEngine._backtest_loop()
                 trial_config = trial_config.model_copy(update={
