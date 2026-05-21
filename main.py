@@ -91,35 +91,24 @@ def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
     from decimal import Decimal
     from optimizer.search import CategoricalParameter, ParameterRange
 
+    # 3 parameters searched — min_reward_risk_ratio and kelly_bootstrap_trades fixed in config
     space.add_range(ParameterRange(
         name="risk.atr_multiplier",
-        min_value=Decimal("1.5"),
-        max_value=Decimal("4.0"),
-        step=Decimal("0.5"),
-    ))
-    space.add_range(ParameterRange(
-        name="risk.min_reward_risk_ratio",
-        min_value=Decimal("1.5"),
-        max_value=Decimal("3.0"),
+        min_value=Decimal("2.5"),
+        max_value=Decimal("3.5"),
         step=Decimal("0.5"),
     ))
     space.add_range(ParameterRange(
         name="risk.min_ml_confidence",
-        min_value=Decimal("0.50"),
+        min_value=Decimal("0.60"),
         max_value=Decimal("0.70"),
         step=Decimal("0.05"),
     ))
     space.add_range(ParameterRange(
         name="risk.max_position_size_pct",
         min_value=Decimal("0.02"),
-        max_value=Decimal("0.05"),
+        max_value=Decimal("0.04"),
         step=Decimal("0.01"),
-    ))
-    space.add_range(ParameterRange(
-        name="risk.kelly_bootstrap_trades",
-        min_value=Decimal("10"),
-        max_value=Decimal("50"),
-        step=Decimal("10"),
     ))
 
 

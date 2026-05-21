@@ -11,10 +11,10 @@
     "max_position_size_pct": 0.03,
     "atr_multiplier": 2.0,
     "min_ml_confidence": 0.55,
-    "kelly_bootstrap_trades": 30,
+    "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.20,
     "max_total_exposure_pct": 0.80,
-    "min_reward_risk_ratio": 1.5,
+    "min_reward_risk_ratio": "2.0",
     "rr_tolerance": 0.05
   },
   "strategy": {
@@ -99,8 +99,8 @@
     "ttl_seconds": 300
   },
   "optimizer": {
-    "max_iterations": 20,
-    "random_seed": 42,
-    "target_metric": "expectancy"
+    "max_iterations": 30,
+    "random_seed": 7,
+    "target_metric": "profit_factor"
   }
 }
