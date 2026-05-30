@@ -26,6 +26,7 @@ class Position:
     stop_loss: Decimal
     take_profit: Decimal
     opened_at: datetime
+    entry_fee: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if self.side not in (SignalType.LONG, SignalType.SHORT):

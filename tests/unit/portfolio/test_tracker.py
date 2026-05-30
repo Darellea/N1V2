@@ -192,40 +192,37 @@ class TestPortfolioTracker:
     async def test_r_multiple_computed_correctly(self, tracker, buy_report, signal, stops):
         await tracker.open_position(buy_report, signal, stops)
         # entry=50000, stop=45000, qty=0.01 → risk_amount = 50
-        # close at 55000, fee=5 → realized = 50-5=45 → R = 45/50 = 0.9
+        # entry_fee=10, exit_fee=5, total_fee=15
+        # realized = (55000-50000)*0.01 = 50, realized_net = 50-15 = 35
+        # R = 35/50 = 0.7
         fill_price = Decimal("55000")
         fee = Decimal("5")
         await tracker.close_position("BTC/USDT", fill_price, fee)
-        expected_r = Decimal("45") / Decimal("50")
+        expected_r = Decimal("35") / Decimal("50")
         assert tracker._r_history[-1] == expected_r
 
     async def test_compute_expectancy_correct_formula(self, tracker, buy_report, signal, stops, config):
         # Set up 3 wins and 2 losses with known R values
-        from decimal import Decimal
-        import copy
-        cfg = copy.deepcopy(config)
-        cfg.portfolio.initial_cash = Decimal("100000")
-        event_bus = buy_report  # reuse as event_bus-like stub won't work
-        # Re-use existing tracker; open+close 5 trades manually
-        # Trade 1: win R=2.0
+        # Entry fee=10 per trade (from ExecutionReportFactory defaults)
+        # Trade 1 (BTC @ 55000): realized=50, total_fee=15, realized_net=35, R=0.7
         await tracker.open_position(buy_report, signal, stops)
         await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"))
-        # Trade 2: win R=1.5
+        # Trade 2 (ETH @ 56000): realized=60, total_fee=15, realized_net=45, R=0.9
         r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
         sig2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r2, sig2, stops)
-        await tracker.close_position("ETH/USDT", Decimal("55000"), Decimal("5"))
-        # Trade 3: win R=3.0 → close at 56000, entry=50000, qty=0.01, risk=50, fee=5 -> realized=60-5=55? No: (56000-50000)*0.01-5=60-5=55 → R=55/50=1.1
+        await tracker.close_position("ETH/USDT", Decimal("56000"), Decimal("5"))
+        # Trade 3 (ADA @ 57000): realized=70, total_fee=15, realized_net=55, R=1.1
         r3 = ExecutionReportFactory.build(symbol="ADA/USDT", side="BUY")
         sig3 = TradingSignalFactory.build(symbol="ADA/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r3, sig3, stops)
-        await tracker.close_position("ADA/USDT", Decimal("56000"), Decimal("5"))
-        # Trade 4: loss R=-1.0
+        await tracker.close_position("ADA/USDT", Decimal("57000"), Decimal("5"))
+        # Trade 4 (DOT @ 44000): realized=-60, total_fee=15, realized_net=-75, R=-1.5
         r4 = ExecutionReportFactory.build(symbol="DOT/USDT", side="BUY")
         sig4 = TradingSignalFactory.build(symbol="DOT/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r4, sig4, stops)
         await tracker.close_position("DOT/USDT", Decimal("44000"), Decimal("5"))
-        # Trade 5: loss R=-0.5
+        # Trade 5 (LINK @ 47000): realized=-30, total_fee=15, realized_net=-45, R=-0.9
         r5 = ExecutionReportFactory.build(symbol="LINK/USDT", side="BUY")
         sig5 = TradingSignalFactory.build(symbol="LINK/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r5, sig5, stops)
@@ -269,10 +266,12 @@ class TestPortfolioTracker:
 
     async def test_snapshot_exposure_by_symbol_uses_entry_price(self, tracker, buy_report, signal, stops):
         await tracker.open_position(buy_report, signal, stops)
-        # BTC/USDT: entry=50000, qty=0.01 → notional=500, equity~10000-500-10=9490
+        # BTC/USDT: entry=50000, qty=0.01 → notional=500
+        # cash = 10000 - 500 - 10 = 9490
+        # equity = cash + current_price * qty = 9490 + 500 = 9990
         snap = await tracker.snapshot()
         btc_exposure = snap.exposure_by_symbol.get("BTC/USDT", Decimal("0"))
-        expected_exposure = (Decimal("50000") * Decimal("0.01")) / Decimal("9490")
+        expected_exposure = (Decimal("50000") * Decimal("0.01")) / Decimal("9990")
         assert btc_exposure == expected_exposure
 
     async def test_snapshot_total_exposure_pct_sums_correctly(self, tracker, stops):

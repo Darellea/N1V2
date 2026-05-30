@@ -133,6 +133,7 @@ class PortfolioTracker:
                 stop_loss=stops.stop_loss,
                 take_profit=stops.take_profit,
                 opened_at=report.timestamp,
+                entry_fee=fee,
             )
             self._positions[report.symbol] = position
 
@@ -171,8 +172,10 @@ class PortfolioTracker:
             risk_amount = (
                 abs(position.entry_price - position.stop_loss) * position.quantity
             )
+            total_fee = fee + position.entry_fee
+            realized_net = realized - total_fee
             r_multiple = (
-                realized_after_fee / risk_amount
+                realized_net / risk_amount
                 if risk_amount > Decimal("0")
                 else Decimal("0")
             )
@@ -249,7 +252,10 @@ class PortfolioTracker:
         async with self._lock:
             positions = tuple(self._positions.values())
             total_unrealized = sum(p.unrealized_pnl for p in positions)
-            equity = self._cash + total_unrealized
+            equity = self._cash + sum(
+                p.current_price * p.quantity
+                for p in self._positions.values()
+            )
 
             if equity > self._peak_equity:
                 self._peak_equity = equity
