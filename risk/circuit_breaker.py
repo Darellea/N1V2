@@ -68,8 +68,13 @@ class CircuitBreaker:
 
         Called from core/bot_engine.py after update_prices() on every bar.
         Does NOT acquire the lock — callers must hold self._lock when calling.
+
+        Skips update when ``_peak_equity is None`` so that a freshly-reset
+        peak (from daily reset) is not overwritten by the all-time peak.
+        ``_update_peak_equity()`` inside ``check()`` handles the initial
+        ``None`` → current equity initialization.
         """
-        if self._peak_equity is None or peak > self._peak_equity:
+        if self._peak_equity is not None and peak > self._peak_equity:
             self._peak_equity = peak
 
     async def record_loss(

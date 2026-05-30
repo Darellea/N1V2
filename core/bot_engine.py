@@ -482,18 +482,22 @@ class BotEngine:
         )
 
         try:
-            # 1a. Sync bar-level peak equity from portfolio tracker
-            if self._circuit_breaker is not None:
-                self._circuit_breaker.sync_peak_equity(
-                    self._portfolio_tracker.peak_equity
-                )
-
-            # 1b. Reset daily counters before checking — in backtest mode, also
+            # 1a. Reset daily counters before checking — in backtest mode, also
             #     reset peak equity each day so that drawdown is measured per-day.
             if self._circuit_breaker is not None:
                 self._circuit_breaker._reset_daily_counters(
                     current_time=bar.timestamp,
                     reset_peak_equity=self._mode == TradingMode.BACKTEST,
+                )
+
+            # 1b. Sync bar-level peak equity from portfolio tracker (live/paper only)
+            #     In backtest mode, _update_peak_equity() inside check() handles
+            #     peak tracking from current equity on every bar.  The portfolio
+            #     tracker's peak_equity is the all-time peak and would defeat the
+            #     daily _peak_equity reset.
+            if self._circuit_breaker is not None and self._mode != TradingMode.BACKTEST:
+                self._circuit_breaker.sync_peak_equity(
+                    self._portfolio_tracker.peak_equity
                 )
 
             # 1c. Check circuit breaker on every bar — not just when signals exist
