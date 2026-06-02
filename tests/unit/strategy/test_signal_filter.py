@@ -35,13 +35,13 @@ class TestMLConfidenceFilter:
         result = filter.filter([signal])
         assert result == []
 
-    def test_signal_with_direction_zero_dropped(self, config: N1V2Config) -> None:
+    def test_signal_with_direction_zero_passes_through(self, config: N1V2Config) -> None:
         filter = MLConfidenceFilter(min_confidence=Decimal("0.5"), config=config)
         signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
         ml = MLPrediction(direction=0, confidence=0.9, regime="trending_up", model_version="v1", feature_hash="abc")
         signal = dataclass_replace(signal, metadata={"ml_prediction": ml})
         result = filter.filter([signal])
-        assert result == []
+        assert len(result) == 1
 
     def test_missing_ml_prediction_raises(self, config: N1V2Config) -> None:
         filter = MLConfidenceFilter(min_confidence=Decimal("0.5"), config=config)

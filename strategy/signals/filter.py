@@ -60,16 +60,6 @@ class MLConfidenceFilter:
                     f"unexpected ml_prediction type: {type(ml_raw).__name__}"
                 )
 
-            # --- 3. Drop HOLD signals (direction == 0) ---------------------
-            if prediction.direction == 0:
-                logger.debug(
-                    "signal_dropped",
-                    signal_id=signal.idempotency_key,
-                    confidence=prediction.confidence,
-                    reason="direction == 0 (HOLD)",
-                )
-                continue
-
             # --- 4. Drop low-confidence signals ----------------------------
             confidence_decimal = Decimal(str(prediction.confidence))
             if confidence_decimal < self._min_confidence:

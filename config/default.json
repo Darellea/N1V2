@@ -2,7 +2,7 @@
   "exchange": {},
   "trading": {
     "mode": "paper",
-    "symbols": ["BTC/USDT"],
+    "symbols": ["BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT"],
     "timeframe": "4h",
     "max_open_positions": 5
   },
@@ -10,7 +10,7 @@
     "max_drawdown_pct": 0.10,
     "max_position_size_pct": 0.03,
     "atr_multiplier": 2.0,
-    "min_ml_confidence": 0.55,
+    "min_ml_confidence": 0.0,
     "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.20,
     "max_total_exposure_pct": 0.80,
@@ -28,8 +28,8 @@
       "strategy.impls.vwap_pullback.VWAPPullbackStrategy",
       "strategy.impls.obv.OBVStrategy"
     ],
-    "symbols": ["BTC/USDT"],
-    "timeframes": ["1h"],
+    "symbols": ["BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT"],
+    "timeframes": ["4h"],
     "max_signals_per_cycle": 10,
     "ema_cross": {
       "fast_period": 12,
