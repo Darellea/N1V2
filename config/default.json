@@ -3,7 +3,7 @@
   "trading": {
     "mode": "paper",
     "symbols": ["BTC/USDT"],
-    "timeframe": "1h",
+    "timeframe": "4h",
     "max_open_positions": 5
   },
   "risk": {
@@ -99,8 +99,8 @@
     "ttl_seconds": 300
   },
   "optimizer": {
-    "max_iterations": 30,
-    "random_seed": 7,
+    "max_iterations": 40,
+    "random_seed": 42,
     "target_metric": "profit_factor"
   }
 }

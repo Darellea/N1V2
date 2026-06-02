@@ -94,20 +94,20 @@ def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
     # 3 parameters searched — min_reward_risk_ratio and kelly_bootstrap_trades fixed in config
     space.add_range(ParameterRange(
         name="risk.atr_multiplier",
-        min_value=Decimal("2.5"),
+        min_value=Decimal("1.5"),
         max_value=Decimal("3.5"),
         step=Decimal("0.5"),
     ))
     space.add_range(ParameterRange(
         name="risk.min_ml_confidence",
-        min_value=Decimal("0.60"),
+        min_value=Decimal("0.55"),
         max_value=Decimal("0.70"),
         step=Decimal("0.05"),
     ))
     space.add_range(ParameterRange(
         name="risk.max_position_size_pct",
         min_value=Decimal("0.02"),
-        max_value=Decimal("0.04"),
+        max_value=Decimal("0.05"),
         step=Decimal("0.01"),
     ))
 

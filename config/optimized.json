@@ -1,5 +1,5 @@
 {
-  "risk.atr_multiplier": "3.0",
-  "risk.min_ml_confidence": "0.65",
+  "risk.atr_multiplier": "1.5",
+  "risk.min_ml_confidence": "0.60",
   "risk.max_position_size_pct": "0.02"
 }
