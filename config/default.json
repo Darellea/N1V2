@@ -10,7 +10,7 @@
     "max_drawdown_pct": 0.10,
     "max_position_size_pct": 0.03,
     "atr_multiplier": 2.0,
-    "min_ml_confidence": 0.0,
+    "min_ml_confidence": 0.01,
     "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.20,
     "max_total_exposure_pct": 0.80,
@@ -19,12 +19,8 @@
   },
   "strategy": {
     "enabled_strategies": [
-      "strategy.impls.ema_cross.EMACrossStrategy",
-      "strategy.impls.macd.MACDStrategy",
       "strategy.impls.rsi.RSIStrategy",
       "strategy.impls.bollinger.BollingerStrategy",
-      "strategy.impls.donchian.DonchianStrategy",
-      "strategy.impls.atr_breakout.ATRBreakoutStrategy",
       "strategy.impls.vwap_pullback.VWAPPullbackStrategy",
       "strategy.impls.obv.OBVStrategy"
     ],
@@ -93,7 +89,10 @@
     "log_level": "DEBUG"
   },
   "execution": {
-    "paper_initial_balance": "10000.00"
+    "paper_initial_balance": "10000.00",
+    "signal_replacement_enabled": true,
+    "signal_replacement_min_confidence_delta": "0.10",
+    "signal_replacement_min_holding_bars": 4
   },
   "cache": {
     "ttl_seconds": 300

@@ -87,6 +87,7 @@ class PortfolioTracker:
         report: ExecutionReport,
         signal: TradingSignal,
         stops: StopLevels,
+        entry_bar_index: int = 0,
     ) -> None:
         """Open a new position from a fill report.
 
@@ -134,6 +135,11 @@ class PortfolioTracker:
                 take_profit=stops.take_profit,
                 opened_at=report.timestamp,
                 entry_fee=fee,
+                entry_confidence=Decimal(
+                    str(signal.metadata.get("ml_prediction", {}).get("confidence", 0))
+                ),
+                entry_bar_index=entry_bar_index,
+                strategy_id=signal.strategy_id,
             )
             self._positions[report.symbol] = position
 

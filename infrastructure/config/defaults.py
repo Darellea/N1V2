@@ -138,6 +138,13 @@ DEFAULT_EXECUTION_PAPER_SLIPPAGE_PCT: Decimal = Decimal("0.0005")
 DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS: int = 30
 
 # ---------------------------------------------------------------------------
+# Signal Replacement
+# ---------------------------------------------------------------------------
+DEFAULT_EXECUTION_SIGNAL_REPLACEMENT_ENABLED: bool = True
+DEFAULT_EXECUTION_SIGNAL_REPLACEMENT_MIN_CONFIDENCE_DELTA: str = "0.10"
+DEFAULT_EXECUTION_SIGNAL_REPLACEMENT_MIN_HOLDING_BARS: int = 4
+
+# ---------------------------------------------------------------------------
 # Optimizer
 # ---------------------------------------------------------------------------
 DEFAULT_OPTIMIZER_ENABLED: bool = False

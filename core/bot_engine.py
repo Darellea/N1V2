@@ -26,6 +26,7 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from backtest.report import BacktestReport
+    from portfolio.snapshot import Position
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
 from strategy.indicators import atr as atr_indicator
@@ -141,6 +142,7 @@ class BotEngine:
         self._running = False
         self._bar_poll_task: asyncio.Task[None] | None = None
         self._current_bar_timestamp: datetime | None = None
+        self._current_bar_index: int | None = None
         self._last_report: BacktestReport | None = None
         self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
 
@@ -351,6 +353,7 @@ class BotEngine:
                     if symbol in remaining_positions:
                         await self._portfolio_tracker.update_prices({symbol: bars[i].close})
                     # 3. Process new signals / strategy logic
+                    self._current_bar_index = i
                     await self._process_bars(list(bar_buffers[key]))
                     snapshot = await self._portfolio_tracker.snapshot()
                     snapshots.append(snapshot)
@@ -617,15 +620,40 @@ class BotEngine:
             if size <= Decimal("0"):
                 return
 
-            # 3a. Guard: skip if position already open for this symbol
+            # 3a. Guard: skip or replace if position already open for this symbol
             open_positions = await self._portfolio_tracker.get_open_positions()
             if signal.symbol in open_positions:
-                logger.debug(
-                    "signal_skipped_position_already_open",
-                    symbol=signal.symbol,
-                    strategy_id=signal.strategy_id,
-                )
-                return
+                existing = open_positions[signal.symbol]
+                if await self._signal_qualifies_for_replacement(signal, existing):
+                    # Close existing position at current bar price
+                    fill_price = signal.current_price
+                    close_fee = (
+                        self._config.execution.taker_fee_pct
+                        * existing.quantity
+                        * fill_price
+                    )
+                    realized_pnl = await self._portfolio_tracker.close_position(
+                        symbol=signal.symbol,
+                        fill_price=fill_price,
+                        fee=close_fee,
+                    )
+                    logger.info(
+                        "signal_replaced",
+                        symbol=signal.symbol,
+                        old_strategy=existing.strategy_id,
+                        new_strategy=signal.strategy_id,
+                        old_confidence=str(existing.entry_confidence),
+                        new_confidence=str(self._extract_signal_confidence(signal)),
+                        realized_pnl=str(realized_pnl),
+                    )
+                    # Fall through to open new position
+                else:
+                    logger.debug(
+                        "signal_skipped_replacement_not_stronger",
+                        symbol=signal.symbol,
+                        strategy_id=signal.strategy_id,
+                    )
+                    return
 
             # 3b. Submit order
             report = await self._executor.submit_order(signal, size, stops)
@@ -803,6 +831,39 @@ class BotEngine:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _extract_signal_confidence(signal: TradingSignal) -> Decimal:
+        """Extract blended ML confidence from signal metadata as Decimal."""
+        ml_raw = signal.metadata.get("ml_prediction", {})
+        if isinstance(ml_raw, dict):
+            return Decimal(str(ml_raw.get("confidence", "0")))
+        return Decimal("0")
+
+    async def _signal_qualifies_for_replacement(
+        self,
+        signal: TradingSignal,
+        existing: Position,
+    ) -> bool:
+        """Check whether *signal* is strong enough to replace *existing* position."""
+        # 1. Config gate
+        if not self._config.execution.signal_replacement_enabled:
+            return False
+
+        # 2. Confidence delta check
+        new_conf = self._extract_signal_confidence(signal)
+        min_delta = self._config.execution.signal_replacement_min_confidence_delta
+        if new_conf < existing.entry_confidence + min_delta:
+            return False
+
+        # 3. Minimum holding bars (backtest only — bar index available)
+        if self._mode == TradingMode.BACKTEST and self._current_bar_index is not None:
+            min_bars = self._config.execution.signal_replacement_min_holding_bars
+            bars_held = self._current_bar_index - existing.entry_bar_index
+            if bars_held < min_bars:
+                return False
+
+        return True
 
     @staticmethod
     def _config_error_code() -> Any:  # noqa: ANN401 — ErrorCode import would create cycle

@@ -27,6 +27,9 @@ class Position:
     take_profit: Decimal
     opened_at: datetime
     entry_fee: Decimal = Decimal("0")
+    entry_confidence: Decimal = Decimal("0")
+    entry_bar_index: int = 0
+    strategy_id: str = ""
 
     def __post_init__(self) -> None:
         if self.side not in (SignalType.LONG, SignalType.SHORT):
