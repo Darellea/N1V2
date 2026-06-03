@@ -659,7 +659,7 @@ class BotEngine:
             report = await self._executor.submit_order(signal, size, stops)
 
             # 4. Track position in portfolio
-            await self._portfolio_tracker.open_position(report, signal, stops)
+            await self._portfolio_tracker.open_position(report, signal, stops, entry_bar_index=self._current_bar_index)
 
             logger.info(
                 "order_submitted",
@@ -860,7 +860,22 @@ class BotEngine:
         if self._mode == TradingMode.BACKTEST and self._current_bar_index is not None:
             min_bars = self._config.execution.signal_replacement_min_holding_bars
             bars_held = self._current_bar_index - existing.entry_bar_index
+            logger.debug(
+                "replacement_min_bars_check",
+                symbol=signal.symbol,
+                bars_held=bars_held,
+                min_bars=min_bars,
+                would_block=(bars_held < min_bars),
+                current_bar_index=self._current_bar_index,
+                entry_bar_index=existing.entry_bar_index,
+            )
             if bars_held < min_bars:
+                logger.debug(
+                    "replacement_blocked_min_bars",
+                    symbol=signal.symbol,
+                    bars_held=bars_held,
+                    min_bars=min_bars,
+                )
                 return False
 
         return True
