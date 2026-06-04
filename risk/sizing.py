@@ -115,6 +115,18 @@ class FixedFractionalSizer(BasePositionSizer):
         stop_price = Decimal(str(stop_price_str))
 
         risk_distance = abs(entry_price - stop_price)
+        logger.info(
+            "DIAG_sizer_inputs",
+            account_equity=str(account.equity),
+            account_balance=str(account.balance),
+            account_win_count=account.win_count,
+            account_loss_count=account.loss_count,
+            stop_price_raw=str(signal.metadata.get("stop_price")),
+            entry_price=str(signal.current_price),
+            risk_per_trade_pct=str(effective_risk_per_trade),
+            risk_amount=str(risk_amount),
+            risk_distance=str(risk_distance),
+        )
         if risk_distance <= Decimal("0"):
             raise RiskCalculationError(
                 f"entry_price ({entry_price}) must != stop_price ({stop_price})",

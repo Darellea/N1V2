@@ -146,6 +146,16 @@ class BotEngine:
         self._last_report: BacktestReport | None = None
         self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
 
+        # DIAG counters — temporary diagnostic counters for signal pipeline analysis
+        self._diag_signals_generated: int = 0
+        self._diag_dropped_ml_confidence: int = 0
+        self._diag_dropped_rr_ratio: int = 0
+        self._diag_dropped_cb_tripped: int = 0
+        self._diag_dropped_exposure: int = 0
+        self._diag_dropped_zero_size: int = 0
+        self._diag_dropped_existing_position: int = 0
+        self._diag_signals_executed: int = 0
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -293,6 +303,16 @@ class BotEngine:
         if self._circuit_breaker is not None:
             await self._circuit_breaker.reset()
 
+        # Reset DIAG counters at start of each backtest run
+        self._diag_signals_generated = 0
+        self._diag_dropped_ml_confidence = 0
+        self._diag_dropped_rr_ratio = 0
+        self._diag_dropped_cb_tripped = 0
+        self._diag_dropped_exposure = 0
+        self._diag_dropped_zero_size = 0
+        self._diag_dropped_existing_position = 0
+        self._diag_signals_executed = 0
+
         snapshots: list[AccountSnapshot] = []
         all_symbols_processed: set[str] = set()
         all_timeframes_processed: set[str] = set()
@@ -427,6 +447,17 @@ class BotEngine:
                     sharpe_ratio=str(report.sharpe_ratio),
                     win_rate=str(report.win_rate),
                     total_trades=report.total_trades,
+                )
+                logger.info(
+                    "DIAG_signal_pipeline_summary",
+                    signals_generated=self._diag_signals_generated,
+                    dropped_ml_confidence=self._diag_dropped_ml_confidence,
+                    dropped_rr_ratio=self._diag_dropped_rr_ratio,
+                    dropped_cb_tripped=self._diag_dropped_cb_tripped,
+                    dropped_exposure=self._diag_dropped_exposure,
+                    dropped_zero_size=self._diag_dropped_zero_size,
+                    dropped_existing_position=self._diag_dropped_existing_position,
+                    signals_executed=self._diag_signals_executed,
                 )
             except BacktestError as exc:
                 logger.error("backtest_report_failed", error=str(exc))
@@ -613,6 +644,10 @@ class BotEngine:
             combined = self._signal_combiner.combine(all_signals)
             filtered = self._ml_confidence_filter.filter(combined)
 
+            # DIAG: count signals entering pipeline
+            self._diag_signals_generated += len(all_signals)
+            self._diag_dropped_ml_confidence += len(all_signals) - len(filtered)
+
             logger.info(
                 "cycle_signals",
                 symbol=symbol,
@@ -646,6 +681,23 @@ class BotEngine:
             stops = await self._risk_manager.compute_stops(signal, bars)
             decision = await self._risk_manager.evaluate(signal, account, stops=stops, current_time=self._current_bar_timestamp)
             if not decision.approved:
+                # DIAG: classify rejection reason and increment corresponding counter
+                reason_lower = decision.reason.lower()
+                if "circuit breaker" in reason_lower:
+                    self._diag_dropped_cb_tripped += 1
+                elif "rr" in reason_lower or "reward" in reason_lower:
+                    self._diag_dropped_rr_ratio += 1
+                elif "exposure" in reason_lower or "max open" in reason_lower:
+                    self._diag_dropped_exposure += 1
+                elif "ml confidence" in reason_lower:
+                    self._diag_dropped_ml_confidence += 1
+                # HOLD/NEUTRAL signals are expected, not a pipeline loss — no counter
+                logger.debug(
+                    "DIAG_signal_rejected_by_risk",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    reason=decision.reason,
+                )
                 return
 
             # 2. Inject stop prices into signal metadata so the position
@@ -658,8 +710,9 @@ class BotEngine:
             # 3. Size position
             size = await self._risk_manager.size_position(signal, account, decision)
             if size <= Decimal("0"):
-                logger.warning(
-                    "signal_dropped_zero_size",
+                self._diag_dropped_zero_size += 1
+                logger.debug(
+                    "DIAG_dropped_zero_size",
                     symbol=signal.symbol,
                     strategy_id=signal.strategy_id,
                     signal_type=signal.signal_type.value,
@@ -695,10 +748,12 @@ class BotEngine:
                     )
                     # Fall through to open new position
                 else:
+                    self._diag_dropped_existing_position += 1
                     logger.debug(
-                        "signal_skipped_replacement_not_stronger",
+                        "DIAG_dropped_existing_position",
                         symbol=signal.symbol,
                         strategy_id=signal.strategy_id,
+                        reason="replacement_not_stronger",
                     )
                     return
 
@@ -708,6 +763,7 @@ class BotEngine:
             # 4. Track position in portfolio
             await self._portfolio_tracker.open_position(report, signal, stops, entry_bar_index=self._current_bar_index)
 
+            self._diag_signals_executed += 1
             logger.info(
                 "order_submitted",
                 symbol=signal.symbol,

@@ -64,10 +64,12 @@ class MLConfidenceFilter:
             confidence_decimal = Decimal(str(prediction.confidence))
             if confidence_decimal < self._min_confidence:
                 logger.debug(
-                    "signal_dropped",
+                    "DIAG_signal_dropped_ml_confidence",
                     signal_id=signal.idempotency_key,
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
                     confidence=prediction.confidence,
-                    reason=f"confidence {prediction.confidence} < min {self._min_confidence}",
+                    min_confidence=str(self._min_confidence),
                 )
                 continue
 
