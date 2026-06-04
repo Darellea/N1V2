@@ -358,9 +358,47 @@ class BotEngine:
                     snapshot = await self._portfolio_tracker.snapshot()
                     snapshots.append(snapshot)
 
-        # After all symbols/timeframes processed — generate report
+        # After all symbols/timeframes processed — force-close open positions, then generate report
         if snapshots:
             try:
+                # Force-close any remaining open positions at backtest end
+                open_positions = await self._portfolio_tracker.get_open_positions()
+                if open_positions:
+                    for symbol, position in open_positions.items():
+                        # Find the last bar for this symbol across all timeframe buffers
+                        last_bar: OHLCV | None = None
+                        for (sym, _tf), buf in bar_buffers.items():
+                            if sym == symbol and buf:
+                                last_bar = buf[-1]
+                                break
+                        if last_bar is None:
+                            logger.warning(
+                                "backtest_force_close_no_bar",
+                                symbol=symbol,
+                                reason="no_bar_buffer_found",
+                            )
+                            continue
+                        fill_price = last_bar.close
+                        close_fee = (
+                            self._config.execution.taker_fee_pct
+                            * position.quantity
+                            * fill_price
+                        )
+                        await self._portfolio_tracker.close_position(
+                            symbol=symbol,
+                            fill_price=fill_price,
+                            fee=close_fee,
+                        )
+                        logger.info(
+                            "backtest_position_force_closed",
+                            symbol=symbol,
+                            fill_price=str(fill_price),
+                            reason="backtest_end",
+                        )
+                    # Take a final snapshot after force-closing all positions
+                    final_snapshot = await self._portfolio_tracker.snapshot()
+                    snapshots.append(final_snapshot)
+
                 # Lazy imports to break circular dependency
                 from backtest.report import BacktestReportGenerator
                 from backtest.simulator import BacktestResult
@@ -618,6 +656,13 @@ class BotEngine:
             # 3. Size position
             size = await self._risk_manager.size_position(signal, account, decision)
             if size <= Decimal("0"):
+                logger.warning(
+                    "signal_dropped_zero_size",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    signal_type=signal.signal_type.value,
+                    size=str(size),
+                )
                 return
 
             # 3a. Guard: skip or replace if position already open for this symbol

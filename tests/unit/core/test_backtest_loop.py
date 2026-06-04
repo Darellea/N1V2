@@ -174,6 +174,7 @@ class TestBacktestLoop:
 
         tracker = AsyncMock()
         tracker.snapshot.return_value = self._make_snapshot()
+        tracker.get_open_positions.return_value = {}
 
         engine = self._make_engine(
             config, event_bus, data_loader=data_loader, portfolio_tracker=tracker,
