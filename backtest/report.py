@@ -19,6 +19,9 @@ from backtest.simulator import BacktestResult
 
 logger = structlog.get_logger(__name__)
 
+# Crypto markets trade 365 days/year (not 252, which is the US equity convention).
+ANNUALIZATION_FACTOR: float = math.sqrt(365)
+
 
 @dataclass(frozen=True)
 class BacktestReport:
@@ -195,7 +198,7 @@ class BacktestReportGenerator:
         std = math.sqrt(variance)
         if std == 0.0:
             return Decimal("0")
-        sharpe = mean_r / std * math.sqrt(252)
+        sharpe = mean_r / std * ANNUALIZATION_FACTOR
         return Decimal(str(round(sharpe, 6)))
 
     @staticmethod
@@ -222,7 +225,7 @@ class BacktestReportGenerator:
         downside_std = math.sqrt(downside_var)
         if downside_std == 0.0:
             return Decimal("0")
-        sortino = mean_r / downside_std * math.sqrt(252)
+        sortino = mean_r / downside_std * ANNUALIZATION_FACTOR
         return Decimal(str(round(sortino, 6)))
 
     # ------------------------------------------------------------------

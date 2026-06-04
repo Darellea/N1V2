@@ -244,6 +244,9 @@ class BotEngine:
                     timeout=1.0,
                 )
                 if bars:
+                    # 0. Update fill simulator with current bars (ATR-based slippage)
+                    if hasattr(self._executor, "set_bars"):
+                        self._executor.set_bars(bars)  # type: ignore[union-attr]
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
                     for bar in bars:
                         await self._evaluate_exits(bar)

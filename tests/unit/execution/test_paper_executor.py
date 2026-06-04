@@ -8,30 +8,50 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import StopLevels
+from infrastructure.types import OHLCV, StopLevels
 from execution.executors.paper import PaperExecutor
-from tests.factories import TradingSignalFactory
+from tests.factories import OHLCVFactory, TradingSignalFactory
 
 
-# PaperExecutor is missing `cancel_order` abstract method in production.
-# Tests create executor directly with per-test fixture to avoid abstraction issue.
 class TestPaperExecutor:
     @pytest.fixture
     def executor(self) -> PaperExecutor:
         return PaperExecutor(N1V2Config())
 
-    async def test_long_fill_price_with_slippage(self, executor: PaperExecutor) -> None:
+    async def test_long_fill_price_with_atr_slippage(self, executor: PaperExecutor) -> None:
+        bars = OHLCVFactory.build_sequence(n=20)
+        executor.set_bars(bars)
         signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
         stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
-        expected = signal.current_price * (Decimal("1") + N1V2Config().execution.paper_slippage_pct)
+        # ATR-based: fill_price = close + ATR * multiplier
+        close = bars[-1].close
+        atr = executor._compute_atr(bars)
+        multiplier = N1V2Config().execution.backtest_slippage_atr_multiplier
+        expected = close + atr * multiplier
         assert report.filled_price == expected
 
-    async def test_short_fill_price_with_slippage(self, executor: PaperExecutor) -> None:
+    async def test_short_fill_price_with_atr_slippage(self, executor: PaperExecutor) -> None:
+        bars = OHLCVFactory.build_sequence(n=20)
+        executor.set_bars(bars)
         signal = TradingSignalFactory.build(signal_type=SignalType.SHORT)
         stops = StopLevels(stop_loss=Decimal("51000"), take_profit=Decimal("49000"))
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
-        expected = signal.current_price * (Decimal("1") - N1V2Config().execution.paper_slippage_pct)
+        # ATR-based: fill_price = close - ATR * multiplier
+        close = bars[-1].close
+        atr = executor._compute_atr(bars)
+        multiplier = N1V2Config().execution.backtest_slippage_atr_multiplier
+        expected = close - atr * multiplier
+        assert report.filled_price == expected
+
+    async def test_fallback_to_percentage_slippage_when_few_bars(self, executor: PaperExecutor) -> None:
+        bars = OHLCVFactory.build_sequence(n=5)
+        executor.set_bars(bars)
+        signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        report = await executor.submit_order(signal, Decimal("1.0"), stops)
+        # Fewer than 15 bars: fallback to fixed percentage model
+        expected = signal.current_price * (Decimal("1") + N1V2Config().execution.paper_slippage_pct)
         assert report.filled_price == expected
 
     async def test_taker_fee_deducted_from_balance(self, executor: PaperExecutor) -> None:
