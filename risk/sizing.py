@@ -99,7 +99,11 @@ class FixedFractionalSizer(BasePositionSizer):
         account: AccountSnapshot,
         decision: RiskDecision,
     ) -> Decimal:
-        risk_amount = account.equity * self._config.risk.risk_per_trade_pct
+        effective_risk_per_trade = max(
+            self._config.risk.risk_per_trade_pct * decision.size_multiplier,
+            Decimal("0.001"),
+        )
+        risk_amount = account.equity * effective_risk_per_trade
         entry_price = signal.current_price
 
         # stop_price sourced from signal metadata — spec: "prices from signal"

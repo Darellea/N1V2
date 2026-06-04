@@ -165,6 +165,7 @@ class RiskManager(RiskManagerInterface):
                 max_position_size=effective_max,
                 risk_score=0.0,
                 reward_risk_ratio=rr,
+                size_multiplier=cb_result.size_multiplier,
             )
             self._log_decision(signal, decision)
             return decision
