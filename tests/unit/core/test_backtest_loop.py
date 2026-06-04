@@ -419,12 +419,12 @@ class TestBacktestLoop:
         )
 
     @pytest.mark.asyncio
-    async def test_set_bars_called_before_bar_loop(
+    async def test_set_bars_called_per_bar_with_current_slice(
         self,
         config: N1V2Config,
         event_bus: FakeEventBus,
     ) -> None:
-        """Verify executor.set_bars is called before iterating bars."""
+        """Verify executor.set_bars is called per post-warmup bar with a no-look-ahead slice."""
         bars = self._make_bars(60)
         data_loader = AsyncMock()
         data_loader.fetch.return_value = bars
@@ -446,8 +446,18 @@ class TestBacktestLoop:
             mock_gen_cls.return_value = mock_gen
             await engine._backtest_loop()
 
-        # set_bars should have been called once with the full bars list
-        executor.set_bars.assert_called_once_with(bars)
+        # set_bars called once per non-warmup bar with progressively larger slices
+        expected_calls = len(bars) - BACKTEST_WARMUP_BARS
+        assert executor.set_bars.call_count == expected_calls, (
+            f"Expected set_bars called {expected_calls} times, got {executor.set_bars.call_count}"
+        )
+        # Last call should include the full bar list (bars[:60] == bars)
+        executor.set_bars.assert_called_with(bars)
+        # First call should be bars[:BACKTEST_WARMUP_BARS + 1] (no future bars)
+        first_call_bars = executor.set_bars.call_args_list[0][0][0]
+        assert len(first_call_bars) == BACKTEST_WARMUP_BARS + 1, (
+            f"First set_bars call should have {BACKTEST_WARMUP_BARS + 1} bars, got {len(first_call_bars)}"
+        )
 
     @pytest.mark.asyncio
     async def test_open_position_called_after_submit_order(

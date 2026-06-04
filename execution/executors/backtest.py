@@ -62,18 +62,19 @@ class DefaultFillSimulator:
 
     @staticmethod
     def _compute_atr(bars: list[OHLCV], period: int = 14) -> Decimal:
-        """Compute ATR(*period*) from a list of OHLCV bars."""
+        """Compute ATR(*period*) from the last ``period + 1`` bars."""
         if len(bars) < period + 1:
             raise ExecutionError(
                 f"Need at least {period + 1} bars for ATR({period}), got {len(bars)}",
                 retryable=False,
             )
 
+        tail = bars[-(period + 1):]
         tr_values: list[Decimal] = []
         for i in range(1, period + 1):
-            prev_close = bars[i - 1].close
-            high = bars[i].high
-            low = bars[i].low
+            prev_close = tail[i - 1].close
+            high = tail[i].high
+            low = tail[i].low
             tr = max(
                 high - low,
                 abs(high - prev_close),

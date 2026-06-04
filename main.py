@@ -107,7 +107,7 @@ def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
     space.add_range(ParameterRange(
         name="risk.max_position_size_pct",
         min_value=Decimal("0.02"),
-        max_value=Decimal("0.05"),
+        max_value=Decimal("0.15"),
         step=Decimal("0.01"),
     ))
 

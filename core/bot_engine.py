@@ -325,11 +325,6 @@ class BotEngine:
                 all_timeframes_processed.add(timeframe.value)
                 total_bars += len(bars)
 
-                # Update backtest executor with current bar set for fill simulation
-                # BEFORE iterating bars so the fill simulator has historical context
-                if hasattr(self._executor, "set_bars"):
-                    self._executor.set_bars(bars)  # type: ignore[union-attr]
-
                 # Iterate bars through the pipeline using a sliding window accumulator
                 # so FeatureEngineer and indicators receive sufficient historical context.
                 key = (symbol, timeframe.value)
@@ -353,6 +348,10 @@ class BotEngine:
                     if symbol in remaining_positions:
                         await self._portfolio_tracker.update_prices({symbol: bars[i].close})
                     # 3. Process new signals / strategy logic
+                    # Update fill simulator with bars up to current index (no look-ahead)
+                    if hasattr(self._executor, "set_bars"):
+                        self._executor.set_bars(bars[: i + 1])  # type: ignore[union-attr]
+
                     self._current_bar_index = i
                     await self._process_bars(list(bar_buffers[key]))
                     snapshot = await self._portfolio_tracker.snapshot()
