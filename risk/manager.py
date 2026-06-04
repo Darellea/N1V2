@@ -237,6 +237,13 @@ class RiskManager(RiskManagerInterface):
         decision: RiskDecision,
     ) -> Decimal:
         try:
+            logger.info(
+                "DIAG_stop_price_raw",
+                stop_price_meta=str(signal.metadata.get("stop_price", "MISSING")),
+                signal_symbol=signal.symbol,
+                signal_type=str(signal.signal_type),
+                entry_price=str(signal.current_price),
+            )
             return await self._sizer.calculate(signal, account, decision)
         except RiskCalculationError:
             logger.warning(
@@ -244,9 +251,23 @@ class RiskManager(RiskManagerInterface):
                 strategy_id=signal.strategy_id,
                 symbol=signal.symbol,
             )
+            logger.info(
+                "DIAG_zero_size_increment",
+                size_returned="0",
+                signal_symbol=signal.symbol,
+                signal_strategy=signal.strategy_id,
+                path="exception_caught",
+            )
             return Decimal("0")
         except Exception:  # noqa: BLE001 — risk layer never propagates
             logger.exception("Unexpected position sizing error")
+            logger.info(
+                "DIAG_zero_size_increment",
+                size_returned="0",
+                signal_symbol=signal.symbol,
+                signal_strategy=signal.strategy_id,
+                path="unexpected_exception_caught",
+            )
             return Decimal("0")
 
     async def compute_stops(

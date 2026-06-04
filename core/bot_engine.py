@@ -709,14 +709,25 @@ class BotEngine:
 
             # 3. Size position
             size = await self._risk_manager.size_position(signal, account, decision)
+            logger.info(
+                "DIAG_size_transform",
+                stage="after_size_position_return",
+                size=str(size),
+                symbol=signal.symbol,
+                strategy_id=signal.strategy_id,
+                signal_type=signal.signal_type.value,
+                decision_max_position_size=str(decision.max_position_size),
+                decision_size_multiplier=str(decision.size_multiplier),
+            )
             if size <= Decimal("0"):
                 self._diag_dropped_zero_size += 1
-                logger.debug(
-                    "DIAG_dropped_zero_size",
-                    symbol=signal.symbol,
-                    strategy_id=signal.strategy_id,
+                logger.info(
+                    "DIAG_zero_size_increment",
+                    size_returned=str(size),
+                    signal_symbol=signal.symbol,
+                    signal_strategy=signal.strategy_id,
+                    path="size_position_returned_zero",
                     signal_type=signal.signal_type.value,
-                    size=str(size),
                 )
                 return
 
