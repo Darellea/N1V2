@@ -91,7 +91,7 @@
   "execution": {
     "paper_initial_balance": "10000.00",
     "signal_replacement_enabled": true,
-    "signal_replacement_min_confidence_delta": "0.10",
+    "signal_replacement_min_confidence_delta": "0.03",
     "signal_replacement_min_holding_bars": 4,
     "taker_fee_pct": "0.0006",
     "maker_fee_pct": "0.0002",

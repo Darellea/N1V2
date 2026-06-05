@@ -71,6 +71,19 @@ class ATRStopCalculator(BaseStopCalculator):
 
         entry = signal.current_price
         atr = _compute_atr(bars, period=14)
+
+        # ATR floor: prevent zero risk distance on early / low-volatility bars
+        if atr <= Decimal("0"):
+            atr_floor = entry * Decimal("0.005")
+            logger.warning(
+                "atr_floor_applied",
+                symbol=signal.symbol,
+                atr_raw=str(atr),
+                atr_floor=str(atr_floor),
+                entry_price=str(entry),
+            )
+            atr = atr_floor
+
         multiplier = self._config.risk.atr_multiplier
         rr_ratio = self._config.risk.reward_risk_ratio
 

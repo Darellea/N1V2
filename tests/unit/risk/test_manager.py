@@ -347,3 +347,14 @@ class TestRiskManager:
         decision = await mgr.evaluate(signal, _account())
         assert decision.approved is False
         assert decision.max_position_size == Decimal("0")
+
+    async def test_evaluate_rejects_when_circuit_breaker_paused(self) -> None:
+        """size_multiplier=0.0 with tripped=False must be treated as rejection."""
+        cb = MockCircuitBreaker()
+        cb.check = AsyncMock(return_value=CircuitBreakerResult(tripped=False, reason="Paused", size_multiplier=Decimal("0")))  # type: ignore[assignment]
+        mgr = RiskManager(MockSizer(), MockStopCalc(), cb, N1V2Config())
+        signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
+        decision = await mgr.evaluate(signal, _account())
+        assert decision.approved is False
+        assert decision.reason == "circuit_breaker_paused"
+        assert decision.max_position_size == Decimal("0")
