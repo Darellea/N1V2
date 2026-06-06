@@ -103,37 +103,31 @@ class ModelTrainer:
         )
 
         # ── Regime classifier ──────────────────────────────────────────
-        X_reg_train, X_reg_test, y_reg_train, y_reg_test = train_test_split(
-            dataset.features,
-            dataset.regime_labels,
-            test_size=_TRAIN_TEST_SPLIT,
-            shuffle=False,
+        # Per-symbol split already applied by DatasetBuilder
+        regime_model = self._train_regime_classifier(
+            dataset.features_train, dataset.regime_labels_train,
         )
-        regime_model = self._train_regime_classifier(X_reg_train, y_reg_train)
 
         logger.info(
             "model_trained",
             model_name="regime_classifier",
-            train_samples=len(X_reg_train),
-            test_samples=len(X_reg_test),
+            train_samples=len(dataset.features_train),
+            test_samples=len(dataset.features_test),
         )
 
         regime_path = self._save_artifact(regime_model, "regime_classifier")
 
         # ── Signal filter ──────────────────────────────────────────────
-        X_sig_train, X_sig_test, y_sig_train, y_sig_test = train_test_split(
-            dataset.features,
-            dataset.signal_labels,
-            test_size=_TRAIN_TEST_SPLIT,
-            shuffle=False,
+        # Per-symbol split already applied by DatasetBuilder
+        signal_model = self._train_signal_filter(
+            dataset.features_train, dataset.signal_labels_train,
         )
-        signal_model = self._train_signal_filter(X_sig_train, y_sig_train)
 
         logger.info(
             "model_trained",
             model_name="signal_filter",
-            train_samples=len(X_sig_train),
-            test_samples=len(X_sig_test),
+            train_samples=len(dataset.features_train),
+            test_samples=len(dataset.features_test),
         )
 
         signal_path = self._save_artifact(signal_model, "signal_filter")
@@ -141,8 +135,8 @@ class ModelTrainer:
         return TrainingResult(
             regime_classifier_path=regime_path,
             signal_filter_path=signal_path,
-            regime_train_samples=len(X_reg_train),
-            signal_train_samples=len(X_sig_train),
+            regime_train_samples=len(dataset.regime_labels_train),
+            signal_train_samples=len(dataset.signal_labels_train),
             training_timestamp=datetime.now(UTC).isoformat(),
         )
 

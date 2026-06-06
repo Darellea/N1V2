@@ -97,8 +97,25 @@ def _write_parquet(df: pd.DataFrame, path: Path) -> Path:
 
 
 class TestTrainingDataset:
+    @staticmethod
+    def _dummy_split(
+        n: int = 10,
+    ) -> dict[str, np.ndarray]:
+        """Build dummy per-split fields for a dataset of *n* rows."""
+        split_idx = int(n * 0.8)
+        feats = np.zeros((n, 21), dtype=np.float32)
+        return {
+            "features_train": feats[:split_idx],
+            "features_test": feats[split_idx:],
+            "regime_labels_train": np.zeros(split_idx, dtype=np.int32),
+            "regime_labels_test": np.zeros(n - split_idx, dtype=np.int32),
+            "signal_labels_train": np.zeros(split_idx, dtype=np.int32),
+            "signal_labels_test": np.zeros(n - split_idx, dtype=np.int32),
+        }
+
     def test_training_dataset_frozen(self) -> None:
         """Verify TrainingDataset is frozen and cannot be mutated."""
+        split = self._dummy_split(10)
         ds = TrainingDataset(
             features=np.zeros((10, 21), dtype=np.float32),
             regime_labels=np.zeros(10, dtype=np.int32),
@@ -107,12 +124,14 @@ class TestTrainingDataset:
             sample_count=10,
             symbol_count=1,
             timeframe="1h",
+            **split,
         )
         with pytest.raises((AttributeError, TypeError, ValueError)):
             ds.features = np.zeros((5, 21), dtype=np.float32)  # type: ignore[misc]
 
     def test_training_dataset_shape_validation_mismatched_lengths(self) -> None:
         """Mismatched array lengths should raise ValueError."""
+        split = self._dummy_split(10)
         with pytest.raises(ValueError, match="Mismatched array lengths"):
             TrainingDataset(
                 features=np.zeros((10, 21), dtype=np.float32),
@@ -122,6 +141,7 @@ class TestTrainingDataset:
                 sample_count=10,
                 symbol_count=1,
                 timeframe="1h",
+                **split,
             )
 
     def test_training_dataset_shape_validation_wrong_feature_count(self) -> None:
@@ -135,10 +155,17 @@ class TestTrainingDataset:
                 sample_count=10,
                 symbol_count=1,
                 timeframe="1h",
+                features_train=np.zeros((8, 21), dtype=np.float32),
+                features_test=np.zeros((2, 21), dtype=np.float32),
+                regime_labels_train=np.zeros(8, dtype=np.int32),
+                regime_labels_test=np.zeros(2, dtype=np.int32),
+                signal_labels_train=np.zeros(8, dtype=np.int32),
+                signal_labels_test=np.zeros(2, dtype=np.int32),
             )
 
     def test_sample_count_matches_features(self) -> None:
         """sample_count should be overridden to match features.shape[0]."""
+        split = self._dummy_split(42)
         ds = TrainingDataset(
             features=np.zeros((42, 21), dtype=np.float32),
             regime_labels=np.zeros(42, dtype=np.int32),
@@ -147,6 +174,7 @@ class TestTrainingDataset:
             sample_count=0,  # intentionally wrong — should be overwritten
             symbol_count=1,
             timeframe="1h",
+            **split,
         )
         assert ds.sample_count == 42
 

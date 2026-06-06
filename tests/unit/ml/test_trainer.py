@@ -31,13 +31,22 @@ def _make_dataset(
             ``FeatureEngineer`` output).
 
     Returns:
-        A ``TrainingDataset`` filled with random data.
+        A ``TrainingDataset`` filled with random data, with per-symbol
+        80/20 split fields populated.
     """
     rng = np.random.RandomState(42)
     features = rng.randn(n, n_features).astype(np.float32)
     regime_labels = rng.randint(0, 4, size=n).astype(np.int32)
     signal_labels = rng.randint(0, 2, size=n).astype(np.int32)
     feature_names = [f"f{i}" for i in range(n_features)]
+
+    split_idx = int(n * 0.8)
+    features_train = features[:split_idx]
+    features_test = features[split_idx:]
+    regime_labels_train = regime_labels[:split_idx]
+    regime_labels_test = regime_labels[split_idx:]
+    signal_labels_train = signal_labels[:split_idx]
+    signal_labels_test = signal_labels[split_idx:]
 
     return TrainingDataset(
         features=features,
@@ -47,20 +56,33 @@ def _make_dataset(
         sample_count=n,
         symbol_count=3,
         timeframe="1h",
+        features_train=features_train,
+        features_test=features_test,
+        regime_labels_train=regime_labels_train,
+        regime_labels_test=regime_labels_test,
+        signal_labels_train=signal_labels_train,
+        signal_labels_test=signal_labels_test,
     )
 
 
 def _make_empty_dataset() -> TrainingDataset:
     """Create an empty ``TrainingDataset`` (zero samples)."""
     features = np.empty((0, 21), dtype=np.float32)
+    empty_labels = np.empty((0,), dtype=np.int32)
     return TrainingDataset(
         features=features,
-        regime_labels=np.empty((0,), dtype=np.int32),
-        signal_labels=np.empty((0,), dtype=np.int32),
+        regime_labels=empty_labels,
+        signal_labels=empty_labels,
         feature_names=[f"f{i}" for i in range(21)],
         sample_count=0,
         symbol_count=0,
         timeframe="1h",
+        features_train=features,
+        features_test=features,
+        regime_labels_train=empty_labels,
+        regime_labels_test=empty_labels,
+        signal_labels_train=empty_labels,
+        signal_labels_test=empty_labels,
     )
 
 
@@ -182,13 +204,21 @@ class TestModelTrainer:
         """Train samples precede test samples when features are time-ordered.
 
         Uses a monotonically increasing first feature column to verify that
-        the 80/20 split preserves time ordering (``shuffle=False``).
+        the per-symbol 80/20 split preserves time ordering.
         """
         n = 200
         features = np.zeros((n, 21), dtype=np.float32)
         features[:, 0] = np.arange(n, dtype=np.float32)  # monotonic timer
         regime_labels = np.random.RandomState(42).randint(0, 4, size=n).astype(np.int32)
         signal_labels = np.random.RandomState(42).randint(0, 2, size=n).astype(np.int32)
+
+        split_idx = int(n * 0.8)
+        features_train = features[:split_idx]
+        features_test = features[split_idx:]
+        regime_labels_train = regime_labels[:split_idx]
+        regime_labels_test = regime_labels[split_idx:]
+        signal_labels_train = signal_labels[:split_idx]
+        signal_labels_test = signal_labels[split_idx:]
 
         dataset = TrainingDataset(
             features=features,
@@ -198,24 +228,20 @@ class TestModelTrainer:
             sample_count=n,
             symbol_count=1,
             timeframe="1h",
+            features_train=features_train,
+            features_test=features_test,
+            regime_labels_train=regime_labels_train,
+            regime_labels_test=regime_labels_test,
+            signal_labels_train=signal_labels_train,
+            signal_labels_test=signal_labels_test,
         )
 
         trainer = ModelTrainer(models_dir=str(tmp_path))
         result = trainer.train(dataset)
 
-        # Reconstruct split to verify ordering
-        from sklearn.model_selection import train_test_split
-
-        X_train, X_test, _, _ = train_test_split(
-            dataset.features,
-            dataset.regime_labels,
-            test_size=0.2,
-            shuffle=False,
-        )
-
         # Training set max should be <= test set min (monotonic feature)
-        assert X_train.shape[0] == result.regime_train_samples
-        assert X_train[-1, 0] <= X_test[0, 0], (
+        assert features_train.shape[0] == result.regime_train_samples
+        assert features_train[-1, 0] <= features_test[0, 0], (
             "Train samples appear after test samples — time ordering violated"
         )
 
