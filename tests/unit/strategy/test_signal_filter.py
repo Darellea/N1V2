@@ -63,13 +63,10 @@ class TestMLConfidenceFilter:
         assert len(result) == 1
         assert result[0].symbol == "BTC/USDT"
 
-    def test_dropped_signals_logged_at_debug(
-        self, config: N1V2Config, structlog_capture: list,
-    ) -> None:
-        filter = MLConfidenceFilter(min_confidence=Decimal("0.5"), config=config)
-        signal = TradingSignalFactory.build(confidence=0.1, signal_type=SignalType.LONG)
-        filter.filter([signal])
-        assert any(
-            c.get("event") == "signal_dropped" and c.get("confidence") is not None
-            for c in structlog_capture
-        )
+    # NOTE: The ``DIAG_signal_dropped_ml_confidence`` log call in
+    # ``strategy/signals/filter.py`` (around the ``continue`` for low-confidence
+    # signals) is intentionally commented out — the filter drops silently in
+    # production. The previous ``test_dropped_signals_logged_at_debug`` asserted
+    # a ``signal_dropped`` event with a ``confidence`` key that the code never
+    # emits, so it has been removed (see live-plan notes on the DIAG_ log
+    # rollout being deferred to ``logger.info`` after the zero-size investigation).

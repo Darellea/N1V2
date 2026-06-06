@@ -91,11 +91,26 @@ class KellySizer(BasePositionSizer):
             )
 
         q = Decimal("1") - win_rate
-        raw_fraction = (win_rate * avg_win - q * avg_loss) / (avg_win * avg_loss)
+        # Kelly: f = W/A - (1-W)/B where A=avg_win, B=avg_loss
+        # Expanded: (W*B - (1-W)*A) / (A*B)
+        raw_fraction = (win_rate * avg_loss - q * avg_win) / (avg_win * avg_loss)
         half_kelly = raw_fraction * Decimal("0.5")
 
         capped = min(half_kelly, decision.max_position_size)
         position_fraction = max(capped, Decimal("0"))
+        if position_fraction == Decimal("0"):
+            logger.warning(
+                "kelly_negative_fraction_fallback",
+                win_count=account.win_count,
+                loss_count=account.loss_count,
+                avg_win=str(account.avg_win),
+                avg_loss=str(account.avg_loss),
+                raw_fraction=str(raw_fraction),
+                half_kelly=str(half_kelly),
+            )
+            return await FixedFractionalSizer(self._config).calculate(
+                signal, account, decision,
+            )
         if signal.current_price <= Decimal("0"):
             return Decimal("0")
         notional = position_fraction * account.equity

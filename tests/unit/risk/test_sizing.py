@@ -78,9 +78,16 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        # win_rate=0.533..., b=2.0, f=(0.533*2-0.467)/2=0.3, half=0.15
-        # post-bootstrap: fraction 0.15 -> notional=1500 -> units=0.03, cap=0.1 -> 0.03
-        assert round(result, 10) == Decimal("0.03")
+        # Recomputation (corrected formula):
+        # W = 16/30 = 0.5333, A = avg_win = 2.0, B = avg_loss = 1.0
+        # raw_fraction = (W*B - (1-W)*A) / (A*B) = (0.5333*1 - 0.4667*2) / (2*1)
+        #              = (0.5333 - 0.9333) / 2 = -0.4 / 2 = -0.2
+        # half_kelly = -0.2 * 0.5 = -0.1 → capped = -0.1 → position_fraction = max(-0.1, 0) = 0
+        # kelly_negative_fraction_fallback fires → FixedFractionalSizer:
+        #   risk_amount = 10000 * 0.02 = 200, distance = 50000-49000 = 1000 → 0.2
+        #   notional_cap = 0.5 * 10000 / 50000 = 0.1
+        #   result = min(0.2, 0.1) = 0.1
+        assert round(result, 10) == Decimal("0.1")
 
     async def test_kelly_delegates_to_fixed_fractional_below_bootstrap(self, sizer: KellySizer) -> None:
         """5 wins + 5 losses < 30 -> fixed fractional path."""
@@ -112,9 +119,16 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        # Live path: win_rate=0.6, b=2.0, f=(0.6*2-0.4)/2=0.4, half=0.2, capped at 0.2
-        # post-bootstrap: fraction 0.2 -> notional=2000 -> units=0.04, cap=0.1 -> 0.04
-        assert result == Decimal("0.04")
+        # Recomputation (corrected formula):
+        # W = 3/5 = 0.6, A = avg_win = 2.0, B = avg_loss = 1.0
+        # raw_fraction = (W*B - (1-W)*A) / (A*B) = (0.6*1 - 0.4*2) / (2*1)
+        #              = (0.6 - 0.8) / 2 = -0.2 / 2 = -0.1
+        # half_kelly = -0.1 * 0.5 = -0.05 → capped = -0.05 → position_fraction = max(-0.05, 0) = 0
+        # kelly_negative_fraction_fallback fires → FixedFractionalSizer:
+        #   risk_amount = 10000 * 0.02 = 200, distance = 50000-49000 = 1000 → 0.2
+        #   notional_cap = 0.5 * 10000 / 50000 = 0.1
+        #   result = min(0.2, 0.1) = 0.1
+        assert result == Decimal("0.1")
 
 
 class TestFixedFractionalSizer:

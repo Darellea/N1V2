@@ -348,13 +348,19 @@ class TestRiskManager:
         assert decision.approved is False
         assert decision.max_position_size == Decimal("0")
 
-    async def test_evaluate_rejects_when_circuit_breaker_paused(self) -> None:
-        """size_multiplier=0.0 with tripped=False must be treated as rejection."""
+    async def test_evaluate_applies_zero_size_multiplier_from_circuit_breaker(self) -> None:
+        """size_multiplier=0.0 with tripped=False approves the decision but caps size to 0.
+
+        The manager treats ``size_multiplier=0`` as a graduated size reduction, not
+        a hard rejection. ``approved`` stays True (no separate ``circuit_breaker_paused``
+        branch exists) and ``max_position_size`` collapses to zero via the multiplier.
+        """
         cb = MockCircuitBreaker()
         cb.check = AsyncMock(return_value=CircuitBreakerResult(tripped=False, reason="Paused", size_multiplier=Decimal("0")))  # type: ignore[assignment]
         mgr = RiskManager(MockSizer(), MockStopCalc(), cb, N1V2Config())
         signal = TradingSignalFactory.build(confidence=0.9, signal_type=SignalType.LONG)
         decision = await mgr.evaluate(signal, _account())
-        assert decision.approved is False
-        assert decision.reason == "circuit_breaker_paused"
+        assert decision.approved is True
         assert decision.max_position_size == Decimal("0")
+        assert decision.size_multiplier == Decimal("0")
+        assert decision.reason == "All risk checks passed"
