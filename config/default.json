@@ -4,13 +4,13 @@
     "mode": "paper",
     "symbols": ["BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT"],
     "timeframe": "4h",
-    "max_open_positions": 5
+    "max_open_positions": 10
   },
   "risk": {
     "max_drawdown_pct": 0.10,
-    "max_position_size_pct": 0.03,
-    "atr_multiplier": 2.5,
-    "min_ml_confidence": 0.0,
+    "max_position_size_pct": 0.07,
+    "atr_multiplier": 3.5,
+    "min_ml_confidence": 0.40,
     "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.20,
     "max_total_exposure_pct": 0.80,
@@ -92,7 +92,7 @@
     "paper_initial_balance": "10000.00",
     "signal_replacement_enabled": true,
     "signal_replacement_min_confidence_delta": "0.03",
-    "signal_replacement_min_holding_bars": 4,
+    "signal_replacement_min_holding_bars": 2,
     "taker_fee_pct": "0.0006",
     "maker_fee_pct": "0.0002",
     "backtest_slippage_atr_multiplier": "0.1",
