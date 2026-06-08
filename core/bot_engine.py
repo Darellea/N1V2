@@ -14,10 +14,13 @@ on its own event bus to trigger a graceful stop.
 """
 
 import asyncio
+import json
+import os
 import signal
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -26,7 +29,6 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from backtest.report import BacktestReport
-    from portfolio.snapshot import Position
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, Timeframe, TradingMode
 from strategy.indicators import atr as atr_indicator
@@ -50,6 +52,7 @@ from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
 from infrastructure.types import AccountSnapshot, OHLCV
 
+from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
 
 from core.watchdog import (
@@ -84,12 +87,36 @@ logger = structlog.get_logger(__name__)
 
 BACKTEST_WARMUP_BARS: int = 50
 
+# Paper trading state persistence
+_PAPER_STATE_DIR = Path("state")
+_PAPER_STATE_FILE = _PAPER_STATE_DIR / "paper_state.json"
+
 # ---------------------------------------------------------------------------
 # Domain event names for the trading loop
 # ---------------------------------------------------------------------------
 
 EVENT_NEW_BAR = "bar.new"
 EVENT_BOT_SHUTDOWN = "bot.shutdown"
+
+
+# ---------------------------------------------------------------------------
+# Paper state persistence helpers (sync — run via asyncio.to_thread)
+# ---------------------------------------------------------------------------
+
+def _write_json_atomic(tmp_path: Path, final_path: Path, data: dict[str, Any]) -> None:
+    """Write *data* as JSON to *tmp_path* then atomically rename to *final_path*.
+
+    Uses ``os.replace()`` which is atomic on POSIX and Windows (Python 3.3+).
+    """
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(str(tmp_path), str(final_path))
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    """Read and return parsed JSON from *path*."""
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)  # type: ignore[no-any-return]
 
 
 class BotEngine:
@@ -231,6 +258,111 @@ class BotEngine:
         return self._last_report
 
     # ------------------------------------------------------------------
+    # Paper trading state persistence
+    # ------------------------------------------------------------------
+
+    async def _save_paper_state(self) -> None:
+        """Persist open positions and equity to disk (paper mode only).
+
+        Writes to a temporary file then atomically renames to prevent
+        corrupt reads on crash mid-write.  Uses ``asyncio.to_thread()``
+        to avoid blocking the event loop.
+        """
+        if self._mode != TradingMode.PAPER:
+            return
+
+        try:
+            snapshot = await self._portfolio_tracker.snapshot()
+            positions = await self._portfolio_tracker.get_open_positions()
+
+            state: dict[str, Any] = {
+                "equity": str(snapshot.equity),
+                "cash": str(snapshot.balance),
+                "positions": [
+                    {
+                        "symbol": p.symbol,
+                        "side": p.side.name,
+                        "quantity": str(p.quantity),
+                        "entry_price": str(p.entry_price),
+                        "stop_loss": str(p.stop_loss),
+                        "take_profit": str(p.take_profit),
+                        "entry_fee": str(p.entry_fee),
+                        "bars_held": p.entry_bar_index,
+                    }
+                    for p in positions.values()
+                ],
+                "timestamp": datetime.now(UTC).isoformat(),
+                "mode": "paper",
+            }
+
+            _PAPER_STATE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp_path = _PAPER_STATE_FILE.with_suffix(".json.tmp")
+            await asyncio.to_thread(_write_json_atomic, tmp_path, _PAPER_STATE_FILE, state)
+
+            logger.debug(
+                "paper_state_saved",
+                position_count=len(state["positions"]),
+                equity=state["equity"],
+            )
+        except Exception:  # noqa: BLE001 — never crash the loop on save failure
+            logger.exception("paper_state_save_failed")
+
+    async def _load_paper_state(self) -> None:
+        """Restore portfolio state from persisted snapshot (paper mode only).
+
+        If the state file exists, reconstructs ``Position`` objects and calls
+        ``portfolio_tracker.restore_state()``.  Logs ``paper_state_restored``
+        with position count and equity.  Skips individual positions that fail
+        to restore and logs a warning for each.
+        """
+        if self._mode != TradingMode.PAPER:
+            return
+
+        if not _PAPER_STATE_FILE.exists():
+            return
+
+        try:
+            raw: dict[str, Any] = await asyncio.to_thread(_read_json, _PAPER_STATE_FILE)
+
+            cash = Decimal(raw["cash"])
+            restored_positions: dict[str, Position] = {}
+
+            for pos_data in raw.get("positions", []):
+                try:
+                    side = SignalType[pos_data["side"]]
+                    position = Position(
+                        symbol=pos_data["symbol"],
+                        side=side,
+                        quantity=Decimal(pos_data["quantity"]),
+                        entry_price=Decimal(pos_data["entry_price"]),
+                        current_price=Decimal(pos_data["entry_price"]),
+                        unrealized_pnl=Decimal("0"),
+                        stop_loss=Decimal(pos_data["stop_loss"]),
+                        take_profit=Decimal(pos_data["take_profit"]),
+                        opened_at=datetime.now(UTC),
+                        entry_fee=Decimal(pos_data.get("entry_fee", "0")),
+                        entry_bar_index=int(pos_data.get("bars_held", 0)),
+                    )
+                    restored_positions[position.symbol] = position
+                except (KeyError, ValueError, TypeError) as exc:
+                    logger.warning(
+                        "paper_state_position_restore_failed",
+                        symbol=pos_data.get("symbol", "unknown"),
+                        error=str(exc),
+                    )
+                    continue
+
+            await self._portfolio_tracker.restore_state(restored_positions, cash)
+
+            logger.warning(
+                "paper_state_restored",
+                position_count=len(restored_positions),
+                equity=raw.get("equity", "0"),
+            )
+        except Exception:  # noqa: BLE001 — never crash the loop on load failure
+            logger.exception("paper_state_load_failed")
+
+    # ------------------------------------------------------------------
     # Trading loops
     # ------------------------------------------------------------------
 
@@ -238,7 +370,12 @@ class BotEngine:
         """Event-driven loop for LIVE and PAPER modes.
 
         Subscribes to ``NewBarEvent`` and runs the full pipeline on each bar.
+        In PAPER mode, persists portfolio state to disk after each bar so that
+        open positions survive a process restart.
         """
+        # Restore persisted state on startup (paper mode only)
+        await self._load_paper_state()
+
         bar_queue: asyncio.Queue[list[OHLCV]] = asyncio.Queue()
 
         async def _on_new_bar(event: Event) -> None:
@@ -265,6 +402,8 @@ class BotEngine:
                     await self._portfolio_tracker.update_prices(prices)
                     # 3. Process new signals / strategy logic
                     await self._process_bars(bars)
+                    # 4. Persist state after each bar (paper mode only)
+                    await self._save_paper_state()
             except asyncio.TimeoutError:
                 continue
             except (StrategyError, RiskCalculationError, ExecutionError, DataFetchError) as exc:

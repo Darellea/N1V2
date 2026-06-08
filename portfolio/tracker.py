@@ -223,6 +223,25 @@ class PortfolioTracker:
 
         return _realized_pnl
 
+    async def restore_state(
+        self,
+        positions: dict[str, Position],
+        cash: Decimal,
+    ) -> None:
+        """Restore portfolio state from a persisted snapshot (paper mode only).
+
+        Directly sets internal state without deducting cash through
+        ``open_position()`` — the cash value already reflects prior deductions.
+        """
+        async with self._lock:
+            self._positions = positions
+            self._cash = cash
+            logger.info(
+                "portfolio_state_restored",
+                position_count=len(positions),
+                cash=str(cash),
+            )
+
     async def get_open_positions(self) -> dict[str, Position]:
         """Return a snapshot of current open positions keyed by symbol.
 
