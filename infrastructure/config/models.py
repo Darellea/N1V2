@@ -7,6 +7,7 @@ Sub-models are grouped by namespace (exchange, trading, risk, ml, …) and
 provide strong typing, validation, and mode-aware checks.
 """
 
+import os
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -484,6 +485,14 @@ class N1V2Config(BaseModel):
         elif mode == TradingMode.PAPER:
             if not self.exchange.base_url:
                 raise ConfigError("exchange.base_url is required for PAPER mode")
+            if not os.environ.get("N1V2_EXCHANGE_API_KEY"):
+                raise ConfigError(
+                    "N1V2_EXCHANGE_API_KEY environment variable not set — required for paper trading"
+                )
+            if not os.environ.get("N1V2_EXCHANGE_API_SECRET"):
+                raise ConfigError(
+                    "N1V2_EXCHANGE_API_SECRET environment variable not set — required for paper trading"
+                )
 
         elif mode == TradingMode.OPTIMIZE:
             if self.backtest.start_date is None:

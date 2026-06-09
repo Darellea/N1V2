@@ -8,19 +8,23 @@
   },
   "risk": {
     "max_drawdown_pct": 0.10,
-    "max_position_size_pct": 0.20,
+    "max_position_size_pct": 0.15,
     "atr_multiplier": 3.5,
     "min_ml_confidence": 0.40,
     "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.20,
-    "max_total_exposure_pct": 0.40,
+    "max_total_exposure_pct": 0.45,
     "min_reward_risk_ratio": "2.0",
     "rr_tolerance": 0.05
   },
   "strategy": {
     "enabled_strategies": [
+      "strategy.impls.ema_cross.EMACrossStrategy",
+      "strategy.impls.macd.MACDStrategy",
       "strategy.impls.rsi.RSIStrategy",
       "strategy.impls.bollinger.BollingerStrategy",
+      "strategy.impls.donchian.DonchianStrategy",
+      "strategy.impls.atr_breakout.ATRBreakoutStrategy",
       "strategy.impls.vwap_pullback.VWAPPullbackStrategy",
       "strategy.impls.obv.OBVStrategy"
     ],
@@ -96,7 +100,8 @@
     "taker_fee_pct": "0.0006",
     "maker_fee_pct": "0.0002",
     "backtest_slippage_atr_multiplier": "0.1",
-    "paper_slippage_pct": "0.0005"
+    "paper_slippage_pct": "0.0005",
+    "ws_poll_interval_seconds": 30
   },
   "cache": {
     "ttl_seconds": 300

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -27,6 +28,13 @@ class TestPaperRun:
         # Mock external dependencies
         mocker.patch("ccxt.bybit")
         mocker.patch("aiohttp.ClientSession")
+        mocker.patch.dict(
+            os.environ,
+            {
+                "N1V2_EXCHANGE_API_KEY": "test_api_key",
+                "N1V2_EXCHANGE_API_SECRET": "test_api_secret",
+            },
+        )
 
         config = N1V2Config(  # type: ignore[no-untyped-call]
             exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},

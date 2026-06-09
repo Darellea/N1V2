@@ -26,7 +26,9 @@ class TestN1V2Config:
         config = N1V2Config()
         assert config.api.enable_docs is False
 
-    def test_validate_for_mode_paper_passes_with_valid_config(self) -> None:
+    def test_validate_for_mode_paper_passes_with_valid_config(self, monkeypatch) -> None:
+        monkeypatch.setenv("N1V2_EXCHANGE_API_KEY", "test_api_key")
+        monkeypatch.setenv("N1V2_EXCHANGE_API_SECRET", "test_api_secret")
         config = N1V2Config(
             exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
         )

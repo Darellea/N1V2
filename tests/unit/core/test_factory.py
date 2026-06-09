@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -62,6 +63,15 @@ class TestBotFactory:
         p_path = patch.object(Path, "exists", return_value=False)
         p_path.start()
         patches.append(p_path)
+        p_env = patch.dict(
+            os.environ,
+            {
+                "N1V2_EXCHANGE_API_KEY": "test_api_key",
+                "N1V2_EXCHANGE_API_SECRET": "test_api_secret",
+            },
+        )
+        p_env.start()
+        patches.append(p_env)
         yield
         for p in patches:
             p.stop()

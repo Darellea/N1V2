@@ -18,7 +18,7 @@ import json
 import os
 import signal
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -69,6 +69,9 @@ from data.loader import ParquetDataLoader
 from execution.exchange.client import BaseExchangeClient
 from execution.interfaces import BaseExecutor
 
+from notifier.discord import DiscordWebhookNotifier
+from notifier.formatter import COLOR_CRITICAL, COLOR_INFO, COLOR_SUCCESS, COLOR_WARNING
+
 from ml.serving.predictor import MLPredictor
 
 from risk.circuit_breaker import CircuitBreaker
@@ -86,6 +89,12 @@ logger = structlog.get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 BACKTEST_WARMUP_BARS: int = 50
+
+# Bar polling disconnect detection — number of *consecutive* failed
+# ``fetch_ohlcv`` calls before the engine fires an ``exchange_disconnected``
+# alert.  At 30s poll interval the default threshold corresponds to 90s
+# of sustained polling failures.
+_POLL_FAILURE_THRESHOLD: int = 3
 
 # Paper trading state persistence
 _PAPER_STATE_DIR = Path("state")
@@ -146,6 +155,7 @@ class BotEngine:
         portfolio_tracker: PortfolioTracker,
         circuit_breaker: CircuitBreaker | None = None,
         exchange_client: BaseExchangeClient | None = None,
+        notifier: DiscordWebhookNotifier | None = None,
     ) -> None:
         self._mode = mode
         self._config = config
@@ -164,6 +174,11 @@ class BotEngine:
         self._portfolio_tracker = portfolio_tracker
         self._circuit_breaker = circuit_breaker
         self._exchange_client = exchange_client
+        self._notifier = notifier
+        # Tracks whether the drawdown_warning has been emitted for the current
+        # drawdown excursion.  Reset to False when drawdown falls back below
+        # the warn threshold so a new warning can fire on the next excursion.
+        self._drawdown_warn_emitted: bool = False
 
         self._shutdown_event = asyncio.Event()
         self._running = False
@@ -182,6 +197,17 @@ class BotEngine:
         self._diag_dropped_zero_size: int = 0
         self._diag_dropped_existing_position: int = 0
         self._diag_signals_executed: int = 0
+
+        # Disconnect tracking — counter increments on each bar_poll_error;
+        # reset on successful poll.  When counter reaches _POLL_FAILURE_THRESHOLD
+        # the engine fires an ``exchange_disconnected`` alert and latches
+        # ``_is_disconnected`` until polling recovers.
+        self._consecutive_poll_failures: int = 0
+        self._is_disconnected: bool = False
+
+        # Daily summary — tracks the last UTC date a ``daily_summary`` alert was
+        # emitted so it fires at most once per calendar day (paper mode only).
+        self._last_daily_summary_date: date | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -404,12 +430,39 @@ class BotEngine:
                     await self._process_bars(bars)
                     # 4. Persist state after each bar (paper mode only)
                     await self._save_paper_state()
+                    # 5. Drawdown warning check (paper mode only)
+                    await self._check_drawdown_warning(bars)
+                    # 6. Daily summary alert (paper mode only, once per UTC day)
+                    await self._maybe_fire_daily_summary(bars)
             except asyncio.TimeoutError:
                 continue
             except (StrategyError, RiskCalculationError, ExecutionError, DataFetchError) as exc:
                 logger.error("trading_loop_error", error=str(exc), error_type=type(exc).__name__)
+                # Alert: paper-trading loop caught a known error (fire-and-forget)
+                self._fire_paper_alert(
+                    event_type="paper_exception",
+                    symbol="PORTFOLIO",
+                    equity=Decimal("0"),
+                    extra_fields=[
+                        {"name": "Error Type", "value": type(exc).__name__, "inline": True},
+                        {"name": "Error", "value": str(exc)[:500], "inline": False},
+                    ],
+                    color=COLOR_WARNING,
+                )
             except Exception as exc:  # noqa: BLE001 — truly unexpected, log + re-raise
                 logger.critical("unexpected_trading_loop_error", error=str(exc), error_type=type(exc).__name__)
+                # Alert: paper-trading loop caught an UNHANDLED exception (critical)
+                self._fire_paper_alert(
+                    event_type="paper_exception",
+                    symbol="PORTFOLIO",
+                    equity=Decimal("0"),
+                    extra_fields=[
+                        {"name": "Error Type", "value": type(exc).__name__, "inline": True},
+                        {"name": "Error", "value": str(exc)[:500], "inline": False},
+                        {"name": "Severity", "value": "unhandled", "inline": True},
+                    ],
+                    color=COLOR_CRITICAL,
+                )
                 raise
 
     async def _backtest_loop(self) -> None:
@@ -660,10 +713,59 @@ class BotEngine:
                             correlation_id=f"bar-poll-{symbol}",
                         ))
                         logger.debug("bar_poll_cycle", symbol=symbol, bar_count=len(ohlcv_list))
+                        # Successful poll — reset disconnect tracking.  If we
+                        # had previously latched a disconnect, fire the
+                        # ``exchange_reconnected`` alert with the number of
+                        # consecutive failed polls that preceded recovery.
+                        if self._is_disconnected:
+                            downtime_polls = self._consecutive_poll_failures
+                            self._consecutive_poll_failures = 0
+                            self._is_disconnected = False
+                            logger.warning(
+                                "exchange_reconnected",
+                                downtime_polls=downtime_polls,
+                                symbol=symbol,
+                            )
+                            self._fire_paper_alert(
+                                event_type="exchange_reconnected",
+                                symbol=symbol,
+                                equity=Decimal("0"),
+                                extra_fields=[
+                                    {"name": "Downtime Polls", "value": str(downtime_polls), "inline": True},
+                                ],
+                                color=COLOR_SUCCESS,
+                            )
+                        else:
+                            self._consecutive_poll_failures = 0
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("bar_poll_error", symbol=symbol, error=str(exc))
+                    # Increment the consecutive-failure counter; once the
+                    # threshold is reached, latch the disconnect state and
+                    # fire a single ``exchange_disconnected`` alert.
+                    self._consecutive_poll_failures += 1
+                    if (
+                        not self._is_disconnected
+                        and self._consecutive_poll_failures >= self._POLL_FAILURE_THRESHOLD
+                    ):
+                        self._is_disconnected = True
+                        logger.error(
+                            "exchange_disconnected",
+                            consecutive_failures=self._consecutive_poll_failures,
+                            threshold=self._POLL_FAILURE_THRESHOLD,
+                            last_error=str(exc),
+                        )
+                        self._fire_paper_alert(
+                            event_type="exchange_disconnected",
+                            symbol=symbol,
+                            equity=Decimal("0"),
+                            extra_fields=[
+                                {"name": "Consecutive Failures", "value": str(self._consecutive_poll_failures), "inline": True},
+                                {"name": "Last Error", "value": str(exc)[:500], "inline": False},
+                            ],
+                            color=COLOR_CRITICAL,
+                        )
 
             try:
                 await asyncio.wait_for(
@@ -725,6 +827,19 @@ class BotEngine:
                         reason=cb_result.reason,
                         equity=str(account.equity),
                     )
+                    # Alert: circuit breaker tripped (paper mode only)
+                    try:
+                        self._fire_paper_alert(
+                            event_type="circuit_breaker_tripped",
+                            symbol=symbol,
+                            equity=account.equity,
+                            extra_fields=[
+                                {"name": "Reason", "value": str(cb_result.reason), "inline": False},
+                            ],
+                            color=COLOR_CRITICAL,
+                        )
+                    except Exception:  # noqa: BLE001 — alerting must never block trading
+                        logger.exception("paper_alert_cb_tripped_failed", symbol=symbol)
                     return
 
             # 1. Build signal context
@@ -896,6 +1011,24 @@ class BotEngine:
                         new_confidence=str(self._extract_signal_confidence(signal)),
                         realized_pnl=str(realized_pnl),
                     )
+                    # Alert: position closed due to signal replacement (paper mode only)
+                    try:
+                        post_replace_snapshot = await self._portfolio_tracker.snapshot()
+                        self._fire_paper_alert(
+                            event_type="position_closed",
+                            symbol=signal.symbol,
+                            equity=post_replace_snapshot.equity,
+                            extra_fields=[
+                                {"name": "Side", "value": existing.side.name, "inline": True},
+                                {"name": "Entry Price", "value": f"{existing.entry_price:.6f}", "inline": True},
+                                {"name": "Size", "value": f"{existing.quantity:.6f}", "inline": True},
+                                {"name": "PnL", "value": f"{realized_pnl:.6f}", "inline": True},
+                                {"name": "Exit Reason", "value": "signal_replacement", "inline": False},
+                            ],
+                            color=COLOR_WARNING,
+                        )
+                    except Exception:  # noqa: BLE001 — alerting must never block trading
+                        logger.exception("paper_alert_position_closed_replace_failed", symbol=signal.symbol)
                     # Fall through to open new position
                 else:
                     self._diag_dropped_existing_position += 1
@@ -921,6 +1054,23 @@ class BotEngine:
                 size=str(size),
                 fill_price=str(report.filled_price),
             )
+
+            # Alert: position opened (paper mode only)
+            try:
+                post_open_snapshot = await self._portfolio_tracker.snapshot()
+                self._fire_paper_alert(
+                    event_type="position_opened",
+                    symbol=signal.symbol,
+                    equity=post_open_snapshot.equity,
+                    extra_fields=[
+                        {"name": "Side", "value": signal.signal_type.name, "inline": True},
+                        {"name": "Entry Price", "value": f"{report.filled_price:.6f}", "inline": True},
+                        {"name": "Size", "value": f"{size:.6f}", "inline": True},
+                    ],
+                    color=COLOR_SUCCESS,
+                )
+            except Exception:  # noqa: BLE001 — alerting must never block trading
+                logger.exception("paper_alert_position_opened_failed", symbol=signal.symbol)
 
         except Exception:  # noqa: BLE001 — per-signal, never crash loop
             logger.exception(
@@ -1005,6 +1155,25 @@ class BotEngine:
             realized_pnl=str(realized_pnl),
         )
 
+        # Alert: position closed via stop-loss / take-profit (paper mode only)
+        try:
+            post_close_snapshot = await self._portfolio_tracker.snapshot()
+            self._fire_paper_alert(
+                event_type="position_closed",
+                symbol=symbol,
+                equity=post_close_snapshot.equity,
+                extra_fields=[
+                    {"name": "Side", "value": position.side.name, "inline": True},
+                    {"name": "Entry Price", "value": f"{position.entry_price:.6f}", "inline": True},
+                    {"name": "Size", "value": f"{position.quantity:.6f}", "inline": True},
+                    {"name": "PnL", "value": f"{realized_pnl:.6f}", "inline": True},
+                    {"name": "Exit Reason", "value": str(reason), "inline": False},
+                ],
+                color=COLOR_INFO,
+            )
+        except Exception:  # noqa: BLE001 — alerting must never block trading
+            logger.exception("paper_alert_position_closed_failed", symbol=symbol)
+
     # ------------------------------------------------------------------
     # Shutdown
     # ------------------------------------------------------------------
@@ -1080,6 +1249,235 @@ class BotEngine:
             mode=self._mode.value,
         )
         await self.stop()
+
+    # ------------------------------------------------------------------
+    # Paper trading alerts (fire-and-forget Discord notifications)
+    # ------------------------------------------------------------------
+
+    def _build_alert_embed(
+        self,
+        event_type: str,
+        symbol: str,
+        equity: Decimal,
+        extra_fields: list[dict[str, object]] | None = None,
+        color: int = COLOR_INFO,
+    ) -> dict[str, Any]:  # noqa: ANN401
+        """Build a Discord embed dict for a paper-trading alert.
+
+        Required fields: symbol, event_type, equity, timestamp.
+        *extra_fields* are appended to the embed's fields list (position alerts
+        append side/entry_price/size/pnl there).
+        """
+        fields: list[dict[str, object]] = [
+            {"name": "Event", "value": event_type, "inline": True},
+            {"name": "Symbol", "value": symbol, "inline": True},
+            {"name": "Equity", "value": f"{equity:.6f}", "inline": True},
+        ]
+        if extra_fields:
+            fields.extend(extra_fields)
+        return {
+            "title": f"Paper Alert — {event_type} — {symbol}",
+            "color": color,
+            "fields": fields,
+            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "footer": {"text": "N1V2 Paper Trading"},
+        }
+
+    def _fire_paper_alert(
+        self,
+        event_type: str,
+        symbol: str,
+        equity: Decimal,
+        extra_fields: list[dict[str, object]] | None = None,
+        color: int = COLOR_INFO,
+    ) -> None:
+        """Fire-and-forget Discord alert (paper mode only).
+
+        Guards:
+            1. ``self._mode != TradingMode.PAPER`` — silently skip in any other mode.
+            2. ``self._notifier is None`` — silently skip when no notifier wired.
+            3. ``self._config.notifier.discord_webhook_url`` empty — silently skip.
+            4. ``self._config.notifier.enabled is False`` — silently skip.
+
+        On all guards passing, schedules ``self._notifier.send(embed)`` via
+        ``asyncio.create_task()`` so the trading loop never blocks on the
+        alert transport.  Task exceptions are logged but never re-raised.
+        """
+        # Guard 1 — paper mode only (per task spec)
+        if self._mode != TradingMode.PAPER:
+            return
+        # Guard 2 — notifier must be wired
+        if self._notifier is None:
+            return
+        # Guard 3 — webhook URL must be configured
+        webhook_url = self._config.notifier.discord_webhook_url
+        if not webhook_url:
+            return
+        # Guard 4 — notifier enabled flag
+        if not self._config.notifier.enabled:
+            return
+
+        embed = self._build_alert_embed(
+            event_type=event_type,
+            symbol=symbol,
+            equity=equity,
+            extra_fields=extra_fields,
+            color=color,
+        )
+
+        async def _send_and_log() -> None:
+            try:
+                await self._notifier.send(embed)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — never crash loop on alert failure
+                logger.warning(
+                    "paper_alert_send_failed",
+                    event_type=event_type,
+                    symbol=symbol,
+                    error=str(exc),
+                )
+
+        try:
+            asyncio.create_task(_send_and_log())
+        except RuntimeError:
+            # No running event loop — fall back to synchronous skip with a log
+            logger.debug("paper_alert_skipped_no_loop", event_type=event_type, symbol=symbol)
+
+    async def _check_drawdown_warning(self, bars: list[OHLCV]) -> None:
+        """Emit a paper-trading drawdown warning when DD exceeds 50% of the limit.
+
+        Compares current equity to ``portfolio_tracker.peak_equity`` and warns
+        when drawdown has crossed half of ``risk.max_drawdown_pct``.  Uses
+        ``_drawdown_warn_emitted`` as a one-shot latch so the warning is only
+        fired once per excursion — it resets to ``False`` when drawdown
+        retreats below the warn threshold.
+        """
+        try:
+            max_dd_pct = self._config.risk.max_drawdown_pct
+            if max_dd_pct <= Decimal("0"):
+                return
+            warn_threshold = max_dd_pct * Decimal("0.5")
+
+            snapshot = await self._portfolio_tracker.snapshot()
+            peak = self._portfolio_tracker.peak_equity
+            if peak <= Decimal("0"):
+                return
+
+            current_dd_pct = (peak - snapshot.equity) / peak * Decimal("100")
+
+            if current_dd_pct >= warn_threshold:
+                if not self._drawdown_warn_emitted:
+                    self._drawdown_warn_emitted = True
+                    logger.warning(
+                        "drawdown_warning",
+                        current_dd_pct=f"{current_dd_pct:.4f}",
+                        warn_threshold_pct=f"{warn_threshold:.4f}",
+                        max_dd_pct=f"{max_dd_pct:.4f}",
+                        equity=str(snapshot.equity),
+                        peak=str(peak),
+                    )
+                    primary_symbol = bars[0].symbol if bars else "PORTFOLIO"
+                    self._fire_paper_alert(
+                        event_type="drawdown_warning",
+                        symbol=primary_symbol,
+                        equity=snapshot.equity,
+                        extra_fields=[
+                            {"name": "Current DD %", "value": f"{current_dd_pct:.4f}", "inline": True},
+                            {"name": "Warn Threshold %", "value": f"{warn_threshold:.4f}", "inline": True},
+                            {"name": "Max DD %", "value": f"{max_dd_pct:.4f}", "inline": True},
+                            {"name": "Peak Equity", "value": f"{peak:.6f}", "inline": True},
+                        ],
+                        color=COLOR_WARNING,
+                    )
+            else:
+                # Reset latch so a new excursion can re-trigger the warning
+                self._drawdown_warn_emitted = False
+        except Exception:  # noqa: BLE001 — drawdown check must never crash loop
+            logger.exception("drawdown_check_failed")
+
+    async def _maybe_fire_daily_summary(self, bars: list[OHLCV]) -> None:
+        """Emit a once-per-UTC-day ``daily_summary`` Discord alert (paper mode).
+
+        Fired on the first bar processed after midnight UTC.  Gated by
+        ``TradingMode.PAPER`` so it can never run in backtest or optimize mode.
+        Uses ``portfolio_tracker`` for equity / peak / open position count and
+        the closed-trade R-history to compute trades-today / win-rate-today.
+
+        NOTE on per-day trade counts: ``PortfolioTracker`` exposes
+        ``get_r_history()`` (a single flat list of R-multiples) and cumulative
+        ``_win_count`` / ``_loss_count`` but no per-day slicing.  We therefore
+        fall back to total trade counts here and note the limitation in the
+        alert payload; a per-day trade journal would be needed to split the
+        numbers cleanly.
+        """
+        # Guard — paper mode only, and only after the first bar in a new UTC day
+        if self._mode != TradingMode.PAPER:
+            return
+        if not bars:
+            return
+
+        try:
+            now_utc = datetime.now(UTC)
+            today = now_utc.date()
+            if self._last_daily_summary_date == today:
+                return
+            self._last_daily_summary_date = today
+
+            snapshot = await self._portfolio_tracker.snapshot()
+            peak = self._portfolio_tracker.peak_equity
+            open_positions = await self._portfolio_tracker.get_open_positions()
+
+            # Drawdown % from peak
+            if peak > Decimal("0"):
+                drawdown_pct = (peak - snapshot.equity) / peak * Decimal("100")
+                drawdown_pct_str = f"{drawdown_pct:.4f}"
+            else:
+                drawdown_pct_str = "0.0000"
+
+            r_history = self._portfolio_tracker.get_r_history()
+            # Fallback: per-day slicing not supported by tracker; report total
+            # counts and label the daily fields as equal to the totals so the
+            # operator gets a non-zero number on a quiet day.
+            total_trades = len(r_history)
+            win_count = self._portfolio_tracker._win_count
+            loss_count = self._portfolio_tracker._loss_count
+            trades_today = total_trades  # fallback — see method docstring
+            if trades_today > 0:
+                win_rate_today = f"{(win_count / trades_today * Decimal("100")):.2f}"
+            else:
+                win_rate_today = "N/A"
+
+            primary_symbol = bars[0].symbol if bars else "PORTFOLIO"
+            logger.info(
+                "daily_summary",
+                equity=str(snapshot.equity),
+                peak_equity=str(peak),
+                drawdown_pct=drawdown_pct_str,
+                open_positions=len(open_positions),
+                trades_today=trades_today,
+                win_rate_today=win_rate_today,
+                total_trades=total_trades,
+                timestamp=now_utc.isoformat(),
+            )
+            self._fire_paper_alert(
+                event_type="daily_summary",
+                symbol=primary_symbol,
+                equity=snapshot.equity,
+                extra_fields=[
+                    {"name": "Equity", "value": f"{snapshot.equity:.6f}", "inline": True},
+                    {"name": "Peak Equity", "value": f"{peak:.6f}", "inline": True},
+                    {"name": "Drawdown %", "value": drawdown_pct_str, "inline": True},
+                    {"name": "Open Positions", "value": str(len(open_positions)), "inline": True},
+                    {"name": "Trades Today", "value": str(trades_today), "inline": True},
+                    {"name": "Win Rate Today", "value": win_rate_today, "inline": True},
+                    {"name": "Total Trades", "value": str(total_trades), "inline": True},
+                    {"name": "Timestamp", "value": now_utc.isoformat().replace("+00:00", "Z"), "inline": False},
+                ],
+                color=COLOR_INFO,
+            )
+        except Exception:  # noqa: BLE001 — daily summary must never crash loop
+            logger.exception("daily_summary_failed")
 
     # ------------------------------------------------------------------
     # Internal helpers

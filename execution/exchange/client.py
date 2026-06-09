@@ -127,6 +127,13 @@ class _CcxtClientMixin:
                 f"Network error on {method}: {exc}",
                 retryable=True,
             ) from exc
+        except ccxt.RateLimitError as exc:
+            # ccxt.RateLimitError is a subclass of ccxt.ExchangeError —
+            # must be caught BEFORE the generic ExchangeError branch.
+            raise ExecutionError(
+                f"Rate limit exceeded on {method}: {exc}",
+                retryable=True,
+            ) from exc
         except ccxt.ExchangeError as exc:
             raise ExecutionError(
                 f"Exchange error on {method}: {exc}",
