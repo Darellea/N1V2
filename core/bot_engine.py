@@ -208,6 +208,10 @@ class BotEngine:
         # Daily summary — tracks the last UTC date a ``daily_summary`` alert was
         # emitted so it fires at most once per calendar day (paper mode only).
         self._last_daily_summary_date: date | None = None
+        # C-02 — per-day win/loss tracker for the daily summary alert.
+        # Each closed position appends ``True`` (R-multiple > 0) or ``False``;
+        # the list is reset at midnight UTC in ``_maybe_fire_daily_summary``.
+        self._today_trades: list[bool] = []
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -681,10 +685,37 @@ class BotEngine:
         interval = float(self._config.execution.ws_poll_interval_seconds)
         timeframe = self._config.trading.timeframe
 
+        # C-07 — retry on transient exchange errors before counting a failure
+        _RETRY_DELAYS_SECONDS: list[float] = [1.0, 2.0, 4.0]
+
         while not self._shutdown_event.is_set():
             for symbol in self._config.trading.symbols:
+                raw_bars: list[dict[str, Any]] | None = None
+                for attempt, delay in enumerate([0.0, *_RETRY_DELAYS_SECONDS], start=0):
+                    if delay > 0.0:
+                        logger.warning(
+                            "bar_poll_retry",
+                            symbol=symbol,
+                            attempt=attempt,
+                            delay_seconds=delay,
+                            error=last_exc_str,
+                        )
+                        await asyncio.sleep(delay)
+                    try:
+                        raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 100)
+                        last_exc_str = ""
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except ExecutionError as exc:
+                        if not exc.retryable or attempt >= len(_RETRY_DELAYS_SECONDS):
+                            raise
+                        last_exc_str = str(exc)
+                        continue
+                if raw_bars is None:
+                    # All retries exhausted — outer except below will count the failure
+                    raise RuntimeError(f"fetch_ohlcv exhausted retries for {symbol}")
                 try:
-                    raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 100)
                     if not raw_bars:
                         continue
 
@@ -1147,6 +1178,10 @@ class BotEngine:
             fee=close_fee,
         )
 
+        # C-02 — record today's win/loss (paper mode only) for the daily summary
+        if self._mode == TradingMode.PAPER:
+            self._today_trades.append(realized_pnl > Decimal("0"))
+
         logger.info(
             "backtest_position_closed",
             symbol=symbol,
@@ -1402,27 +1437,30 @@ class BotEngine:
         Fired on the first bar processed after midnight UTC.  Gated by
         ``TradingMode.PAPER`` so it can never run in backtest or optimize mode.
         Uses ``portfolio_tracker`` for equity / peak / open position count and
-        the closed-trade R-history to compute trades-today / win-rate-today.
-
-        NOTE on per-day trade counts: ``PortfolioTracker`` exposes
-        ``get_r_history()`` (a single flat list of R-multiples) and cumulative
-        ``_win_count`` / ``_loss_count`` but no per-day slicing.  We therefore
-        fall back to total trade counts here and note the limitation in the
-        alert payload; a per-day trade journal would be needed to split the
-        numbers cleanly.
+        ``self._today_trades`` (per-day win/loss list populated by
+        ``_evaluate_exits``) to compute trades-today / win-rate-today.
         """
+        # C-03 — set the date gate *immediately* as the first line of the
+        # method so that even if any later step (snapshot fetch, Discord call)
+        # raises, the date is marked and we don't retry the summary every bar.
+        today = datetime.now(UTC).date()
+        self._last_daily_summary_date = today
+
         # Guard — paper mode only, and only after the first bar in a new UTC day
         if self._mode != TradingMode.PAPER:
             return
         if not bars:
             return
+        if self._last_daily_summary_date != today:
+            # Defensive: should never trigger because we just set it above,
+            # but keeps the semantic gate explicit if the set is ever moved.
+            return
 
         try:
+            # C-02 — reset the per-day win/loss list for the new day before
+            # reading its length, so the summary reports TODAY's count.
+            self._today_trades = []
             now_utc = datetime.now(UTC)
-            today = now_utc.date()
-            if self._last_daily_summary_date == today:
-                return
-            self._last_daily_summary_date = today
 
             snapshot = await self._portfolio_tracker.snapshot()
             peak = self._portfolio_tracker.peak_equity
@@ -1436,15 +1474,11 @@ class BotEngine:
                 drawdown_pct_str = "0.0000"
 
             r_history = self._portfolio_tracker.get_r_history()
-            # Fallback: per-day slicing not supported by tracker; report total
-            # counts and label the daily fields as equal to the totals so the
-            # operator gets a non-zero number on a quiet day.
             total_trades = len(r_history)
-            win_count = self._portfolio_tracker._win_count
-            loss_count = self._portfolio_tracker._loss_count
-            trades_today = total_trades  # fallback — see method docstring
+            trades_today = len(self._today_trades)
+            wins_today = sum(self._today_trades)
             if trades_today > 0:
-                win_rate_today = f"{(win_count / trades_today * Decimal("100")):.2f}"
+                win_rate_today = f"{(Decimal(wins_today) / Decimal(trades_today) * Decimal("100")):.2f}"
             else:
                 win_rate_today = "N/A"
 

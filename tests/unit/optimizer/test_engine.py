@@ -206,11 +206,11 @@ class TestToDecimal:
 
 
 class TestSerializeParams:
-    def test_decimal_values_serialized_to_str(self) -> None:
+    def test_decimal_values_preserved(self) -> None:
         params = {"p": Decimal("1.5"), "q": Decimal("0.01")}
         result = _serialize_params(params)
-        assert result == {"p": "1.5", "q": "0.01"}
-        assert all(isinstance(v, str) for v in result.values())
+        assert result == {"p": Decimal("1.5"), "q": Decimal("0.01")}
+        assert all(isinstance(v, Decimal) for v in result.values())
 
     def test_string_values_passthrough(self) -> None:
         params = {"strategy": "ema"}
@@ -220,7 +220,7 @@ class TestSerializeParams:
     def test_mixed_values(self) -> None:
         params = {"risk.risk_per_trade_pct": Decimal("0.02"), "strategy.impl": "ema"}
         result = _serialize_params(params)
-        assert result["risk.risk_per_trade_pct"] == "0.02"
+        assert result["risk.risk_per_trade_pct"] == Decimal("0.02")
         assert result["strategy.impl"] == "ema"
 
     def test_empty_dict(self) -> None:
