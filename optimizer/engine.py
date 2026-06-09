@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import random
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,7 +19,7 @@ from infrastructure.exceptions import BacktestError, OptimizerError
 from optimizer.search import SearchSpace
 
 _MIN_TRADES: int = 25
-_MAX_DRAWDOWN_PCT: Decimal = Decimal("60")
+_MAX_DRAWDOWN_PCT: Decimal = Decimal("15")
 _MIN_WIN_RATE: Decimal = Decimal("0.35")
 
 logger = structlog.get_logger(__name__)
@@ -81,115 +82,179 @@ class OptimizerEngine:
         best_report: BacktestReport | None = None
         interrupted = False
 
-        for idx, params in enumerate(sampled):
+        if self._config.optimizer.max_parallel_trials > 1:
+            # --- Parallel execution path ---
+            config_dict = self._config.model_dump()
+            total_planned = len(sampled)
+
             try:
-                trial_config = _apply_params(self._config, params)
+                with concurrent.futures.ProcessPoolExecutor(
+                    max_workers=self._config.optimizer.max_parallel_trials,
+                ) as executor:
+                    future_to_idx: dict[
+                        concurrent.futures.Future[TrialResult | None], int
+                    ] = {}
+                    for idx, params in enumerate(sampled):
+                        args = (
+                            config_dict,
+                            _serialize_params(params),
+                            start.isoformat(),
+                            end.isoformat(),
+                            target_metric,
+                            _MIN_TRADES,
+                            float(_MAX_DRAWDOWN_PCT),
+                            float(_MIN_WIN_RATE),
+                        )
+                        future = executor.submit(_run_trial_worker, args)
+                        future_to_idx[future] = idx
 
-                # Inject date range into trial config for BotEngine._backtest_loop()
-                trial_config = trial_config.model_copy(update={
-                    "backtest": trial_config.backtest.model_copy(update={
-                        "start_date": start,
-                        "end_date": end,
+                    for future in concurrent.futures.as_completed(future_to_idx):
+                        idx = future_to_idx[future]
+                        try:
+                            result = future.result()
+                        except Exception:
+                            logger.warning(
+                                "optimizer_trial_future_failed",
+                                trial_number=idx + 1,
+                            )
+                            continue
+
+                        if result is not None:
+                            logger.info(
+                                "optimizer_trial_complete",
+                                trial_number=idx + 1,
+                                params=_serialize_params(result.params),
+                                metric_value=str(result.metric_value),
+                            )
+                            trials.append(result)
+                            if result.metric_value > best_metric_value:
+                                best_metric_value = result.metric_value
+                                best_params = dict(result.params)
+                                best_report = result.report
+                        else:
+                            logger.debug(
+                                "optimizer_trial_filtered_or_failed",
+                                trial_number=idx + 1,
+                            )
+            except KeyboardInterrupt:
+                logger.warning(
+                    "optimizer_interrupted",
+                    completed_trials=len(trials),
+                    total_planned=total_planned,
+                )
+                interrupted = True
+
+        else:
+            # --- Sequential execution path (original) ---
+            for idx, params in enumerate(sampled):
+                try:
+                    trial_config = _apply_params(self._config, params)
+
+                    # Inject date range into trial config for BotEngine._backtest_loop()
+                    trial_config = trial_config.model_copy(update={
+                        "backtest": trial_config.backtest.model_copy(update={
+                            "start_date": start,
+                            "end_date": end,
+                        })
                     })
-                })
 
-                # Create fresh BotEngine per trial —
-                # prevents cross-trial state contamination (Bug 2 fix).
-                try:
-                    bot_engine = await self._factory.create(
-                        TradingMode.BACKTEST, trial_config,
-                    )
-                except Exception:
-                    logger.warning(
-                        "optimizer_trial_factory_failed",
-                        trial_number=idx + 1,
-                        params=_serialize_params(params),
-                    )
-                    continue
-
-                try:
-                    await bot_engine.start()
-                    report = bot_engine.last_report
-                    if report is None:
+                    # Create fresh BotEngine per trial —
+                    # prevents cross-trial state contamination (Bug 2 fix).
+                    try:
+                        bot_engine = await self._factory.create(
+                            TradingMode.BACKTEST, trial_config,
+                        )
+                    except Exception:
                         logger.warning(
-                            "optimizer_trial_no_report",
+                            "optimizer_trial_factory_failed",
                             trial_number=idx + 1,
                             params=_serialize_params(params),
                         )
                         continue
-                except BacktestError:
-                    logger.warning(
-                        "optimizer_trial_failed",
+
+                    try:
+                        await bot_engine.start()
+                        report = bot_engine.last_report
+                        if report is None:
+                            logger.warning(
+                                "optimizer_trial_no_report",
+                                trial_number=idx + 1,
+                                params=_serialize_params(params),
+                            )
+                            continue
+                    except BacktestError:
+                        logger.warning(
+                            "optimizer_trial_failed",
+                            trial_number=idx + 1,
+                            params=_serialize_params(params),
+                        )
+                        continue
+
+                    metric_raw = getattr(report, target_metric, None)
+                    if metric_raw is None:
+                        logger.warning(
+                            "optimizer_trial_missing_metric",
+                            trial_number=idx + 1,
+                            target_metric=target_metric,
+                        )
+                        continue
+
+                    metric_value = _to_decimal(metric_raw)
+
+                    # Constraint filtering — discard invalid trials (Fix 3)
+                    if report.total_trades < _MIN_TRADES:
+                        logger.debug(
+                            "optimizer_trial_filtered",
+                            reason="insufficient_trades",
+                            total_trades=report.total_trades,
+                            trial_number=idx + 1,
+                        )
+                        continue
+                    if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
+                        logger.debug(
+                            "optimizer_trial_filtered",
+                            reason="excessive_drawdown",
+                            max_drawdown_pct=str(report.max_drawdown_pct),
+                            limit=str(_MAX_DRAWDOWN_PCT),
+                            trial_number=idx + 1,
+                        )
+                        continue
+                    if report.win_rate < _MIN_WIN_RATE:
+                        logger.debug(
+                            "optimizer_trial_filtered",
+                            reason="low_win_rate",
+                            win_rate=str(report.win_rate),
+                            trial_number=idx + 1,
+                        )
+                        continue
+
+                    logger.info(
+                        "optimizer_trial_complete",
                         trial_number=idx + 1,
                         params=_serialize_params(params),
+                        metric_value=str(metric_value),
                     )
-                    continue
 
-                metric_raw = getattr(report, target_metric, None)
-                if metric_raw is None:
+                    trial = TrialResult(
+                        params=dict(params),
+                        metric_value=metric_value,
+                        report=report,
+                    )
+                    trials.append(trial)
+
+                    if metric_value > best_metric_value:
+                        best_metric_value = metric_value
+                        best_params = dict(params)
+                        best_report = report
+
+                except (KeyboardInterrupt, asyncio.CancelledError):
                     logger.warning(
-                        "optimizer_trial_missing_metric",
-                        trial_number=idx + 1,
-                        target_metric=target_metric,
+                        "optimizer_interrupted",
+                        completed_trials=len(trials),
+                        total_planned=len(sampled),
                     )
-                    continue
-
-                metric_value = _to_decimal(metric_raw)
-
-                # Constraint filtering — discard invalid trials (Fix 3)
-                if report.total_trades < _MIN_TRADES:
-                    logger.debug(
-                        "optimizer_trial_filtered",
-                        reason="insufficient_trades",
-                        total_trades=report.total_trades,
-                        trial_number=idx + 1,
-                    )
-                    continue
-                if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
-                    logger.debug(
-                        "optimizer_trial_filtered",
-                        reason="excessive_drawdown",
-                        max_drawdown_pct=str(report.max_drawdown_pct),
-                        limit=str(_MAX_DRAWDOWN_PCT),
-                        trial_number=idx + 1,
-                    )
-                    continue
-                if report.win_rate < _MIN_WIN_RATE:
-                    logger.debug(
-                        "optimizer_trial_filtered",
-                        reason="low_win_rate",
-                        win_rate=str(report.win_rate),
-                        trial_number=idx + 1,
-                    )
-                    continue
-
-                logger.info(
-                    "optimizer_trial_complete",
-                    trial_number=idx + 1,
-                    params=_serialize_params(params),
-                    metric_value=str(metric_value),
-                )
-
-                trial = TrialResult(
-                    params=dict(params),
-                    metric_value=metric_value,
-                    report=report,
-                )
-                trials.append(trial)
-
-                if metric_value > best_metric_value:
-                    best_metric_value = metric_value
-                    best_params = dict(params)
-                    best_report = report
-
-            except (KeyboardInterrupt, asyncio.CancelledError):
-                logger.warning(
-                    "optimizer_interrupted",
-                    completed_trials=len(trials),
-                    total_planned=len(sampled),
-                )
-                interrupted = True
-                break
+                    interrupted = True
+                    break
 
         if best_report is None:
             if interrupted:
@@ -244,5 +309,87 @@ def _to_decimal(value: object) -> Decimal:
     return Decimal(str(value))
 
 
-def _serialize_params(params: dict[str, Decimal | str]) -> dict[str, str]:
-    return {k: str(v) if isinstance(v, Decimal) else v for k, v in params.items()}
+def _serialize_params(params: dict[str, Decimal | str]) -> dict[str, Decimal | str]:
+    return dict(params)
+
+
+# ---------------------------------------------------------------------------
+# Parallel trial execution helpers (module-level for ProcessPoolExecutor pickling)
+# ---------------------------------------------------------------------------
+
+
+async def _run_trial_async(trial_config: N1V2Config) -> BacktestReport | None:
+    """Execute one backtest trial inside a worker process event loop."""
+    factory = BotFactory()
+    bot_engine = await factory.create(TradingMode.BACKTEST, trial_config)
+    await bot_engine.start()
+    return bot_engine.last_report
+
+
+def _run_trial_worker(args: tuple) -> TrialResult | None:
+    """Module-level worker function for :class:`~concurrent.futures.ProcessPoolExecutor`.
+
+    All arguments must be picklable.  ``N1V2Config`` is serialised as a dict
+    via ``model_dump(mode="json")`` and reconstructed inside the worker.
+    """
+    (
+        config_dict,
+        params_str,
+        start_iso,
+        end_iso,
+        target_metric,
+        min_trades,
+        max_drawdown_pct,
+        min_win_rate,
+    ) = args
+
+    _wlogger = structlog.get_logger("optimizer.worker")
+
+    try:
+        config = N1V2Config.model_validate(config_dict)
+        params: dict[str, str | Decimal] = dict(params_str)
+
+        trial_config = _apply_params(config, params)
+
+        # Inject date range
+        start = datetime.fromisoformat(start_iso)
+        end = datetime.fromisoformat(end_iso)
+        trial_config = trial_config.model_copy(update={
+            "backtest": trial_config.backtest.model_copy(update={
+                "start_date": start,
+                "end_date": end,
+            })
+        })
+
+        # Run the full async chain in a fresh event loop
+        report = asyncio.run(_run_trial_async(trial_config))
+
+        if report is None:
+            return None
+
+        # Extract metric
+        metric_raw = getattr(report, target_metric, None)
+        if metric_raw is None:
+            return None
+
+        metric_value = _to_decimal(metric_raw)
+
+        # Constraint filtering (mirrors sequential path thresholds)
+        if report.total_trades < min_trades:
+            return None
+        if Decimal(str(report.max_drawdown_pct)) > Decimal(str(max_drawdown_pct)):
+            return None
+        if Decimal(str(report.win_rate)) < Decimal(str(min_win_rate)):
+            return None
+
+        return TrialResult(
+            params=dict(params),
+            metric_value=metric_value,
+            report=report,
+        )
+    except Exception as exc:
+        _wlogger.error(
+            "optimizer_worker_exception",
+            error=str(exc),
+        )
+        return None

@@ -152,6 +152,7 @@ DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 50
 DEFAULT_OPTIMIZER_RANDOM_SEED: int = 42
 DEFAULT_OPTIMIZER_TARGET_METRIC: str = "sharpe_ratio"
 DEFAULT_OPTIMIZER_SEARCH_STRATEGY: str = "random"
+DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS: int = 1
 
 # ---------------------------------------------------------------------------
 # Core

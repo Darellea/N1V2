@@ -72,6 +72,7 @@ from infrastructure.config.defaults import (
     DEFAULT_OPTIMIZER_ENABLED,
     DEFAULT_OPTIMIZER_MAX_ITERATIONS,
     DEFAULT_OPTIMIZER_RANDOM_SEED,
+    DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS,
     DEFAULT_OPTIMIZER_SEARCH_STRATEGY,
     DEFAULT_OPTIMIZER_TARGET_METRIC,
     DEFAULT_PORTFOLIO_INITIAL_CASH,
@@ -292,6 +293,11 @@ class OptimizerConfig(BaseModel):
     random_seed: int = DEFAULT_OPTIMIZER_RANDOM_SEED
     target_metric: str = DEFAULT_OPTIMIZER_TARGET_METRIC
     search_strategy: str = DEFAULT_OPTIMIZER_SEARCH_STRATEGY
+    max_parallel_trials: int = Field(
+        default=DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS,
+        ge=1,
+        le=16,
+    )
 
 
 class EMACrossConfig(BaseModel):
