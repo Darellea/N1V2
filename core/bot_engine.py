@@ -23,6 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import ccxt  # type: ignore[import-untyped]
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
@@ -179,6 +180,9 @@ class BotEngine:
         # drawdown excursion.  Reset to False when drawdown falls back below
         # the warn threshold so a new warning can fire on the next excursion.
         self._drawdown_warn_emitted: bool = False
+        self._public_bar_client: Any | None = None
+        self._warmup_complete: bool = False
+        self._last_processed_bar_ts: dict[str, datetime] = {}
 
         self._shutdown_event = asyncio.Event()
         self._running = False
@@ -403,6 +407,10 @@ class BotEngine:
         In PAPER mode, persists portfolio state to disk after each bar so that
         open positions survive a process restart.
         """
+        # Initialize public bar-fetching client if not already set
+        if self._public_bar_client is None:
+            self._public_bar_client = ccxt.binance({"enableRateLimit": True})
+
         # Restore persisted state on startup (paper mode only)
         await self._load_paper_state()
 
@@ -421,6 +429,14 @@ class BotEngine:
                     timeout=1.0,
                 )
                 if bars:
+                    # Minimum bar count guard (paper mode only) — skip processing
+                    # until the buffer has enough bars for indicator warmup.
+                    if self._mode == TradingMode.PAPER and len(bars) < BACKTEST_WARMUP_BARS:
+                        logger.debug("waiting_for_warmup_bars", current=len(bars), required=BACKTEST_WARMUP_BARS)
+                        continue
+                    if self._mode == TradingMode.PAPER and not self._warmup_complete:
+                        logger.info("warmup_complete", bars=len(bars))
+                        self._warmup_complete = True
                     # 0. Update fill simulator with current bars (ATR-based slippage)
                     if hasattr(self._executor, "set_bars"):
                         self._executor.set_bars(bars)  # type: ignore[union-attr]
@@ -430,13 +446,26 @@ class BotEngine:
                     # 2. Mark-to-market all open positions
                     prices = {bar.symbol: bar.close for bar in bars}
                     await self._portfolio_tracker.update_prices(prices)
-                    # 3. Process new signals / strategy logic
-                    await self._process_bars(bars)
-                    # 4. Persist state after each bar (paper mode only)
+                    # 3. Bar timestamp deduplication (paper mode only)
+                    #     Skip signal processing if this bar was already processed.
+                    symbol = bars[-1].symbol
+                    last_bar_ts = bars[-1].timestamp
+                    _should_process_signals = True
+                    if self._mode == TradingMode.PAPER:
+                        if last_bar_ts == self._last_processed_bar_ts.get(symbol):
+                            logger.debug("bar_already_processed", symbol=symbol, bar_ts=last_bar_ts)
+                            _should_process_signals = False
+                        else:
+                            logger.info("new_bar_detected", symbol=symbol, bar_ts=last_bar_ts, bars_in_buffer=len(bars))
+                            self._last_processed_bar_ts[symbol] = last_bar_ts
+                    # 4. Process new signals / strategy logic (skipped on duplicate bars)
+                    if _should_process_signals:
+                        await self._process_bars(bars)
+                    # 5. Persist state after each bar (paper mode only)
                     await self._save_paper_state()
-                    # 5. Drawdown warning check (paper mode only)
+                    # 6. Drawdown warning check (paper mode only)
                     await self._check_drawdown_warning(bars)
-                    # 6. Daily summary alert (paper mode only, once per UTC day)
+                    # 7. Daily summary alert (paper mode only, once per UTC day)
                     await self._maybe_fire_daily_summary(bars)
             except asyncio.TimeoutError:
                 continue
@@ -702,7 +731,11 @@ class BotEngine:
                         )
                         await asyncio.sleep(delay)
                     try:
-                        raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 100)
+                        ccxt_raw = await asyncio.to_thread(self._public_bar_client.fetch_ohlcv, symbol, timeframe, None, 200)
+                        raw_bars = [
+                            {"timestamp": c[0], "open": c[1], "high": c[2], "low": c[3], "close": c[4], "volume": c[5]}
+                            for c in ccxt_raw
+                        ]
                         last_exc_str = ""
                         break
                     except asyncio.CancelledError:
