@@ -23,6 +23,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from collections import deque, defaultdict
+
 import ccxt  # type: ignore[import-untyped]
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
@@ -623,7 +625,7 @@ class BotEngine:
         all_symbols_processed: set[str] = set()
         all_timeframes_processed: set[str] = set()
         total_bars: int = 0
-        bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
+        bar_buffers: dict[tuple[str, str], deque[OHLCV]] = defaultdict(lambda: deque(maxlen=200))
 
         for symbol in symbols:
             for timeframe in timeframes:
@@ -661,8 +663,6 @@ class BotEngine:
                     if self._shutdown_event.is_set():
                         return
 
-                    if key not in bar_buffers:
-                        bar_buffers[key] = []
                     bar_buffers[key].append(bars[i])
                     self._bar_buffers = bar_buffers
                     if len(bar_buffers[key]) <= BACKTEST_WARMUP_BARS:

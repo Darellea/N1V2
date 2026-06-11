@@ -20,6 +20,11 @@ class FeatureEngineer(FeatureEngineerProtocol):
     (no lookahead).  Bars with insufficient history are filled with ``0.0``.
     """
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._cache_key: tuple | None = None
+        self._cache_value: np.ndarray | None = None
+
     feature_names: list[str] = [
         "SMA_20", "SMA_50",
         "EMA_12", "EMA_26",
@@ -53,6 +58,11 @@ class FeatureEngineer(FeatureEngineerProtocol):
                 "FeatureEngineer.compute requires at least 2 bars",
                 retryable=False,
             )
+
+        # Single-slot rolling cache: same (last_bar_timestamp, buffer_length) = cache hit
+        cache_key = (bars[-1].timestamp, len(bars))
+        if self._cache_key == cache_key and self._cache_value is not None:
+            return self._cache_value.copy()
 
         # Convert OHLCV to float arrays
         close = np.array([float(b.close) for b in bars], dtype=np.float64)
@@ -226,4 +236,7 @@ class FeatureEngineer(FeatureEngineerProtocol):
             realized_vol[i] = np.std(log_return[i - 13 : i + 1], ddof=0)
         out[:, 20] = realized_vol
 
-        return out.astype(np.float32)
+        result = out.astype(np.float32)
+        self._cache_key = cache_key
+        self._cache_value = result
+        return result
