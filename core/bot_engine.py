@@ -98,7 +98,7 @@ BACKTEST_WARMUP_BARS: int = 50
 _POLL_FAILURE_THRESHOLD: int = 3
 
 # Paper trading state persistence
-_PAPER_STATE_DIR = Path("state")
+_PAPER_STATE_DIR = Path(__file__).parent.parent / "state"
 _PAPER_STATE_FILE = _PAPER_STATE_DIR / "paper_state.json"
 
 # ---------------------------------------------------------------------------

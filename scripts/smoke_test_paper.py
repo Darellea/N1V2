@@ -1165,6 +1165,84 @@ async def test_10_full_engine_cycle(config: Any, bars: list[OHLCV]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Test 11 — Paper report writer
+# ---------------------------------------------------------------------------
+
+async def test_11_paper_report_writer(config: Any) -> None:
+    """Test _write_paper_report() with and without closed trades.
+
+    Covers two sub-cases:
+      1. Happy path — get_r_history returns a closed trade, generates report
+      2. Skip path — get_r_history returns [], report is skipped
+    """
+    label_happy = "Test 11a Paper report — happy path"
+    label_skip = "Test 11b Paper report — skip (no trades)"
+    engine: Any = None
+    try:
+        factory = BotFactory()
+        engine = await factory.create(mode=TradingMode.PAPER, config=config)
+
+        # ---- Happy path: one closed trade ----
+        with (
+            unittest.mock.patch.object(
+                engine._portfolio_tracker,
+                "get_r_history",
+                return_value=[Decimal("2.5")],
+            ),
+            unittest.mock.patch(
+                "backtest.report.BacktestReportGenerator.generate"
+            ) as mock_generate,
+        ):
+            mock_generate.return_value = unittest.mock.AsyncMock()
+            await engine._write_paper_report()
+
+            if mock_generate.call_count == 0:
+                _record(
+                    label_happy,
+                    "FAIL",
+                    "BacktestReportGenerator.generate was not called",
+                )
+                return
+
+        _record(label_happy, "PASS")
+
+        # ---- Skip path: no closed trades ----
+        with (
+            unittest.mock.patch.object(
+                engine._portfolio_tracker,
+                "get_r_history",
+                return_value=[],
+            ),
+            unittest.mock.patch(
+                "backtest.report.BacktestReportGenerator.generate"
+            ) as mock_generate_skip,
+        ):
+            await engine._write_paper_report()
+
+            if mock_generate_skip.call_count != 0:
+                _record(
+                    label_skip,
+                    "FAIL",
+                    "generate() was called even with no trades",
+                )
+                return
+
+        _record(label_skip, "PASS")
+
+    except Exception as exc:
+        _record(label_happy, "FAIL", f"{type(exc).__name__}: {exc}")
+        # Only record skip failure if happy path didn't already record it
+        if not any(l == label_skip for l, _, _ in _TEST_RESULTS):
+            _record(label_skip, "FAIL", f"{type(exc).__name__}: {exc}")
+    finally:
+        try:
+            if engine is not None:
+                await engine.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Final summary
 # ---------------------------------------------------------------------------
 
@@ -1275,6 +1353,7 @@ async def main() -> int:
 
     await test_7_discord_alert(config)
     await test_9_circuit_breaker(config)
+    await test_11_paper_report_writer(config)
 
     return _print_summary()
 
