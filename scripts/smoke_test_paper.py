@@ -1183,47 +1183,67 @@ async def test_11_paper_report_writer(config: Any) -> None:
         engine = await factory.create(mode=TradingMode.PAPER, config=config)
 
         # ---- Happy path: one closed trade ----
-        with (
-            unittest.mock.patch.object(
-                engine._portfolio_tracker,
-                "get_r_history",
-                return_value=[Decimal("2.5")],
-            ),
-            unittest.mock.patch(
-                "backtest.report.BacktestReportGenerator.generate"
-            ) as mock_generate,
+        with unittest.mock.patch.object(
+            engine._portfolio_tracker,
+            "get_r_history",
+            return_value=[Decimal("2.5")],
         ):
-            mock_generate.return_value = unittest.mock.AsyncMock()
             await engine._write_paper_report()
 
-            if mock_generate.call_count == 0:
-                _record(
-                    label_happy,
-                    "FAIL",
-                    "BacktestReportGenerator.generate was not called",
-                )
-                return
+        # Verify a report file was written (happy path)
+        reports_dir = Path(__file__).resolve().parent.parent / "reports"
+        report_files = sorted(reports_dir.glob("paper_report_*.json"))
+        if not report_files:
+            _record(
+                label_happy,
+                "FAIL",
+                "No paper_report_*.json file was written",
+            )
+            return
+        # Read the latest report and verify required fields
+        latest_report = report_files[-1]
+        try:
+            with open(latest_report, "r", encoding="utf-8") as fh:
+                report_data = json.load(fh)
+        except (json.JSONDecodeError, OSError) as exc:
+            _record(
+                label_happy,
+                "FAIL",
+                f"Report file is not valid JSON: {exc}",
+            )
+            return
+        required_fields = [
+            "total_return_pct", "max_drawdown_pct", "sharpe_ratio",
+            "sortino_ratio", "total_trades", "win_rate", "avg_win",
+            "avg_loss", "profit_factor", "expectancy", "total_fees_paid",
+            "equity_curve", "created_at",
+        ]
+        missing = [f for f in required_fields if f not in report_data]
+        if missing:
+            _record(
+                label_happy,
+                "FAIL",
+                f"Report missing required fields: {missing}",
+            )
+            return
 
         _record(label_happy, "PASS")
 
         # ---- Skip path: no closed trades ----
-        with (
-            unittest.mock.patch.object(
-                engine._portfolio_tracker,
-                "get_r_history",
-                return_value=[],
-            ),
-            unittest.mock.patch(
-                "backtest.report.BacktestReportGenerator.generate"
-            ) as mock_generate_skip,
+        with unittest.mock.patch.object(
+            engine._portfolio_tracker,
+            "get_r_history",
+            return_value=[],
         ):
+            # Capture the report file count *before* calling the skip path
+            before = len(list(reports_dir.glob("paper_report_*.json")))
             await engine._write_paper_report()
-
-            if mock_generate_skip.call_count != 0:
+            after = len(list(reports_dir.glob("paper_report_*.json")))
+            if after > before:
                 _record(
                     label_skip,
                     "FAIL",
-                    "generate() was called even with no trades",
+                    "A report file was written even with no closed trades",
                 )
                 return
 

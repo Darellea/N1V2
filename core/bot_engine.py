@@ -417,26 +417,31 @@ class BotEngine:
             return
 
         try:
-            from backtest.report import BacktestReportGenerator
-            from backtest.simulator import BacktestResult
+            from backtest.report import BacktestReport, BacktestReportGenerator
 
             # Take a final snapshot for the equity curve
             snapshot = await self._portfolio_tracker.snapshot()
-
-            result = BacktestResult(
-                snapshots=[snapshot],
-                start=datetime.now(UTC),
-                end=datetime.now(UTC),
-                symbols=list(self._config.strategy.symbols),
-                timeframes=[tf.value for tf in self._config.strategy.timeframes],
-                total_bars=0,
-            )
+            equity_curve = [snapshot.equity]
 
             generator = BacktestReportGenerator(
                 config=self._config,
                 tracker=self._portfolio_tracker,
             )
-            report = await generator.generate(result)
+            trade_stats = generator._compute_trade_stats()
+            report = BacktestReport(
+                total_return_pct=BacktestReportGenerator._compute_total_return(equity_curve),
+                max_drawdown_pct=BacktestReportGenerator._compute_max_drawdown(equity_curve),
+                sharpe_ratio=BacktestReportGenerator._compute_sharpe(equity_curve),
+                sortino_ratio=BacktestReportGenerator._compute_sortino(equity_curve),
+                total_trades=trade_stats["total_trades"],
+                win_rate=trade_stats["win_rate"],
+                avg_win=trade_stats["avg_win_r"],
+                avg_loss=trade_stats["avg_loss_r"],
+                profit_factor=trade_stats["profit_factor"],
+                expectancy=trade_stats["expectancy"],
+                total_fees_paid=self._portfolio_tracker.get_total_fees_paid(),
+                equity_curve=equity_curve,
+            )
 
             # Serialize to reports/ directory
             reports_dir = Path(__file__).parent.parent / "reports"
