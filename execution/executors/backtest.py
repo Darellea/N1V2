@@ -148,7 +148,7 @@ class BacktestExecutor(BaseExecutor):
             signal,
             size,
             self._bars,
-            OrderType.MARKET,
+            OrderType.LIMIT,
         )
 
         side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
