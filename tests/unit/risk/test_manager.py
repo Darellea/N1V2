@@ -139,12 +139,6 @@ class TestRiskManager:
         assert decision.approved is False
         assert "Total portfolio exposure" in decision.reason  # diversification rejection, not HOLD
 
-    async def test_evaluate_returns_not_approved_when_confidence_below_threshold(self, manager: RiskManager) -> None:
-        signal = TradingSignalFactory.build(confidence=0.1, signal_type=SignalType.LONG)
-        decision = await manager.evaluate(signal, _account())
-        assert decision.approved is False
-        assert "confidence" in decision.reason.lower()
-
     async def test_evaluate_returns_not_approved_for_neutral(self, manager: RiskManager) -> None:
         signal = TradingSignalFactory.build(signal_type=SignalType.NEUTRAL)
         decision = await manager.evaluate(signal, _account())

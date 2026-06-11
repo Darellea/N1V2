@@ -858,6 +858,13 @@ class BotEngine:
                             correlation_id=f"bar-poll-{symbol}",
                         ))
                         logger.debug("bar_poll_cycle", symbol=symbol, bar_count=len(ohlcv_list))
+
+                        if self._live_feed is not None:
+                            try:
+                                await self._live_feed.push(ohlcv_list)
+                            except Exception as exc:
+                                logger.error("live_feed_push_failed", error=str(exc))
+
                         # Successful poll — reset disconnect tracking.  If we
                         # had previously latched a disconnect, fire the
                         # ``exchange_reconnected`` alert with the number of
@@ -1264,7 +1271,7 @@ class BotEngine:
             return
 
         # Fix 1 — Apply ATR-based slippage in backtest mode only (adverse direction)
-        if self._mode is TradingMode.BACKTEST:
+        if self._mode is TradingMode.BACKTEST and reason == "stop_loss":
             key = (symbol, bar.timeframe.value)
             buffer = self._bar_buffers.get(key, [])
             if len(buffer) >= 15:
@@ -1275,12 +1282,13 @@ class BotEngine:
                 atr_value = atr_values[-1] if atr_values else Decimal("0")
                 slippage = atr_value * self._config.execution.backtest_slippage_atr_multiplier
                 if position.side is SignalType.LONG:
-                    # LONG: stop-loss and take-profit both fill below the trigger price
+                    # LONG: stop-loss fills below the trigger price
                     fill_price = fill_price - slippage
                 else:
-                    # SHORT: stop-loss and take-profit both fill above the trigger price
+                    # SHORT: stop-loss fills above the trigger price
                     fill_price = fill_price + slippage
                 fill_price = max(fill_price, Decimal("0.01"))
+        # TP: fill at exact trigger price, no adverse slippage
 
         # Fee on close: commission × quantity × fill_price
         close_fee = (

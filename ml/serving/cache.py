@@ -2,6 +2,8 @@ from __future__ import annotations
 
 """Prediction cache keyed by feature hash (SHA-256) with TTL-based lazy expiry."""
 
+from collections import OrderedDict
+
 import structlog
 from datetime import datetime, timedelta, timezone
 
@@ -27,7 +29,7 @@ class PredictionCache:
             if max_size is not None
             else int(getattr(config.ml, "prediction_cache_max_size", 1000))
         )
-        self._store: dict[str, tuple[MLPrediction, datetime]] = {}
+        self._store: OrderedDict[str, tuple[MLPrediction, datetime]] = OrderedDict()
         logger.info(
             "prediction_cache_init",
             max_size=self._max_size,
@@ -35,28 +37,19 @@ class PredictionCache:
         )
 
     async def put(self, feature_hash: str, prediction: MLPrediction) -> None:
-        """Cache a prediction.
-
-        When the store exceeds ``max_size``, the oldest ~30% of entries (by
-        insertion order) are evicted in a single batch.  This avoids paying
-        the eviction cost on every single insert when processing many new
-        unique feature hashes in sequence.
-        """
-        self._store[feature_hash] = (prediction, datetime.now(timezone.utc))
-        if len(self._store) > self._max_size:
-            # Evict down to 70% capacity in one pass
-            target_size = max(1, int(self._max_size * 0.7))
-            excess = len(self._store) - target_size
-            if excess > 0:
-                keys_to_evict = list(self._store.keys())[:excess]  # oldest N keys
-                for k in keys_to_evict:
-                    del self._store[k]
-                logger.debug(
-                    "prediction_cache_evicted_batch",
-                    evicted_count=excess,
-                    cache_size=len(self._store),
-                    target_size=target_size,
-                )
+        """Cache a prediction with LRU eviction and proactive TTL sweep."""
+        now = datetime.now(timezone.utc)
+        # Proactive TTL sweep — collect expired keys, then delete
+        ttl = timedelta(seconds=self._config.ml.prediction_cache_ttl_seconds)
+        expired = [k for k, (_, ts) in self._store.items() if now - ts > ttl]
+        for k in expired:
+            del self._store[k]
+        # Insert or update and mark as most recently used
+        self._store[feature_hash] = (prediction, now)
+        self._store.move_to_end(feature_hash)
+        # LRU eviction — one item at a time, least recently used
+        while len(self._store) > self._max_size:
+            self._store.popitem(last=False)
 
     async def get(self, feature_hash: str) -> MLPrediction | None:
         """Retrieve a cached prediction.
@@ -66,6 +59,8 @@ class PredictionCache:
         entry = self._store.get(feature_hash)
         if entry is None:
             return None
+        # Promote to most recently used on access
+        self._store.move_to_end(feature_hash)
         prediction, stored_at = entry
         ttl = timedelta(seconds=self._config.ml.prediction_cache_ttl_seconds)
         if datetime.now(timezone.utc) - stored_at > ttl:

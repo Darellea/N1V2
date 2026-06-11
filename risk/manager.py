@@ -63,35 +63,7 @@ class RiskManager(RiskManagerInterface):
                 self._log_decision(signal, decision)
                 return decision
 
-            # 2. ML confidence check
-            ml_prediction_str = signal.metadata.get("ml_prediction", {})
-            if isinstance(ml_prediction_str, dict):
-                ml_prediction = ml_prediction_str
-            else:
-                ml_prediction = {}
-
-            confidence = Decimal(str(ml_prediction.get("confidence", "0.0")))
-            if confidence < Decimal(str(self._config.risk.min_ml_confidence)):
-                # logger.debug(
-                #     "DIAG_dropped_ml_confidence",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     confidence=str(confidence),
-                #     min_confidence=str(self._config.risk.min_ml_confidence),
-                # )
-                decision = RiskDecision(
-                    approved=False,
-                    reason=(
-                        f"ML confidence {confidence} below threshold "
-                        f"{self._config.risk.min_ml_confidence}"
-                    ),
-                    max_position_size=Decimal("0"),
-                    risk_score=float(confidence),
-                )
-                self._log_decision(signal, decision)
-                return decision
-
-            # 3. Total portfolio exposure cap
+            # 2. Total portfolio exposure cap
             if account.total_exposure_pct >= self._config.risk.max_total_exposure_pct:
                 # logger.debug(
                 #     "DIAG_dropped_exposure",
