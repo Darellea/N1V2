@@ -17,7 +17,7 @@ import asyncio
 import json
 import os
 import signal
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -395,6 +395,82 @@ class BotEngine:
             )
         except Exception:  # noqa: BLE001 — never crash the loop on load failure
             logger.exception("paper_state_load_failed")
+
+    # ------------------------------------------------------------------
+    # Paper trading end-of-run report
+    # ------------------------------------------------------------------
+
+    async def _write_paper_report(self) -> None:
+        """Generate and persist end-of-run paper trading report.
+
+        Only runs in PAPER mode.  Builds a ``BacktestResult`` with a single
+        snapshot (the current portfolio state) and delegates to
+        ``BacktestReportGenerator`` for metric computation.  Writes the
+        report to ``reports/paper_report_{timestamp}.json``.
+        """
+        if self._mode != TradingMode.PAPER:
+            return
+
+        r_history = self._portfolio_tracker.get_r_history()
+        if not r_history:
+            logger.warning("paper_report_skipped", reason="no_closed_trades")
+            return
+
+        try:
+            from backtest.report import BacktestReportGenerator
+            from backtest.simulator import BacktestResult
+
+            # Take a final snapshot for the equity curve
+            snapshot = await self._portfolio_tracker.snapshot()
+
+            result = BacktestResult(
+                snapshots=[snapshot],
+                start=datetime.now(UTC),
+                end=datetime.now(UTC),
+                symbols=list(self._config.strategy.symbols),
+                timeframes=[tf.value for tf in self._config.strategy.timeframes],
+                total_bars=0,
+            )
+
+            generator = BacktestReportGenerator(
+                config=self._config,
+                tracker=self._portfolio_tracker,
+            )
+            report = await generator.generate(result)
+
+            # Serialize to reports/ directory
+            reports_dir = Path(__file__).parent.parent / "reports"
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+            report_path = reports_dir / f"paper_report_{timestamp}.json"
+
+            class _PaperReportEncoder(json.JSONEncoder):
+                """JSON encoder that converts ``Decimal`` to ``str`` and
+                ``datetime`` to ISO 8601 ``str``.
+                """
+
+                def default(self, o: object) -> object:  # noqa: ANN401 — JSON-native types only
+                    if isinstance(o, Decimal):
+                        return str(o)
+                    if isinstance(o, datetime):
+                        return o.isoformat()
+                    return super().default(o)
+
+            report_data = asdict(report)
+            await asyncio.to_thread(
+                lambda: report_path.write_text(
+                    json.dumps(report_data, cls=_PaperReportEncoder, indent=2),
+                    encoding="utf-8",
+                ),
+            )
+
+            logger.info(
+                "paper_report_written",
+                path=str(report_path),
+                trades=len(r_history),
+            )
+        except Exception:  # noqa: BLE001 — never crash shutdown on report failure
+            logger.exception("paper_report_generation_failed")
 
     # ------------------------------------------------------------------
     # Trading loops
@@ -1276,6 +1352,9 @@ class BotEngine:
                 correlation_id="bot-shutdown",
             ),
         )
+
+        # Generate and persist paper trading report (PAPER mode only)
+        await self._write_paper_report()
 
         # Stop portfolio tracker
         await self._portfolio_tracker.stop()
