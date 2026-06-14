@@ -18,6 +18,7 @@ import pandas as pd
 import structlog
 
 from ml.features.engineer import FeatureEngineer
+from infrastructure.config.models import N1V2Config
 
 logger = structlog.get_logger(__name__)
 
@@ -33,8 +34,8 @@ _REQUIRED_COLUMNS: set[str] = {
 }
 
 _WARMUP_DROP_ROWS: int = 50
-_FORWARD_BARS: int = 5
-_SIGNAL_RETURN_THRESHOLD: float = 0.008
+_FORWARD_BARS: int = 5  # deprecated: use config.ml.label_forward_bars
+_SIGNAL_RETURN_THRESHOLD: float = 0.008  # deprecated: use config.ml.label_return_threshold
 _MIN_USABLE_ROWS: int = 100
 _FEATURE_COUNT: int = 21
 _TRAIN_TEST_SPLIT: float = 0.2
@@ -97,8 +98,9 @@ class DatasetBuilder:
     Synchronous only — training is offline, never part of the live async loop.
     """
 
-    def __init__(self, data_dir: str = "historical_data") -> None:
+    def __init__(self, data_dir: str = "historical_data", config: N1V2Config | None = None) -> None:
         self._data_dir = Path(data_dir)
+        self._config = config
         self._engineer = FeatureEngineer()
 
     def build(
@@ -383,15 +385,18 @@ class DatasetBuilder:
         close_pct_change = np.zeros(n, dtype=np.float64)
         close_pct_change[20:] = (close[20:] - close[:-20]) / close[:-20]
 
-        # Priority 1 & 2: TRENDING (ADX > 25)
-        adx_mask = adx > 25.0
+        adx_threshold = self._config.ml.regime_adx_threshold if self._config else 25.0
+        vol_threshold = self._config.ml.regime_volatility_threshold if self._config else 0.03
+
+        # Priority 1 & 2: TRENDING (ADX > threshold)
+        adx_mask = adx > adx_threshold
         up_mask = adx_mask & (close_pct_change > 0)
         down_mask = adx_mask & (close_pct_change < 0)
         labels[up_mask] = 1
         labels[down_mask] = 2
 
         # Priority 3: VOLATILE — only where not already TRENDING
-        volatile_mask = (realized_vol > 0.03) & (labels == 0)
+        volatile_mask = (realized_vol > vol_threshold) & (labels == 0)
         labels[volatile_mask] = 3
 
         # Default is already 0 (RANGING)
@@ -421,21 +426,24 @@ class DatasetBuilder:
             ``usable_length = len(close) - 5`` elements.
         """
         n = len(close)
-        usable_len = n - _FORWARD_BARS
+        forward_bars = self._config.ml.label_forward_bars if self._config else _FORWARD_BARS
+        return_threshold = self._config.ml.label_return_threshold if self._config else _SIGNAL_RETURN_THRESHOLD
+
+        usable_len = n - forward_bars
 
         if usable_len <= 0:
             return np.empty((0,), dtype=np.int32), 0
 
         # Condition 1: strong forward return (> 0.8%)
-        forward_return = (close[_FORWARD_BARS:] - close[:usable_len]) / close[:usable_len]
-        strong_return = forward_return > _SIGNAL_RETURN_THRESHOLD
+        forward_return = (close[forward_bars:] - close[:usable_len]) / close[:usable_len]
+        strong_return = forward_return > return_threshold
 
         # Condition 2: directional consistency
-        # close[i+2] and close[i+3] must be in same direction as close[i+5]
+        # close[i+2] and close[i+3] must be in same direction as close[i+forward_bars]
         close_i = close[:usable_len]
         close_i2 = close[2:2 + usable_len]
         close_i3 = close[3:3 + usable_len]
-        close_i5 = close[5:5 + usable_len]
+        close_i5 = close[forward_bars:forward_bars + usable_len]
 
         direction_i2 = close_i2 > close_i
         direction_i3 = close_i3 > close_i

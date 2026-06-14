@@ -171,6 +171,10 @@ class MLConfig(BaseModel):
     prediction_cache_max_size: int = DEFAULT_ML_PREDICTION_CACHE_MAX_SIZE
     model_dir: Path = Path(DEFAULT_ML_MODEL_DIR)
     use_regime_scaling: bool = DEFAULT_ML_USE_REGIME_SCALING
+    regime_adx_threshold: float = 25.0
+    regime_volatility_threshold: float = 0.03
+    label_forward_bars: int = 5
+    label_return_threshold: float = 0.008
 
 
 class BacktestConfig(BaseModel):
