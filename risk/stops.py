@@ -100,6 +100,31 @@ class ATRStopCalculator(BaseStopCalculator):
             stop_loss = entry * (Decimal("1") - Decimal("0.02"))
             take_profit = entry * (Decimal("1") + Decimal("0.02"))
 
+        # Enforce minimum stop distance
+        min_dist = self._config.risk.min_stop_distance_pct
+        if is_long:
+            min_stop = entry * (Decimal("1") - min_dist)
+            if stop_loss > min_stop:
+                logger.warning(
+                    "stop_clamped_to_minimum",
+                    symbol=signal.symbol,
+                    entry=str(entry),
+                    original_stop=str(stop_loss),
+                    clamped_stop=str(min_stop),
+                )
+                stop_loss = min_stop
+        elif is_short:
+            max_stop = entry * (Decimal("1") + min_dist)
+            if stop_loss < max_stop:
+                logger.warning(
+                    "stop_clamped_to_minimum",
+                    symbol=signal.symbol,
+                    entry=str(entry),
+                    original_stop=str(stop_loss),
+                    clamped_stop=str(max_stop),
+                )
+                stop_loss = max_stop
+
         partial_take_profit = (
             (entry + take_profit) / Decimal("2")
             if is_long or is_short
@@ -191,6 +216,31 @@ class TrailingStopCalculator(BaseStopCalculator):
         else:
             stop_loss = entry * (Decimal("1") - Decimal("0.02"))
             take_profit = entry * (Decimal("1") + Decimal("0.02"))
+
+        # Enforce minimum stop distance
+        min_dist = self._config.risk.min_stop_distance_pct
+        if is_long:
+            min_stop = entry * (Decimal("1") - min_dist)
+            if stop_loss > min_stop:
+                logger.warning(
+                    "stop_clamped_to_minimum",
+                    symbol=signal.symbol,
+                    entry=str(entry),
+                    original_stop=str(stop_loss),
+                    clamped_stop=str(min_stop),
+                )
+                stop_loss = min_stop
+        elif is_short:
+            max_stop = entry * (Decimal("1") + min_dist)
+            if stop_loss < max_stop:
+                logger.warning(
+                    "stop_clamped_to_minimum",
+                    symbol=signal.symbol,
+                    entry=str(entry),
+                    original_stop=str(stop_loss),
+                    clamped_stop=str(max_stop),
+                )
+                stop_loss = max_stop
 
         partial_take_profit = (
             (entry + take_profit) / Decimal("2")

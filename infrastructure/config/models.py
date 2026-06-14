@@ -154,6 +154,7 @@ class RiskConfig(BaseModel):
     rr_tolerance: Decimal = DEFAULT_RISK_RR_TOLERANCE
     sizing_algorithm: str = "kelly"
     stop_calculator: str = "atr"
+    min_stop_distance_pct: Decimal = Decimal("0.001")
 
 
 class MLConfig(BaseModel):
