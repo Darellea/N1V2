@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import structlog
 
-from infrastructure.enums import Timeframe
+from infrastructure.enums import SignalType, Timeframe
 from infrastructure.events import EVENT_SIGNAL_GENERATED, Event, EventBus
 from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
@@ -126,6 +127,21 @@ class BaseStrategy(ABC):
         return signals
 
     # -- lifecycle helpers ---------------------------------------------------
+
+    @classmethod
+    def _is_ml_contradicting(
+        cls,
+        signal_type: SignalType,
+        ml_direction: int,
+        ml_confidence: Decimal,
+        threshold: Decimal,
+    ) -> bool:
+        """Return True if ML prediction contradicts signal_type above threshold."""
+        if signal_type == SignalType.LONG and ml_direction == -1 and ml_confidence > threshold:
+            return True
+        if signal_type == SignalType.SHORT and ml_direction == 1 and ml_confidence > threshold:
+            return True
+        return False
 
     async def _mark_validated(self) -> None:
         """Called internally (or by the framework) after validation succeeds."""

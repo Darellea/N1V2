@@ -116,17 +116,7 @@ class DonchianStrategy(BaseStrategy):
             ml_direction = context.ml_prediction.direction
 
             # -- ML direction contradiction ----------------------------------
-            if (
-                signal_type == SignalType.LONG
-                and ml_direction == -1
-                and ml_confidence > Decimal("0.7")
-            ):
-                return []
-            if (
-                signal_type == SignalType.SHORT
-                and ml_direction == 1
-                and ml_confidence > Decimal("0.7")
-            ):
+            if self._is_ml_contradicting(signal_type, ml_direction, ml_confidence, self._config.risk.min_ml_confidence):
                 return []
 
             # -- technical confidence ----------------------------------------
