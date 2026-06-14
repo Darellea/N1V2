@@ -1,4 +1,6 @@
 {
+  "risk.atr_multiplier": "4.0",
+  "risk.min_ml_confidence": "0.50",
   "risk.max_position_size_pct": "0.20",
-  "risk.max_total_exposure_pct": "0.60"
+  "risk.max_total_exposure_pct": "0.30"
 }

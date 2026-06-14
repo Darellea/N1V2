@@ -18,7 +18,7 @@ from infrastructure.exceptions import BacktestError, OptimizerError
 
 from optimizer.search import SearchSpace
 
-_MIN_TRADES: int = 25
+_MIN_TRADES: int = 50
 _MAX_DRAWDOWN_PCT: Decimal = Decimal("15")
 _MIN_WIN_RATE: Decimal = Decimal("0.35")
 
