@@ -58,6 +58,9 @@ class PortfolioTracker:
         self._total_win_r: Decimal = Decimal("0")
         self._total_loss_r: Decimal = Decimal("0")
 
+        # Per-symbol closed trade records for breakdown reporting
+        self._closed_trades: list[dict] = []
+
         # Fix 2a — total fees paid accumulator (entry + exit)
         self._total_fees_paid: Decimal = Decimal("0")
 
@@ -81,6 +84,10 @@ class PortfolioTracker:
     def get_total_fees_paid(self) -> Decimal:
         """Return total fees paid across all trades (entry + exit)."""
         return self._total_fees_paid
+
+    def get_closed_trades(self) -> list[dict]:
+        """Return a copy of all closed trade records with symbol metadata."""
+        return list(self._closed_trades)
 
     async def open_position(
         self,
@@ -193,6 +200,19 @@ class PortfolioTracker:
                 # zero R classified as loss (conservative)
                 self._loss_count += 1
                 self._total_loss_r += abs(r_multiple)
+
+            # Record closed trade with symbol metadata for per-symbol breakdown
+            self._closed_trades.append({
+                "symbol": symbol,
+                "side": position.side.value,
+                "entry_price": str(position.entry_price),
+                "exit_price": str(fill_price),
+                "quantity": str(position.quantity),
+                "r_multiple": str(r_multiple),
+                "pnl": str(realized_after_fee),
+                "total_fee": str(total_fee),
+                "close_time": datetime.now(UTC).isoformat(),
+            })
 
             # Capture values needed for event emission (outside lock)
             _realized_pnl = realized_after_fee

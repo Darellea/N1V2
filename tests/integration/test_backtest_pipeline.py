@@ -202,7 +202,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         # Point report dir to tmp_path
         config.backtest.report_dir = str(tmp_path)
 
-        tracker = AsyncMock(spec=["get_r_history", "get_total_fees_paid"])
+        tracker = AsyncMock(spec=["get_r_history", "get_total_fees_paid", "get_closed_trades"])
         tracker.get_r_history.return_value = [
             Decimal("1.0"),  # win
             Decimal("-0.5"), # loss
@@ -210,6 +210,11 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
             Decimal("-0.3"), # loss
         ]
         tracker.get_total_fees_paid.return_value = Decimal("0")
+        tracker.get_closed_trades.return_value = [
+            {"symbol": "BTC/USDT", "side": "LONG", "entry_price": "100.0", "exit_price": "110.0",
+             "quantity": "0.1", "r_multiple": "1.0", "pnl": "1.0", "total_fee": "0.01",
+             "close_time": "2024-01-02T00:00:00"},
+        ]
 
         generator = BacktestReportGenerator(config=config, tracker=tracker)
         report = await generator.generate(result)
@@ -279,7 +284,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         report_dir = P(__file__).parent / "_test_reports"
         config.backtest.report_dir = str(report_dir)
 
-        tracker = AsyncMock(spec=["get_r_history", "get_total_fees_paid"])
+        tracker = AsyncMock(spec=["get_r_history", "get_total_fees_paid", "get_closed_trades"])
         tracker.get_r_history.return_value = [
             Decimal("1.2"),  # win
             Decimal("-0.8"), # loss
@@ -288,6 +293,11 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
             Decimal("2.0"),  # win
         ]
         tracker.get_total_fees_paid.return_value = Decimal("0")
+        tracker.get_closed_trades.return_value = [
+            {"symbol": "BTC/USDT", "side": "LONG", "entry_price": "100.0", "exit_price": "110.0",
+             "quantity": "0.1", "r_multiple": "1.0", "pnl": "1.0", "total_fee": "0.01",
+             "close_time": "2024-01-02T00:00:00"},
+        ]
 
         generator = BacktestReportGenerator(config=config, tracker=tracker)
         report = await generator.generate(result)

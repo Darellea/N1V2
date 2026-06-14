@@ -107,7 +107,7 @@
     "ttl_seconds": 300
   },
   "optimizer": {
-    "max_iterations": 450,
+    "max_iterations": 384,
     "random_seed": 42,
     "target_metric": "profit_factor",
     "max_parallel_trials": 4

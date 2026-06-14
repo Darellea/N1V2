@@ -153,6 +153,57 @@ class BacktestReportGenerator:
             "profit_factor": profit_factor,
         }
 
+    def _compute_per_symbol_stats(self) -> dict[str, dict]:
+        """Compute per-symbol breakdown from closed trade records.
+
+        Returns a dict keyed by symbol, each containing:
+        total_trades, win_rate, avg_win_r, avg_loss_r, profit_factor,
+        expectancy, total_pnl.
+        """
+        trades = self._tracker.get_closed_trades()
+        if not trades:
+            return {}
+
+        by_symbol: dict[str, dict] = {}
+        for t in trades:
+            sym = t["symbol"]
+            if sym not in by_symbol:
+                by_symbol[sym] = {"wins": [], "losses": [], "pnl": Decimal("0")}
+            r = Decimal(t["r_multiple"])
+            pnl = Decimal(t["pnl"])
+            by_symbol[sym]["pnl"] += pnl
+            if r > Decimal("0"):
+                by_symbol[sym]["wins"].append(r)
+            else:
+                by_symbol[sym]["losses"].append(abs(r))
+
+        result: dict[str, dict] = {}
+        for sym, data in by_symbol.items():
+            wins = data["wins"]
+            losses = data["losses"]
+            total = len(wins) + len(losses)
+            win_rate = Decimal(len(wins)) / Decimal(total) if total > 0 else Decimal("0")
+            avg_win = sum(wins) / Decimal(len(wins)) if wins else Decimal("0")
+            avg_loss = sum(losses) / Decimal(len(losses)) if losses else Decimal("0")
+            expectancy = (win_rate * avg_win) - ((Decimal("1") - win_rate) * avg_loss)
+            gross_profit = sum(wins)
+            gross_loss = sum(losses)
+            profit_factor = (
+                gross_profit / gross_loss if gross_loss > Decimal("0")
+                else Decimal("999")
+            )
+            result[sym] = {
+                "total_trades": total,
+                "win_rate": win_rate,
+                "avg_win_r": avg_win,
+                "avg_loss_r": avg_loss,
+                "profit_factor": profit_factor,
+                "expectancy": expectancy,
+                "total_pnl": data["pnl"],
+            }
+
+        return result
+
     # ------------------------------------------------------------------
     # Metric computations (all Decimal, pure Python)
     # ------------------------------------------------------------------
@@ -278,6 +329,7 @@ class BacktestReportGenerator:
                 "created_at": result.created_at.isoformat(),
             },
             "report": asdict(report),
+            "per_symbol": self._compute_per_symbol_stats(),
         }
         await asyncio_to_thread_write(
             json_path,
@@ -312,6 +364,17 @@ class BacktestReportGenerator:
             f"<tr><td>{i}</td><td>{s.equity}</td><td>{(s.timestamp.isoformat())}</td></tr>"
             for i, s in enumerate(result.snapshots)
         )
+
+        per_symbol = self._compute_per_symbol_stats()
+        per_symbol_rows = "\n".join(
+            f"<tr><td>{sym}</td><td>{d['total_trades']}</td><td>{d['win_rate']:.2%}</td>"
+            f"<td>{d['avg_win_r']}</td><td>{d['avg_loss_r']}</td>"
+            f"<td>{d['profit_factor']}</td><td>{d['expectancy']:.4f}</td><td>{d['total_pnl']}</td></tr>"
+            for sym, d in sorted(per_symbol.items())
+        )
+        if not per_symbol_rows:
+            per_symbol_rows = "<tr><td colspan='8'>No closed trades</td></tr>"
+
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -358,6 +421,14 @@ tr:hover {{ background: #f8f9fa; }}
 <thead><tr><th>Bar</th><th>Equity</th><th>Timestamp</th></tr></thead>
 <tbody>
 {rows}
+</tbody>
+</table>
+
+<h2>Per-Symbol Breakdown</h2>
+<table>
+<thead><tr><th>Symbol</th><th>Trades</th><th>Win Rate</th><th>Avg Win (R)</th><th>Avg Loss (R)</th><th>Profit Factor</th><th>Expectancy (R)</th><th>Total PnL</th></tr></thead>
+<tbody>
+{per_symbol_rows}
 </tbody>
 </table>
 </body>
