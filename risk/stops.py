@@ -20,7 +20,7 @@ def _compute_atr(bars: list[OHLCV], period: int = 14) -> Decimal:
         )
 
     true_ranges: list[Decimal] = []
-    for i in range(1, period + 1):
+    for i in range(1, len(bars)):
         high = bars[i].high
         low = bars[i].low
         prev_close = bars[i - 1].close
@@ -31,8 +31,10 @@ def _compute_atr(bars: list[OHLCV], period: int = 14) -> Decimal:
         )
         true_ranges.append(tr)
 
-    # Simple moving average of true ranges
-    atr = sum(true_ranges) / Decimal(str(period))
+    # Seed with SMA of first `period` true ranges, then Wilder smoothing
+    atr = sum(true_ranges[:period]) / Decimal(str(period))
+    for tr in true_ranges[period:]:
+        atr = (atr * Decimal(str(period - 1)) + tr) / Decimal(str(period))
     return atr
 
 
