@@ -656,6 +656,12 @@ class BotEngine:
                 all_timeframes_processed.add(timeframe.value)
                 total_bars += len(bars)
 
+                # Clear any stale pending orders from the previous symbol to prevent
+                # cross-symbol contamination (pending orders from one symbol being
+                # filled at another symbol's bar price).
+                if hasattr(self._executor, "clear_pending"):
+                    self._executor.clear_pending()  # type: ignore[union-attr]
+
                 # Iterate bars through the pipeline using a sliding window accumulator
                 # so FeatureEngineer and indicators receive sufficient historical context.
                 key = (symbol, timeframe.value)
@@ -669,6 +675,25 @@ class BotEngine:
                         snapshot = await self._portfolio_tracker.snapshot()
                         snapshots.append(snapshot)
                         continue
+                    # 0. Fill pending entry orders from previous bar at this bar's open
+                    if hasattr(self._executor, "process_pending"):
+                        pending_results = await self._executor.process_pending(
+                            bars[: i + 1],
+                            entry_bar_index=i,
+                        )  # type: ignore[union-attr]
+                        for report, pending_signal, pending_stops in pending_results:
+                            logger.info(
+                                "pending_order_filled",
+                                symbol=pending_signal.symbol,
+                                fill_price=str(report.filled_price),
+                                size=str(report.filled_quantity),
+                                bar_index=i,
+                            )
+                            await self._portfolio_tracker.open_position(
+                                report, pending_signal, pending_stops,
+                                entry_bar_index=i,
+                            )
+
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
                     self._current_bar_timestamp = bars[i].timestamp
                     await self._evaluate_exits(bars[i])
@@ -1195,17 +1220,27 @@ class BotEngine:
             # 3b. Submit order
             report = await self._executor.submit_order(signal, size, stops)
 
-            # 4. Track position in portfolio
-            await self._portfolio_tracker.open_position(report, signal, stops, entry_bar_index=self._current_bar_index)
-
-            self._diag_signals_executed += 1
-            logger.info(
-                "order_submitted",
-                symbol=signal.symbol,
-                signal_id=signal.idempotency_key,
-                size=str(size),
-                fill_price=str(report.filled_price),
-            )
+            # 4. Track position in portfolio (skip pending orders — filled via process_pending)
+            if report.status != "PENDING":
+                await self._portfolio_tracker.open_position(
+                    report, signal, stops,
+                    entry_bar_index=self._current_bar_index,
+                )
+                self._diag_signals_executed += 1
+                logger.info(
+                    "order_submitted",
+                    symbol=signal.symbol,
+                    signal_id=signal.idempotency_key,
+                    size=str(size),
+                    fill_price=str(report.filled_price),
+                )
+            else:
+                logger.info(
+                    "order_pending_next_bar",
+                    symbol=signal.symbol,
+                    signal_id=signal.idempotency_key,
+                    size=str(size),
+                )
 
             # Alert: position opened (paper mode only)
             try:
@@ -1291,9 +1326,13 @@ class BotEngine:
         # TP: fill at exact trigger price, no adverse slippage
 
         # Fee on close: commission × quantity × fill_price
-        close_fee = (
-            self._config.execution.taker_fee_pct * position.quantity * fill_price
+        # TP exits fill at maker fee rate (no adverse slippage); SL exits use taker rate
+        fee_rate = (
+            self._config.execution.maker_fee_pct
+            if reason == "take_profit"
+            else self._config.execution.taker_fee_pct
         )
+        close_fee = fee_rate * position.quantity * fill_price
         realized_pnl = await self._portfolio_tracker.close_position(
             symbol=symbol,
             fill_price=fill_price,

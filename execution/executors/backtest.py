@@ -3,11 +3,14 @@ from __future__ import annotations
 """Backtest executor with ATR-based fill simulation.
 
 ``BacktestExecutor`` implements ``BaseExecutor`` by delegating order fill
-logic to a pluggable ``FillSimulatorProtocol``.
+logic to a pluggable ``FillSimulatorProtocol``.  Entry orders use a
+next-bar LIMIT fill to avoid look-ahead bias — they are queued as pending
+and filled at the following bar's open price via ``process_pending()``.
 """
 
 import asyncio
 from abc import abstractmethod
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
@@ -27,6 +30,11 @@ class OrderType(Enum):
 
     MARKET = "market"
     LIMIT = "limit"
+
+
+# ---------------------------------------------------------------------------
+# FillSimulatorProtocol  (unchanged)
+# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -117,12 +125,32 @@ class DefaultFillSimulator:
 
 
 # ---------------------------------------------------------------------------
+# Pending order — used for next-bar LIMIT fill to avoid look-ahead bias
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class PendingOrder:
+    """An entry LIMIT order queued for fill at the next bar's open."""
+
+    signal: TradingSignal
+    size: Decimal
+    stops: StopLevels
+    entry_bar_index: int
+
+
+# ---------------------------------------------------------------------------
 # BacktestExecutor
 # ---------------------------------------------------------------------------
 
 
 class BacktestExecutor(BaseExecutor):
-    """Simulated executor that uses a ``FillSimulatorProtocol`` for pricing."""
+    """Simulated executor that uses a ``FillSimulatorProtocol`` for pricing.
+
+    Entry orders use next-bar LIMIT fill to avoid look-ahead bias.
+    The order is queued as pending on ``submit_order()`` and filled at
+    the following bar's open when ``process_pending()`` is called.
+    """
 
     def __init__(
         self,
@@ -132,6 +160,7 @@ class BacktestExecutor(BaseExecutor):
         self._fill_simulator = fill_simulator
         self._config = config
         self._bars: list[OHLCV] = []
+        self._pending_orders: dict[str, PendingOrder] = {}
 
     def set_bars(self, bars: list[OHLCV]) -> None:
         """Set the historical bars used by the fill simulator."""
@@ -143,12 +172,12 @@ class BacktestExecutor(BaseExecutor):
         size: Decimal,
         stops: StopLevels,
     ) -> ExecutionReport:
-        fill_price, fee = await asyncio.to_thread(
-            self._fill_simulator.simulate,
-            signal,
-            size,
-            self._bars,
-            OrderType.LIMIT,
+        # Queue as pending — fill deferred to next bar's open via process_pending()
+        self._pending_orders[signal.idempotency_key] = PendingOrder(
+            signal=signal,
+            size=size,
+            stops=stops,
+            entry_bar_index=0,  # placeholder; bot_engine sets via process_pending
         )
 
         side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
@@ -157,12 +186,55 @@ class BacktestExecutor(BaseExecutor):
             signal_idempotency_key=signal.idempotency_key,
             symbol=signal.symbol,
             side=side,
-            filled_quantity=size,
-            filled_price=fill_price,
-            fee=fee,
+            filled_quantity=Decimal("0"),
+            filled_price=Decimal("0"),
+            fee=Decimal("0"),
             timestamp=datetime.now(UTC),
             mode=TradingMode.BACKTEST,
+            status="PENDING",
         )
+
+    async def process_pending(
+        self,
+        bars: list[OHLCV],
+        entry_bar_index: int | None = None,
+    ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels]]:
+        """Fill all pending entry orders at the current bar's open.
+
+        Returns a list of ``(report, signal, stops)`` tuples so the caller
+        (``BotEngine``) can open each position via the portfolio tracker.
+        Pending orders that cannot be filled (no bars) are silently skipped.
+        """
+        if not bars or not self._pending_orders:
+            return []
+
+        fill_price = bars[-1].open
+        fee_rate = self._config.execution.maker_fee_pct
+        results: list[tuple[ExecutionReport, TradingSignal, StopLevels]] = []
+
+        for key, pending in list(self._pending_orders.items()):
+            fee = fill_price * pending.size * fee_rate
+            report = ExecutionReport(
+                order_id=f"backtest-{pending.signal.idempotency_key[:16]}",
+                signal_idempotency_key=pending.signal.idempotency_key,
+                symbol=pending.signal.symbol,
+                side="BUY" if pending.signal.signal_type is SignalType.LONG else "SELL",
+                filled_quantity=pending.size,
+                filled_price=fill_price,
+                fee=fee,
+                timestamp=datetime.now(UTC),
+                mode=TradingMode.BACKTEST,
+                status="FILLED",
+            )
+            results.append((report, pending.signal, pending.stops))
+            del self._pending_orders[key]
+
+        return results
+
+    def clear_pending(self) -> None:
+        """Drop all pending orders.  Called at the start of each backtest run
+        to prevent state leakage between optimizer trials."""
+        self._pending_orders.clear()
 
     async def cancel_order(self, order_id: str, symbol: str) -> bool:
         """Backtest executor — orders are simulated and immediately filled,

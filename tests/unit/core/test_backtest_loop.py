@@ -431,6 +431,7 @@ class TestBacktestLoop:
 
         executor = MagicMock()
         executor.submit_order = AsyncMock()
+        executor.process_pending = AsyncMock(return_value=[])
 
         engine = self._make_engine(
             config, event_bus, data_loader=data_loader, executor=executor,
