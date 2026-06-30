@@ -94,20 +94,14 @@ def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
     # 4 parameters searched — atr_multiplier, min_ml_confidence, max_position_size_pct, max_total_exposure_pct
     space.add_range(ParameterRange(
         name="risk.atr_multiplier",
-        min_value=Decimal("3.0"),
-        max_value=Decimal("4.5"),
+        min_value=Decimal("2.5"),
+        max_value=Decimal("4.0"),
         step=Decimal("0.5"),
-    ))
-    space.add_range(ParameterRange(
-        name="risk.min_ml_confidence",
-        min_value=Decimal("0.35"),
-        max_value=Decimal("0.50"),
-        step=Decimal("0.05"),
     ))
     space.add_range(ParameterRange(
         name="risk.max_position_size_pct",
         min_value=Decimal("0.10"),
-        max_value=Decimal("0.25"),
+        max_value=Decimal("0.30"),
         step=Decimal("0.05"),
     ))
     space.add_range(ParameterRange(

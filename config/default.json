@@ -2,34 +2,48 @@
   "exchange": {},
   "trading": {
     "mode": "paper",
-    "symbols": ["BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT"],
+    "symbols": [
+      "BTC/USDT",
+      "ETH/USDT",
+      "BNB/USDT",
+      "ADA/USDT",
+      "SOL/USDT"
+    ],
     "timeframe": "4h",
     "max_open_positions": 10
   },
   "risk": {
-    "max_drawdown_pct": 0.10,
+    "max_drawdown_pct": 0.1,
     "max_position_size_pct": 0.15,
     "atr_multiplier": 3.5,
     "min_ml_confidence": 0.40,
     "kelly_bootstrap_trades": 20,
-    "max_symbol_exposure_pct": 0.20,
+    "max_symbol_exposure_pct": 0.2,
     "max_total_exposure_pct": 0.45,
     "min_reward_risk_ratio": "2.0",
     "rr_tolerance": 0.05
   },
   "strategy": {
     "enabled_strategies": [
-      "strategy.impls.ema_cross.EMACrossStrategy",
-      "strategy.impls.macd.MACDStrategy",
       "strategy.impls.rsi.RSIStrategy",
+      "strategy.impls.macd.MACDStrategy",
+      "strategy.impls.ema_cross.EMACrossStrategy",
       "strategy.impls.bollinger.BollingerStrategy",
       "strategy.impls.donchian.DonchianStrategy",
+      "strategy.impls.obv.OBVStrategy",
       "strategy.impls.atr_breakout.ATRBreakoutStrategy",
-      "strategy.impls.vwap_pullback.VWAPPullbackStrategy",
-      "strategy.impls.obv.OBVStrategy"
+      "strategy.impls.vwap_pullback.VWAPPullbackStrategy"
     ],
-    "symbols": ["BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT"],
-    "timeframes": ["4h"],
+    "symbols": [
+      "BTC/USDT",
+      "ETH/USDT",
+      "BNB/USDT",
+      "ADA/USDT",
+      "SOL/USDT"
+    ],
+    "timeframes": [
+      "4h"
+    ],
     "max_signals_per_cycle": 10,
     "ema_cross": {
       "fast_period": 12,
@@ -107,7 +121,7 @@
     "ttl_seconds": 300
   },
   "optimizer": {
-    "max_iterations": 384,
+    "max_iterations": 150,
     "random_seed": 42,
     "target_metric": "profit_factor",
     "max_parallel_trials": 4

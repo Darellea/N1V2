@@ -112,16 +112,8 @@ class MLPredictor:
                 retryable=False,
             ) from exc
 
-        # 5. Construct direction from signal metadata if available, else derive from signal_type + confidence
-        raw_direction = signal.metadata.get("ml_direction")
-        if isinstance(raw_direction, int) and raw_direction in {-1, 0, 1}:
-            direction = raw_direction
-        else:
-            # Derive from signal_type + confidence — no strategy sets ml_direction
-            if confidence > 0.5:
-                direction = 1 if signal.signal_type == SignalType.LONG else -1
-            else:
-                direction = 0
+        # 5. Direction always matches signal type — the signal filter is a quality classifier, not directional
+        direction = 1 if signal.signal_type == SignalType.LONG else -1
 
         prediction = MLPrediction(
             direction=direction,
