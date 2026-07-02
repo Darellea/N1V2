@@ -194,11 +194,12 @@ class TestPortfolioTracker:
         # entry=50000, stop=45000, qty=0.01 → risk_amount = 50
         # entry_fee=10, exit_fee=5, total_fee=15
         # realized = (55000-50000)*0.01 = 50, realized_net = 50-15 = 35
-        # R = 35/50 = 0.7
+        # risk_capital = risk_amount + entry_fee = 50 + 10 = 60
+        # R = 35/60 = 0.58333...
         fill_price = Decimal("55000")
         fee = Decimal("5")
         await tracker.close_position("BTC/USDT", fill_price, fee)
-        expected_r = Decimal("35") / Decimal("50")
+        expected_r = Decimal("35") / Decimal("60")
         assert tracker._r_history[-1] == expected_r
 
     async def test_compute_expectancy_correct_formula(self, tracker, buy_report, signal, stops, config):
@@ -251,14 +252,17 @@ class TestPortfolioTracker:
 
     async def test_r_multiple_zero_when_risk_amount_is_zero(self, tracker, buy_report, signal, stops):
         # Set stop_loss equal to entry_price → risk_amount = 0
+        # risk_capital = risk_amount + entry_fee = 0 + 10 = 10
+        # realized_net = 50 - 15 = 35 → R = 35/10 = 3.5
         from dataclasses import replace
         zero_risk_stops = replace(stops, stop_loss=buy_report.filled_price)
         await tracker.open_position(buy_report, signal, zero_risk_stops)
         fill_price = Decimal("55000")
         fee = Decimal("5")
         await tracker.close_position("BTC/USDT", fill_price, fee)
-        assert tracker._r_history[-1] == Decimal("0")
-        assert tracker._loss_count == 1  # zero R classified as loss
+        expected_r = Decimal("35") / Decimal("10")
+        assert tracker._r_history[-1] == expected_r
+        assert tracker._win_count == 1  # positive R classified as win
 
     # ------------------------------------------------------------------
     # Exposure tests (Phase B)

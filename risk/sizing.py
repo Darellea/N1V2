@@ -136,7 +136,7 @@ class FixedFractionalSizer(BasePositionSizer):
             self._config.risk.risk_per_trade_pct * decision.size_multiplier,
             Decimal("0.001"),
         )
-        risk_amount = account.equity * effective_risk_per_trade
+        risk_amount = account.balance * effective_risk_per_trade
         entry_price = signal.current_price
 
         # stop_price sourced from signal metadata — spec: "prices from signal"
@@ -175,7 +175,7 @@ class FixedFractionalSizer(BasePositionSizer):
         position_size = risk_amount / risk_distance
 
         # Cap notional value to decision.max_position_size × equity
-        notional_cap = (decision.max_position_size * account.equity) / entry_price
+        notional_cap = (decision.max_position_size * account.balance) / entry_price
         position_size = min(position_size, notional_cap)
         # logger.info(
         #     "DIAG_size_transform",

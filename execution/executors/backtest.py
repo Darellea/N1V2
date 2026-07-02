@@ -1,11 +1,26 @@
 from __future__ import annotations
 
-"""Backtest executor with ATR-based fill simulation.
+"""Backtest executor with deliberately asymmetric entry/exit fill simulation.
 
-``BacktestExecutor`` implements ``BaseExecutor`` by delegating order fill
-logic to a pluggable ``FillSimulatorProtocol``.  Entry orders use a
-next-bar LIMIT fill to avoid look-ahead bias — they are queued as pending
-and filled at the following bar's open price via ``process_pending()``.
+**Design asymmetry — entry vs exit fills:**
+Entry orders use a next-bar LIMIT fill at the open price with *maker fee*
+and *no adverse slippage*.  This simulates a patient limit-order entry that
+captures the open of the bar following signal generation (avoiding
+look-ahead bias).  Entry is explicitly *not* penalised with slippage or
+taker fees because the strategy generates signals on the *current* bar and
+entries queue for the *next* bar — there is no way to predict the next
+open, so no adverse selection penalty is warranted.
+
+Stop-loss exits use ATR-based adverse slippage with *taker fee* (see
+``_evaluate_exits`` in ``BotEngine``).  Take-profit exits fill at the
+exact trigger price with *maker fee*.  This asymmetry is intentional:
+stop-losses are market orders that suffer adverse selection when liquidity
+evaporates during a gap move, while take-profits are effectively limit
+orders that fill at a known price level.  Unifying slippage/fee behaviour
+between entry and exit would misrepresent either the cost of entry liquidity
+(too expensive) or the cost of emergency exits (too cheap).
+
+See also ``core/bot_engine.py::_evaluate_exits``.
 """
 
 import asyncio
@@ -200,6 +215,14 @@ class BacktestExecutor(BaseExecutor):
         entry_bar_index: int | None = None,
     ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels]]:
         """Fill all pending entry orders at the current bar's open.
+
+        **Asymmetry note:** entry fills use *maker fee* (``maker_fee_pct``)
+        and *no adverse slippage*.  This is deliberate: entries are
+        queued on the previous bar and filled at the next bar's open as
+        limit orders.  There is no look-ahead advantage that would warrant
+        applying slippage or taker fees.  Stop/TP exits apply slippage
+        and taker/maker fees asymmetrically — see ``_evaluate_exits`` in
+        ``core/bot_engine.py``.
 
         Returns a list of ``(report, signal, stops)`` tuples so the caller
         (``BotEngine``) can open each position via the portfolio tracker.

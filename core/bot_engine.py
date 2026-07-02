@@ -1276,6 +1276,21 @@ class BotEngine:
         Called once per bar during backtest, **before** ``_process_bars()``.
         Stop-loss is evaluated before take-profit so that a gap bar triggering
         both exits at the (conservative) stop price.
+
+        **Asymmetry note — exit fills vs entry fills:**
+        Stop-loss exits apply ATR-based adverse slippage and *taker fee*
+        (``taker_fee_pct``).  Take-profit exits fill at the exact trigger
+        price with *maker fee* (``maker_fee_pct``).  This is deliberate:
+        stop-losses are market orders that suffer adverse selection when
+        liquidity evaporates during a gap move, while take-profits are
+        effectively limit orders that fill at a known price level.
+
+        Entry fills (see ``BacktestExecutor.process_pending``) use *maker
+        fee* and *no adverse slippage* — entries are queued as limit orders
+        on the previous bar and filled at the next bar's open.  Unifying
+        slippage/fee behaviour between entry and exit would misrepresent
+        either the cost of entry liquidity (too expensive) or the cost of
+        emergency exits (too cheap).
         """
         positions = await self._portfolio_tracker.get_open_positions()
         symbol = bar.symbol
@@ -1305,6 +1320,12 @@ class BotEngine:
         if fill_price is None or reason is None:
             return
 
+        # Apply ATR-based adverse slippage for stop-loss exits only.
+        # This is deliberate asymmetry: stop-losses are market orders that
+        # suffer adverse selection during gap moves.  Take-profit exits
+        # (below) fill at the exact trigger price with no slippage because
+        # they are effectively limit orders.  Entry fills (process_pending)
+        # use no slippage and maker fee — see docstring above.
         # Fix 1 — Apply ATR-based slippage in backtest mode only (adverse direction)
         if self._mode is TradingMode.BACKTEST and reason == "stop_loss":
             key = (symbol, bar.timeframe.value)
@@ -1323,10 +1344,12 @@ class BotEngine:
                     # SHORT: stop-loss fills above the trigger price
                     fill_price = fill_price + slippage
                 fill_price = max(fill_price, Decimal("0.01"))
-        # TP: fill at exact trigger price, no adverse slippage
+        # TP: fill at exact trigger price, no adverse slippage (deliberate asymmetry —
+        # take-profits are limit orders that fill at a known price level).
 
         # Fee on close: commission × quantity × fill_price
         # TP exits fill at maker fee rate (no adverse slippage); SL exits use taker rate
+        # (deliberate asymmetry — see docstring above).
         fee_rate = (
             self._config.execution.maker_fee_pct
             if reason == "take_profit"

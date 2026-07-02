@@ -181,15 +181,18 @@ class PortfolioTracker:
             self._cash += fill_price * position.quantity - fee
             self._total_fees_paid += fee
 
-            # R-multiple: normalize PnL by risk taken on this trade
+            # R-multiple: normalize PnL by total risk capital committed
+            # (price risk + entry fee) so R reflects net PnL per unit of
+            # total capital at risk.
             risk_amount = (
                 abs(position.entry_price - position.stop_loss) * position.quantity
             )
             total_fee = fee + position.entry_fee
             realized_net = realized - total_fee
+            risk_capital = risk_amount + position.entry_fee
             r_multiple = (
-                realized_net / risk_amount
-                if risk_amount > Decimal("0")
+                realized_net / risk_capital
+                if risk_capital > Decimal("0")
                 else Decimal("0")
             )
             self._r_history.append(r_multiple)

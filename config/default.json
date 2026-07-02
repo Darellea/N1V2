@@ -6,8 +6,7 @@
       "BTC/USDT",
       "ETH/USDT",
       "BNB/USDT",
-      "ADA/USDT",
-      "SOL/USDT"
+      "ADA/USDT"
     ],
     "timeframe": "4h",
     "max_open_positions": 10
@@ -38,8 +37,7 @@
       "BTC/USDT",
       "ETH/USDT",
       "BNB/USDT",
-      "ADA/USDT",
-      "SOL/USDT"
+      "ADA/USDT"
     ],
     "timeframes": [
       "4h"
