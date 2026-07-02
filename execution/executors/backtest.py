@@ -212,9 +212,14 @@ class BacktestExecutor(BaseExecutor):
     async def process_pending(
         self,
         bars: list[OHLCV],
+        symbol: str,
         entry_bar_index: int | None = None,
     ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels]]:
-        """Fill all pending entry orders at the current bar's open.
+        """Fill pending entry orders for *symbol* at the current bar's open.
+
+        Only fills pending orders whose ``signal.symbol == symbol``, preventing
+        cross-symbol price contamination when called once per symbol per
+        timestamp in the time-synchronised backtest loop.
 
         **Asymmetry note:** entry fills use *maker fee* (``maker_fee_pct``)
         and *no adverse slippage*.  This is deliberate: entries are
@@ -236,6 +241,8 @@ class BacktestExecutor(BaseExecutor):
         results: list[tuple[ExecutionReport, TradingSignal, StopLevels]] = []
 
         for key, pending in list(self._pending_orders.items()):
+            if pending.signal.symbol != symbol:
+                continue
             fee = fill_price * pending.size * fee_rate
             report = ExecutionReport(
                 order_id=f"backtest-{pending.signal.idempotency_key[:16]}",

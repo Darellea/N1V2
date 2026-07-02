@@ -582,11 +582,19 @@ class BotEngine:
                 raise
 
     async def _backtest_loop(self) -> None:
-        """Historical bar iteration for BACKTEST mode.
+        """Historical bar iteration for BACKTEST mode — time-synchronised.
 
-        Iterates bars from ``data_loader`` for each symbol/timeframe in config
-        and emits ``NewBarEvent`` internally so that the pipeline is identical
-        to LIVE/PAPER.
+        Fix 4: Replaces symbol-sequential iteration with time-synchronised
+        iteration so that all symbols are revalued at the same simulated
+        timestamp before any snapshot is taken.
+
+        Algorithm:
+        1. Pre-fetch bars for every (symbol, timeframe) pair into ``all_bars``.
+        2. Build a sorted union of all distinct timestamps (``all_timestamps``).
+        3. Build a per-pair ``timestamp → bar`` index for O(1) lookup.
+        4. Iterate ``for timestamp in all_timestamps``, processing every pair
+           that has a bar at that timestamp, then taking **one** snapshot.
+        5. Force-close and report generation are unchanged.
         """
         if self._data_loader is None:
             raise N1V2Error(
@@ -627,6 +635,10 @@ class BotEngine:
         total_bars: int = 0
         bar_buffers: dict[tuple[str, str], deque[OHLCV]] = defaultdict(lambda: deque(maxlen=200))
 
+        # ------------------------------------------------------------------
+        # Phase 1 — Pre-fetch all bars
+        # ------------------------------------------------------------------
+        all_bars: dict[tuple[str, str], list[OHLCV]] = {}
         for symbol in symbols:
             for timeframe in timeframes:
                 logger.info(
@@ -655,31 +667,81 @@ class BotEngine:
                 all_symbols_processed.add(symbol)
                 all_timeframes_processed.add(timeframe.value)
                 total_bars += len(bars)
+                all_bars[(symbol, timeframe.value)] = bars
 
-                # Clear any stale pending orders from the previous symbol to prevent
-                # cross-symbol contamination (pending orders from one symbol being
-                # filled at another symbol's bar price).
-                if hasattr(self._executor, "clear_pending"):
-                    self._executor.clear_pending()  # type: ignore[union-attr]
+        if not all_bars:
+            logger.warning(
+                "backtest_no_data",
+                reason="No bars loaded for any symbol/timeframe combination",
+            )
+            return
 
-                # Iterate bars through the pipeline using a sliding window accumulator
-                # so FeatureEngineer and indicators receive sufficient historical context.
-                key = (symbol, timeframe.value)
-                for i in range(len(bars)):
-                    if self._shutdown_event.is_set():
-                        return
+        # ------------------------------------------------------------------
+        # Phase 2 — Build sorted union of all distinct timestamps
+        # ------------------------------------------------------------------
+        all_timestamps: list[datetime] = sorted(
+            {bar.timestamp for bars in all_bars.values() for bar in bars}
+        )
 
-                    bar_buffers[key].append(bars[i])
-                    self._bar_buffers = bar_buffers
-                    if len(bar_buffers[key]) <= BACKTEST_WARMUP_BARS:
-                        snapshot = await self._portfolio_tracker.snapshot()
-                        snapshots.append(snapshot)
+        # ------------------------------------------------------------------
+        # Phase 3 — Build per-pair timestamp → bar index (O(1) lookup)
+        # ------------------------------------------------------------------
+        bar_index: dict[tuple[str, str], dict[datetime, OHLCV]] = {}
+        for key, bars in all_bars.items():
+            bar_index[key] = {bar.timestamp: bar for bar in bars}
+
+        # Per-pair bar-position tracker for set_bars / process_pending slices
+        pair_current_idx: dict[tuple[str, str], int] = defaultdict(int)
+
+        # Clear pending orders once before the main loop (not per-pair)
+        if hasattr(self._executor, "clear_pending"):
+            self._executor.clear_pending()  # type: ignore[union-attr]
+
+        # ------------------------------------------------------------------
+        # Phase 4 — Time-synchronised main loop
+        # ------------------------------------------------------------------
+        for ts_idx, timestamp in enumerate(all_timestamps):
+            if self._shutdown_event.is_set():
+                return
+
+            self._current_bar_timestamp = timestamp
+            # NOTE: _current_bar_index is now the index into all_timestamps,
+            # not a per-symbol bar index.  This affects signal-replacement
+            # min-holding-bars calculation (bars_held = global_ts_idx - entry_bar_index).
+            # For single-symbol backtests the value is identical to the old
+            # per-symbol index.  For multi-symbol backtests it now counts
+            # global ticks instead of per-symbol bars.
+            self._current_bar_index = ts_idx
+
+            for symbol in symbols:
+                for timeframe in timeframes:
+                    key = (symbol, timeframe.value)
+                    if key not in bar_index:
+                        # Pair had zero bars — skip entirely
                         continue
+
+                    bar = bar_index[key].get(timestamp)
+                    if bar is None:
+                        # Gap or later listing date — no bar at this timestamp.
+                        # Do NOT append to buffer, do NOT run pipeline.
+                        # Existing position keeps its last-set current_price.
+                        continue
+
+                    # --- Bar exists at this timestamp — run pipeline ---
+                    bar_buffers[key].append(bar)
+                    self._bar_buffers = bar_buffers
+
+                    idx = pair_current_idx[key]
+                    if len(bar_buffers[key]) <= BACKTEST_WARMUP_BARS:
+                        pair_current_idx[key] += 1
+                        continue
+
                     # 0. Fill pending entry orders from previous bar at this bar's open
                     if hasattr(self._executor, "process_pending"):
                         pending_results = await self._executor.process_pending(
-                            bars[: i + 1],
-                            entry_bar_index=i,
+                            all_bars[key][: idx + 1],
+                            symbol=symbol,
+                            entry_bar_index=idx,
                         )  # type: ignore[union-attr]
                         for report, pending_signal, pending_stops in pending_results:
                             logger.info(
@@ -687,38 +749,39 @@ class BotEngine:
                                 symbol=pending_signal.symbol,
                                 fill_price=str(report.filled_price),
                                 size=str(report.filled_quantity),
-                                bar_index=i,
+                                bar_index=idx,
                             )
                             await self._portfolio_tracker.open_position(
                                 report, pending_signal, pending_stops,
-                                entry_bar_index=i,
+                                entry_bar_index=idx,
                             )
 
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
-                    self._current_bar_timestamp = bars[i].timestamp
-                    await self._evaluate_exits(bars[i])
+                    await self._evaluate_exits(bar)
                     # 2. Mark-to-market only for symbols still holding positions after exit eval
                     remaining_positions = await self._portfolio_tracker.get_open_positions()
                     if symbol in remaining_positions:
-                        await self._portfolio_tracker.update_prices({symbol: bars[i].close})
+                        await self._portfolio_tracker.update_prices({symbol: bar.close})
                     # 3. Process new signals / strategy logic
                     # Update fill simulator with bars up to current index (no look-ahead)
                     if hasattr(self._executor, "set_bars"):
-                        self._executor.set_bars(bars[: i + 1])  # type: ignore[union-attr]
+                        self._executor.set_bars(all_bars[key][: idx + 1])  # type: ignore[union-attr]
 
-                    self._current_bar_index = i
                     await self._process_bars(list(bar_buffers[key]))
-                    snapshot = await self._portfolio_tracker.snapshot()
-                    snapshots.append(snapshot)
+                    pair_current_idx[key] += 1
 
-        # After all symbols/timeframes processed — force-close open positions, then generate report
+            # --- Snapshot once after all pairs processed at this timestamp ---
+            snapshot = await self._portfolio_tracker.snapshot()
+            snapshots.append(snapshot)
+
+        # ------------------------------------------------------------------
+        # Phase 5 — Force-close open positions at backtest end (unchanged)
+        # ------------------------------------------------------------------
         if snapshots:
             try:
-                # Force-close any remaining open positions at backtest end
                 open_positions = await self._portfolio_tracker.get_open_positions()
                 if open_positions:
                     for symbol, position in open_positions.items():
-                        # Find the last bar for this symbol across all timeframe buffers
                         last_bar: OHLCV | None = None
                         for (sym, _tf), buf in bar_buffers.items():
                             if sym == symbol and buf:
@@ -748,11 +811,12 @@ class BotEngine:
                             fill_price=str(fill_price),
                             reason="backtest_end",
                         )
-                    # Take a final snapshot after force-closing all positions
                     final_snapshot = await self._portfolio_tracker.snapshot()
                     snapshots.append(final_snapshot)
 
-                # Lazy imports to break circular dependency
+                # ------------------------------------------------------------------
+                # Phase 6 — Report generation (unchanged)
+                # ------------------------------------------------------------------
                 from backtest.report import BacktestReportGenerator
                 from backtest.simulator import BacktestResult
 
@@ -779,17 +843,6 @@ class BotEngine:
                     win_rate=str(report.win_rate),
                     total_trades=report.total_trades,
                 )
-                # logger.info(
-                #     "DIAG_signal_pipeline_summary",
-                #     signals_generated=self._diag_signals_generated,
-                #     dropped_ml_confidence=self._diag_dropped_ml_confidence,
-                #     dropped_rr_ratio=self._diag_dropped_rr_ratio,
-                #     dropped_cb_tripped=self._diag_dropped_cb_tripped,
-                #     dropped_exposure=self._diag_dropped_exposure,
-                #     dropped_zero_size=self._diag_dropped_zero_size,
-                #     dropped_existing_position=self._diag_dropped_existing_position,
-                #     signals_executed=self._diag_signals_executed,
-                # )
             except BacktestError as exc:
                 logger.error("backtest_report_failed", error=str(exc))
         else:
