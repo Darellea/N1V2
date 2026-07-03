@@ -87,7 +87,13 @@ class ATRStopCalculator(BaseStopCalculator):
             atr = atr_floor
 
         multiplier = self._config.risk.atr_multiplier
-        rr_ratio = self._config.risk.reward_risk_ratio
+        # Fix 10: use min_reward_risk_ratio (the single source of truth) instead of
+        # reward_risk_ratio, which was a dead field never populated by config JSON.
+        # risk/manager.py already reads min_reward_risk_ratio — this unifies both
+        # consumers on the same field.  The JSON key "min_reward_risk_ratio" in
+        # default.json now correctly controls both signal-RR gating (manager.py)
+        # and take-profit distance (stops.py).
+        rr_ratio = self._config.risk.min_reward_risk_ratio
 
         is_long = signal.signal_type == SignalType.LONG
         is_short = signal.signal_type == SignalType.SHORT
@@ -154,7 +160,7 @@ class FixedPctStopCalculator(BaseStopCalculator):
     ) -> StopLevels:
         entry = signal.current_price
         stop_pct = self._config.risk.fixed_stop_pct
-        rr_ratio = self._config.risk.reward_risk_ratio
+        rr_ratio = self._config.risk.min_reward_risk_ratio
 
         is_long = signal.signal_type == SignalType.LONG
         is_short = signal.signal_type == SignalType.SHORT
@@ -202,7 +208,7 @@ class TrailingStopCalculator(BaseStopCalculator):
         entry = signal.current_price
         atr = _compute_atr(bars, period=14)
         multiplier = self._config.risk.atr_multiplier
-        rr_ratio = self._config.risk.reward_risk_ratio
+        rr_ratio = self._config.risk.min_reward_risk_ratio
 
         trailing_distance = atr * multiplier
 

@@ -180,7 +180,18 @@ class PortfolioTracker:
             else:
                 realized = (position.entry_price - fill_price) * position.quantity
 
-            realized_after_fee = realized - fee
+            # Fix 11: subtract both entry and exit fees from realized PnL so the
+            # _realized_pnl accumulator reflects net PnL after all frictional costs.
+            # Previously only the exit fee was subtracted, which understated the
+            # total fee drag on realized PnL.  The entry fee (position.entry_fee)
+            # was already paid at open time (deducted from _cash) but was not
+            # reflected in the _realized_pnl accumulator.
+            # _cash accounting is unchanged (entry fee deducted at open, exit fee
+            # deducted here) — the correction is isolated to the _realized_pnl
+            # accumulator.  The R-multiple formula (lines below) already correctly
+            # uses total_fee = fee + position.entry_fee.
+            total_fee = fee + position.entry_fee
+            realized_after_fee = realized - total_fee
             self._realized_pnl += realized_after_fee
             self._cash += fill_price * position.quantity - fee
             self._total_fees_paid += fee
@@ -191,7 +202,6 @@ class PortfolioTracker:
             risk_amount = (
                 abs(position.entry_price - position.stop_loss) * position.quantity
             )
-            total_fee = fee + position.entry_fee
             realized_net = realized - total_fee
             risk_capital = risk_amount + position.entry_fee
             r_multiple = (

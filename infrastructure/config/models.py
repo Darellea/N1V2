@@ -156,6 +156,15 @@ class RiskConfig(BaseModel):
     stop_calculator: str = "atr"
     min_stop_distance_pct: Decimal = Decimal("0.005")
 
+    @field_validator("min_reward_risk_ratio")
+    @classmethod
+    def _min_reward_risk_ratio_must_be_positive(cls, v: Decimal) -> Decimal:
+        if v <= Decimal("0"):
+            raise ValueError(
+                f"min_reward_risk_ratio must be > 0, got {v}",
+            )
+        return v
+
 
 class MLConfig(BaseModel):
     """ML subsystem configuration."""

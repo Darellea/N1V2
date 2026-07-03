@@ -76,8 +76,8 @@ class TestPortfolioTracker:
         fill_price = Decimal("55000")
         fee = Decimal("5")
         realized = await tracker.close_position("BTC/USDT", fill_price, fee, reason="take_profit")
-        # LONG: (55000 - 50000) * 0.01 - 5 = 50 - 5 = 45
-        assert realized == Decimal("45")
+        # LONG: (55000 - 50000) * 0.01 - (5 + 10) = 50 - 15 = 35
+        assert realized == Decimal("35")
 
     async def test_close_position_raises_portfolio_error_if_no_position(self, tracker):
         with pytest.raises(PortfolioError, match="No open position"):

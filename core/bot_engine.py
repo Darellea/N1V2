@@ -525,8 +525,9 @@ class BotEngine:
                     if hasattr(self._executor, "set_bars"):
                         self._executor.set_bars(bars)  # type: ignore[union-attr]
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
-                    for bar in bars:
-                        await self._evaluate_exits(bar)
+                    #    PAPER/LIVE: only the newest bar — iterating all historical bars would
+                    #    re-evaluate exits on stale data (Finding 6 / Fix 9).
+                    await self._evaluate_exits(bars[-1])
                     # 2. Mark-to-market all open positions
                     prices = {bar.symbol: bar.close for bar in bars}
                     await self._portfolio_tracker.update_prices(prices)
