@@ -109,7 +109,7 @@ class TestClosePosition:
     ) -> None:
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
         await tracker.open_position(report, signal, stops)
-        realized = await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("10"))
+        realized = await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("10"), reason="take_profit")
         assert isinstance(realized, Decimal)
         snap = await tracker.snapshot()
         assert len(tracker._positions) == 0

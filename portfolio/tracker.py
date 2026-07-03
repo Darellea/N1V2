@@ -158,12 +158,16 @@ class PortfolioTracker:
                 entry_price=str(entry_price),
             )
 
-    async def close_position(self, symbol: str, fill_price: Decimal, fee: Decimal) -> Decimal:
+    async def close_position(self, symbol: str, fill_price: Decimal, fee: Decimal, reason: str) -> Decimal:
         """Close an open position.
 
         Computes realized P&L, updates ``_cash``, removes the position.
         Returns the realized P&L.
         Raises ``PortfolioError`` if no position is open for *symbol*.
+
+        *reason* is a free-form tag (e.g. ``"stop_loss"``, ``"take_profit"``,
+        ``"signal_replacement"``, ``"backtest_end"``) stored in the
+        ``_closed_trades`` dict entry for post-hoc analysis.
         """
         async with self._lock:
             position = self._positions.pop(symbol, None)
@@ -215,6 +219,7 @@ class PortfolioTracker:
                 "pnl": str(realized_after_fee),
                 "total_fee": str(total_fee),
                 "close_time": datetime.now(UTC).isoformat(),
+                "reason": reason,
             })
 
             # Capture values needed for event emission (outside lock)
@@ -226,8 +231,10 @@ class PortfolioTracker:
                 side=position.side.value,
                 quantity=str(position.quantity),
                 entry_price=str(position.entry_price),
+                fill_price=str(fill_price),
                 realized_pnl=str(realized_after_fee),
                 r_multiple=str(r_multiple),
+                reason=reason,
             )
 
         # Emit position closed event outside the lock to avoid deadlock on snapshot()

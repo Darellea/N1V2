@@ -808,6 +808,7 @@ class BotEngine:
                             symbol=symbol,
                             fill_price=fill_price,
                             fee=close_fee,
+                            reason="backtest_end",
                         )
                         logger.info(
                             "backtest_position_force_closed",
@@ -1235,6 +1236,7 @@ class BotEngine:
                         symbol=signal.symbol,
                         fill_price=fill_price,
                         fee=close_fee,
+                        reason="signal_replacement",
                     )
                     logger.info(
                         "signal_replaced",
@@ -1420,19 +1422,12 @@ class BotEngine:
             symbol=symbol,
             fill_price=fill_price,
             fee=close_fee,
+            reason=reason,
         )
 
         # C-02 — record today's win/loss (paper mode only) for the daily summary
         if self._mode == TradingMode.PAPER:
             self._today_trades.append(realized_pnl > Decimal("0"))
-
-        logger.info(
-            "backtest_position_closed",
-            symbol=symbol,
-            reason=reason,
-            fill_price=str(fill_price),
-            realized_pnl=str(realized_pnl),
-        )
 
         # Alert: position closed via stop-loss / take-profit (paper mode only)
         try:

@@ -75,13 +75,13 @@ class TestPortfolioTracker:
         await tracker.open_position(buy_report, signal, stops)
         fill_price = Decimal("55000")
         fee = Decimal("5")
-        realized = await tracker.close_position("BTC/USDT", fill_price, fee)
+        realized = await tracker.close_position("BTC/USDT", fill_price, fee, reason="take_profit")
         # LONG: (55000 - 50000) * 0.01 - 5 = 50 - 5 = 45
         assert realized == Decimal("45")
 
     async def test_close_position_raises_portfolio_error_if_no_position(self, tracker):
         with pytest.raises(PortfolioError, match="No open position"):
-            await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("0"))
+            await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("0"), reason="test")
 
     async def test_update_prices_uses_dataclasses_replace(self, tracker, buy_report, signal, stops):
         await tracker.open_position(buy_report, signal, stops)
@@ -162,7 +162,7 @@ class TestPortfolioTracker:
         # Close at take_profit = 55000 for a profit
         fill_price = Decimal("55000")
         fee = Decimal("5")
-        pnl = await tracker.close_position("BTC/USDT", fill_price, fee)
+        pnl = await tracker.close_position("BTC/USDT", fill_price, fee, reason="take_profit")
         assert pnl > Decimal("0")
         assert tracker._win_count == 1
         assert tracker._loss_count == 0
@@ -173,7 +173,7 @@ class TestPortfolioTracker:
         # Close below stop_loss = 45000 for a loss
         fill_price = Decimal("44000")
         fee = Decimal("5")
-        pnl = await tracker.close_position("BTC/USDT", fill_price, fee)
+        pnl = await tracker.close_position("BTC/USDT", fill_price, fee, reason="stop_loss")
         assert pnl < Decimal("0")
         assert tracker._win_count == 0
         assert tracker._loss_count == 1
@@ -184,7 +184,7 @@ class TestPortfolioTracker:
         # Close at entry price minus fee → zero/negative PnL after fee
         fill_price = Decimal("50000")
         fee = Decimal("50")  # high enough to make realized negative
-        pnl = await tracker.close_position("BTC/USDT", fill_price, fee)
+        pnl = await tracker.close_position("BTC/USDT", fill_price, fee, reason="stop_loss")
         assert pnl <= Decimal("0")
         assert tracker._loss_count == 1
         assert tracker._win_count == 0
@@ -198,7 +198,7 @@ class TestPortfolioTracker:
         # R = 35/60 = 0.58333...
         fill_price = Decimal("55000")
         fee = Decimal("5")
-        await tracker.close_position("BTC/USDT", fill_price, fee)
+        await tracker.close_position("BTC/USDT", fill_price, fee, reason="take_profit")
         expected_r = Decimal("35") / Decimal("60")
         assert tracker._r_history[-1] == expected_r
 
@@ -207,27 +207,27 @@ class TestPortfolioTracker:
         # Entry fee=10 per trade (from ExecutionReportFactory defaults)
         # Trade 1 (BTC @ 55000): realized=50, total_fee=15, realized_net=35, R=0.7
         await tracker.open_position(buy_report, signal, stops)
-        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"))
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
         # Trade 2 (ETH @ 56000): realized=60, total_fee=15, realized_net=45, R=0.9
         r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
         sig2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r2, sig2, stops)
-        await tracker.close_position("ETH/USDT", Decimal("56000"), Decimal("5"))
+        await tracker.close_position("ETH/USDT", Decimal("56000"), Decimal("5"), reason="take_profit")
         # Trade 3 (ADA @ 57000): realized=70, total_fee=15, realized_net=55, R=1.1
         r3 = ExecutionReportFactory.build(symbol="ADA/USDT", side="BUY")
         sig3 = TradingSignalFactory.build(symbol="ADA/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r3, sig3, stops)
-        await tracker.close_position("ADA/USDT", Decimal("57000"), Decimal("5"))
+        await tracker.close_position("ADA/USDT", Decimal("57000"), Decimal("5"), reason="take_profit")
         # Trade 4 (DOT @ 44000): realized=-60, total_fee=15, realized_net=-75, R=-1.5
         r4 = ExecutionReportFactory.build(symbol="DOT/USDT", side="BUY")
         sig4 = TradingSignalFactory.build(symbol="DOT/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r4, sig4, stops)
-        await tracker.close_position("DOT/USDT", Decimal("44000"), Decimal("5"))
+        await tracker.close_position("DOT/USDT", Decimal("44000"), Decimal("5"), reason="stop_loss")
         # Trade 5 (LINK @ 47000): realized=-30, total_fee=15, realized_net=-45, R=-0.9
         r5 = ExecutionReportFactory.build(symbol="LINK/USDT", side="BUY")
         sig5 = TradingSignalFactory.build(symbol="LINK/USDT", signal_type=SignalType.LONG)
         await tracker.open_position(r5, sig5, stops)
-        await tracker.close_position("LINK/USDT", Decimal("47000"), Decimal("5"))
+        await tracker.close_position("LINK/USDT", Decimal("47000"), Decimal("5"), reason="stop_loss")
 
         snap = await tracker.snapshot()
         assert snap.win_count == 3
@@ -236,7 +236,7 @@ class TestPortfolioTracker:
 
     async def test_snapshot_includes_expectancy_fields(self, tracker, buy_report, signal, stops):
         await tracker.open_position(buy_report, signal, stops)
-        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"))
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
         snap = await tracker.snapshot()
         assert isinstance(snap.win_count, int)
         assert isinstance(snap.loss_count, int)
@@ -259,7 +259,7 @@ class TestPortfolioTracker:
         await tracker.open_position(buy_report, signal, zero_risk_stops)
         fill_price = Decimal("55000")
         fee = Decimal("5")
-        await tracker.close_position("BTC/USDT", fill_price, fee)
+        await tracker.close_position("BTC/USDT", fill_price, fee, reason="take_profit")
         expected_r = Decimal("35") / Decimal("10")
         assert tracker._r_history[-1] == expected_r
         assert tracker._win_count == 1  # positive R classified as win

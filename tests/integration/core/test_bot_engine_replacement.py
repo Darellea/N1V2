@@ -209,6 +209,7 @@ class TestBotEngineReplacement:
             symbol="BTC/USDT",
             fill_price=Decimal("51000"),
             fee=expected_fee,
+            reason="signal_replacement",
         )
 
         # Verify open_position was called (new position opened)
