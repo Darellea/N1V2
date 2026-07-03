@@ -191,6 +191,7 @@ class BotEngine:
         self._bar_poll_task: asyncio.Task[None] | None = None
         self._current_bar_timestamp: datetime | None = None
         self._current_bar_index: int | None = None
+        self._current_per_symbol_bar_index: int | None = None
         self._last_report: BacktestReport | None = None
         self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
 
@@ -705,12 +706,10 @@ class BotEngine:
                 return
 
             self._current_bar_timestamp = timestamp
-            # NOTE: _current_bar_index is now the index into all_timestamps,
-            # not a per-symbol bar index.  This affects signal-replacement
-            # min-holding-bars calculation (bars_held = global_ts_idx - entry_bar_index).
-            # For single-symbol backtests the value is identical to the old
-            # per-symbol index.  For multi-symbol backtests it now counts
-            # global ticks instead of per-symbol bars.
+            # NOTE: _current_bar_index is the global tick index (ts_idx).
+            # _current_per_symbol_bar_index is set per-pair inside the
+            # symbol/timeframe loop and is used for position-open &
+            # signal-replacement min-holding-bars checks (Fix 6).
             self._current_bar_index = ts_idx
 
             for symbol in symbols:
@@ -766,6 +765,11 @@ class BotEngine:
                     # Update fill simulator with bars up to current index (no look-ahead)
                     if hasattr(self._executor, "set_bars"):
                         self._executor.set_bars(all_bars[key][: idx + 1])  # type: ignore[union-attr]
+
+                    # Fix 6: Set per-symbol bar index before signal pipeline so
+                    # _signal_qualifies_for_replacement and position-open use per-symbol
+                    # bar count, not the global ts_idx counter.
+                    self._current_per_symbol_bar_index = idx
 
                     await self._process_bars(list(bar_buffers[key]))
                     pair_current_idx[key] += 1
@@ -1275,9 +1279,12 @@ class BotEngine:
 
             # 4. Track position in portfolio (skip pending orders — filled via process_pending)
             if report.status != "PENDING":
+                # Fix 6: Use per-symbol bar index so entry_bar_index is consistent
+                # with the per-symbol counter used in replacement checks.
+                per_sym_idx = self._current_per_symbol_bar_index if self._mode == TradingMode.BACKTEST else self._current_bar_index
                 await self._portfolio_tracker.open_position(
                     report, signal, stops,
-                    entry_bar_index=self._current_bar_index,
+                    entry_bar_index=per_sym_idx,
                 )
                 self._diag_signals_executed += 1
                 logger.info(
@@ -1781,17 +1788,17 @@ class BotEngine:
         if new_conf < existing.entry_confidence + min_delta:
             return False
 
-        # 3. Minimum holding bars (backtest only — bar index available)
-        if self._mode == TradingMode.BACKTEST and self._current_bar_index is not None:
+        # 3. Minimum holding bars (backtest only — per-symbol bar index available)
+        if self._mode == TradingMode.BACKTEST and self._current_per_symbol_bar_index is not None:
             min_bars = self._config.execution.signal_replacement_min_holding_bars
-            bars_held = self._current_bar_index - existing.entry_bar_index
+            bars_held = self._current_per_symbol_bar_index - existing.entry_bar_index
             logger.debug(
                 "replacement_min_bars_check",
                 symbol=signal.symbol,
                 bars_held=bars_held,
                 min_bars=min_bars,
                 would_block=(bars_held < min_bars),
-                current_bar_index=self._current_bar_index,
+                current_per_symbol_bar_index=self._current_per_symbol_bar_index,
                 entry_bar_index=existing.entry_bar_index,
             )
             if bars_held < min_bars:

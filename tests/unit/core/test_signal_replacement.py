@@ -52,6 +52,7 @@ def bot_engine(mock_config: MagicMock) -> MagicMock:
         exchange_client=MagicMock(),
     )
     engine._current_bar_index = 10
+    engine._current_per_symbol_bar_index = 10
     return engine
 
 
@@ -256,8 +257,8 @@ class TestSignalQualifiesForReplacement:
         strong_signal: TradingSignal,
     ) -> None:
         """Position held fewer bars than minimum → skip."""
-        # existing.entry_bar_index=5, current_bar_index=7 → bars_held=2 < 4
-        bot_engine._current_bar_index = 7
+        # existing.entry_bar_index=5, current_per_symbol_bar_index=7 → bars_held=2 < 4
+        bot_engine._current_per_symbol_bar_index = 7
         result = await bot_engine._signal_qualifies_for_replacement(strong_signal, existing_position)
         assert result is False
 
@@ -269,7 +270,7 @@ class TestSignalQualifiesForReplacement:
         strong_signal: TradingSignal,
     ) -> None:
         """Position held enough bars → replace."""
-        # existing.entry_bar_index=5, current_bar_index=10 → bars_held=5 >= 4
+        # existing.entry_bar_index=5, current_per_symbol_bar_index=10 → bars_held=5 >= 4
         result = await bot_engine._signal_qualifies_for_replacement(strong_signal, existing_position)
         assert result is True
 
@@ -282,6 +283,6 @@ class TestSignalQualifiesForReplacement:
     ) -> None:
         """In LIVE/PAPER mode, bar index check is skipped."""
         bot_engine._mode = TradingMode.LIVE
-        bot_engine._current_bar_index = None
+        bot_engine._current_per_symbol_bar_index = None
         result = await bot_engine._signal_qualifies_for_replacement(strong_signal, existing_position)
         assert result is True
