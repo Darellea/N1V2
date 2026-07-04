@@ -72,14 +72,14 @@ class MLConfidenceFilter:
             # --- 4. Drop low-confidence signals ----------------------------
             confidence_decimal = Decimal(str(prediction.confidence))
             if confidence_decimal < self._min_confidence:
-                # logger.debug(
-                #     "DIAG_signal_dropped_ml_confidence",
-                #     signal_id=signal.idempotency_key,
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     confidence=prediction.confidence,
-                #     min_confidence=str(self._min_confidence),
-                # )
+                logger.debug(
+                    "DIAG_signal_dropped_ml_confidence",
+                    signal_id=signal.idempotency_key,
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    confidence=prediction.confidence,
+                    min_confidence=str(self._min_confidence),
+                )
                 continue
 
             # --- 5. Signal passed all gates --------------------------------

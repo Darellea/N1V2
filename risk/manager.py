@@ -48,12 +48,12 @@ class RiskManager(RiskManagerInterface):
             # 1. Circuit breaker check — graduated size reduction
             cb_result = await self._circuit_breaker.check(account, current_time=current_time)
             if cb_result.tripped:
-                # logger.debug(
-                #     "DIAG_dropped_cb_tripped",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     reason=cb_result.reason,
-                # )
+                logger.debug(
+                    "DIAG_dropped_cb_tripped",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    reason=cb_result.reason,
+                )
                 decision = RiskDecision(
                     approved=False,
                     reason=cb_result.reason,
@@ -65,14 +65,14 @@ class RiskManager(RiskManagerInterface):
 
             # 2. Total portfolio exposure cap
             if account.total_exposure_pct >= self._config.risk.max_total_exposure_pct:
-                # logger.debug(
-                #     "DIAG_dropped_exposure",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     reason="max_total_exposure",
-                #     total_exposure_pct=str(account.total_exposure_pct),
-                #     limit=str(self._config.risk.max_total_exposure_pct),
-                # )
+                logger.debug(
+                    "DIAG_dropped_exposure",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    reason="max_total_exposure",
+                    total_exposure_pct=str(account.total_exposure_pct),
+                    limit=str(self._config.risk.max_total_exposure_pct),
+                )
                 decision = RiskDecision(
                     approved=False,
                     reason=(
@@ -87,14 +87,14 @@ class RiskManager(RiskManagerInterface):
 
             # 4. Max open positions
             if account.open_position_count >= self._config.trading.max_open_positions:
-                # logger.debug(
-                #     "DIAG_dropped_exposure",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     reason="max_open_positions",
-                #     open_position_count=account.open_position_count,
-                #     max_open_positions=self._config.trading.max_open_positions,
-                # )
+                logger.debug(
+                    "DIAG_dropped_exposure",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    reason="max_open_positions",
+                    open_position_count=account.open_position_count,
+                    max_open_positions=self._config.trading.max_open_positions,
+                )
                 decision = RiskDecision(
                     approved=False,
                     reason=(
@@ -111,14 +111,14 @@ class RiskManager(RiskManagerInterface):
             # 5. Per-symbol exposure limit
             symbol_exposure = account.exposure_by_symbol.get(signal.symbol, Decimal("0"))
             if symbol_exposure >= self._config.risk.max_symbol_exposure_pct:
-                # logger.debug(
-                #     "DIAG_dropped_exposure",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     reason="max_symbol_exposure",
-                #     symbol_exposure_pct=str(symbol_exposure),
-                #     limit=str(self._config.risk.max_symbol_exposure_pct),
-                # )
+                logger.debug(
+                    "DIAG_dropped_exposure",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    reason="max_symbol_exposure",
+                    symbol_exposure_pct=str(symbol_exposure),
+                    limit=str(self._config.risk.max_symbol_exposure_pct),
+                )
                 decision = RiskDecision(
                     approved=False,
                     reason=(
@@ -142,14 +142,14 @@ class RiskManager(RiskManagerInterface):
                     min_rr = self._config.risk.min_reward_risk_ratio
                     tolerance = self._config.risk.rr_tolerance
                     if rr < min_rr * (Decimal("1") - tolerance):
-                        # logger.debug(
-                        #     "DIAG_dropped_rr_ratio",
-                        #     symbol=signal.symbol,
-                        #     strategy_id=signal.strategy_id,
-                        #     reward_risk_ratio=str(rr),
-                        #     min_reward_risk_ratio=str(min_rr),
-                        #     tolerance=str(tolerance),
-                        # )
+                        logger.debug(
+                            "DIAG_dropped_rr_ratio",
+                            symbol=signal.symbol,
+                            strategy_id=signal.strategy_id,
+                            reward_risk_ratio=str(rr),
+                            min_reward_risk_ratio=str(min_rr),
+                            tolerance=str(tolerance),
+                        )
                         decision = RiskDecision(
                             approved=False,
                             reason=(
@@ -165,12 +165,12 @@ class RiskManager(RiskManagerInterface):
 
             # 7. HOLD signal rejection
             if signal.signal_type == SignalType.NEUTRAL:
-                # logger.debug(
-                #     "DIAG_dropped_hold_signal",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     signal_type=signal.signal_type.value,
-                # )
+                logger.debug(
+                    "DIAG_dropped_hold_signal",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    signal_type=signal.signal_type.value,
+                )
                 decision = RiskDecision(
                     approved=False,
                     reason="Signal type is HOLD/NEUTRAL — no trade",
@@ -209,13 +209,13 @@ class RiskManager(RiskManagerInterface):
         decision: RiskDecision,
     ) -> Decimal:
         try:
-            # logger.info(
-            #     "DIAG_stop_price_raw",
-            #     stop_price_meta=str(signal.metadata.get("stop_price", "MISSING")),
-            #     signal_symbol=signal.symbol,
-            #     signal_type=str(signal.signal_type),
-            #     entry_price=str(signal.current_price),
-            # )
+            logger.info(
+                "DIAG_stop_price_raw",
+                stop_price_meta=str(signal.metadata.get("stop_price", "MISSING")),
+                signal_symbol=signal.symbol,
+                signal_type=str(signal.signal_type),
+                entry_price=str(signal.current_price),
+            )
             return await self._sizer.calculate(signal, account, decision)
         except RiskCalculationError:
             logger.warning(
@@ -223,23 +223,23 @@ class RiskManager(RiskManagerInterface):
                 strategy_id=signal.strategy_id,
                 symbol=signal.symbol,
             )
-            # logger.info(
-            #     "DIAG_zero_size_increment",
-            #     size_returned="0",
-            #     signal_symbol=signal.symbol,
-            #     signal_strategy=signal.strategy_id,
-            #     path="exception_caught",
-            # )
+            logger.info(
+                "DIAG_zero_size_increment",
+                size_returned="0",
+                signal_symbol=signal.symbol,
+                signal_strategy=signal.strategy_id,
+                path="exception_caught",
+            )
             return Decimal("0")
         except Exception:  # noqa: BLE001 — risk layer never propagates
             logger.exception("Unexpected position sizing error")
-            # logger.info(
-            #     "DIAG_zero_size_increment",
-            #     size_returned="0",
-            #     signal_symbol=signal.symbol,
-            #     signal_strategy=signal.strategy_id,
-            #     path="unexpected_exception_caught",
-            # )
+            logger.info(
+                "DIAG_zero_size_increment",
+                size_returned="0",
+                signal_symbol=signal.symbol,
+                signal_strategy=signal.strategy_id,
+                path="unexpected_exception_caught",
+            )
             return Decimal("0")
 
     async def compute_stops(

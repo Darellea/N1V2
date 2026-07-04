@@ -1182,12 +1182,12 @@ class BotEngine:
                 elif "ml confidence" in reason_lower:
                     self._diag_dropped_ml_confidence += 1
                 # HOLD/NEUTRAL signals are expected, not a pipeline loss — no counter
-                # logger.debug(
-                #     "DIAG_signal_rejected_by_risk",
-                #     symbol=signal.symbol,
-                #     strategy_id=signal.strategy_id,
-                #     reason=decision.reason,
-                # )
+                logger.debug(
+                    "DIAG_signal_rejected_by_risk",
+                    symbol=signal.symbol,
+                    strategy_id=signal.strategy_id,
+                    reason=decision.reason,
+                )
                 return
 
             # 2. Inject stop prices into signal metadata so the position
@@ -1199,26 +1199,26 @@ class BotEngine:
 
             # 3. Size position
             size = await self._risk_manager.size_position(signal, account, decision)
-            # logger.info(
-            #     "DIAG_size_transform",
-            #     stage="after_size_position_return",
-            #     size=str(size),
-            #     symbol=signal.symbol,
-            #     strategy_id=signal.strategy_id,
-            #     signal_type=signal.signal_type.value,
-            #     decision_max_position_size=str(decision.max_position_size),
-            #     decision_size_multiplier=str(decision.size_multiplier),
-            # )
+            logger.info(
+                "DIAG_size_transform",
+                stage="after_size_position_return",
+                size=str(size),
+                symbol=signal.symbol,
+                strategy_id=signal.strategy_id,
+                signal_type=signal.signal_type.value,
+                decision_max_position_size=str(decision.max_position_size),
+                decision_size_multiplier=str(decision.size_multiplier),
+            )
             if size <= Decimal("0"):
                 self._diag_dropped_zero_size += 1
-                # logger.info(
-                #     "DIAG_zero_size_increment",
-                #     size_returned=str(size),
-                #     signal_symbol=signal.symbol,
-                #     signal_strategy=signal.strategy_id,
-                #     path="size_position_returned_zero",
-                #     signal_type=signal.signal_type.value,
-                # )
+                logger.info(
+                    "DIAG_zero_size_increment",
+                    size_returned=str(size),
+                    signal_symbol=signal.symbol,
+                    signal_strategy=signal.strategy_id,
+                    path="size_position_returned_zero",
+                    signal_type=signal.signal_type.value,
+                )
                 return
 
             # 3a. Guard: skip or replace if position already open for this symbol
@@ -1269,12 +1269,12 @@ class BotEngine:
                     # Fall through to open new position
                 else:
                     self._diag_dropped_existing_position += 1
-                    # logger.debug(
-                    #     "DIAG_dropped_existing_position",
-                    #     symbol=signal.symbol,
-                    #     strategy_id=signal.strategy_id,
-                    #     reason="replacement_not_stronger",
-                    # )
+                    logger.debug(
+                        "DIAG_dropped_existing_position",
+                        symbol=signal.symbol,
+                        strategy_id=signal.strategy_id,
+                        reason="replacement_not_stronger",
+                    )
                     return
 
             # 3b. Submit order

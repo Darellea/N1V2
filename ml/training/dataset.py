@@ -451,25 +451,19 @@ class DatasetBuilder:
 
         intermediate_consistent = (direction_i2 == direction_i5) & (direction_i3 == direction_i5)
 
-        # Condition 3: volume confirmation (COMMENTED OUT per C-1.1)
-        # Previously the positive label was AND-gated with volume[i] > 20-bar
-        # trailing rolling mean volume.  This caused the model to become a volume
-        # spike detector (76.9% feature importance on volume_ratio).  Re-enable
-        # by uncommenting the block below and adding `& volume_confirmed` to
-        # the np.where condition.
-        #
-        # if volume is not None and len(volume) >= n:
-        #     volume_float = volume.astype(np.float64)
-        #     cumsum = np.zeros(len(volume) + 1, dtype=np.float64)
-        #     np.cumsum(volume_float, out=cumsum[1:])
-        #     rolling_mean = np.full(len(volume), np.nan, dtype=np.float64)
-        #     rolling_mean[19:] = (cumsum[20:] - cumsum[:-20]) / 20.0
-        #     volume_confirmed = volume[:usable_len] > rolling_mean[:usable_len]
-        # else:
-        #     volume_confirmed = np.ones(usable_len, dtype=bool)
+        # Condition 3: volume confirmation
+        if volume is not None and len(volume) >= n:
+            volume_float = volume.astype(np.float64)
+            cumsum = np.zeros(len(volume) + 1, dtype=np.float64)
+            np.cumsum(volume_float, out=cumsum[1:])
+            rolling_mean = np.full(len(volume), np.nan, dtype=np.float64)
+            rolling_mean[19:] = (cumsum[20:] - cumsum[:-20]) / 20.0
+            volume_confirmed = volume[:usable_len] > rolling_mean[:usable_len]
+        else:
+            volume_confirmed = np.ones(usable_len, dtype=bool)
 
         labels = np.where(
-            strong_return & intermediate_consistent,
+            strong_return & intermediate_consistent & volume_confirmed,
             1,
             0,
         ).astype(np.int32)
