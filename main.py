@@ -159,7 +159,7 @@ async def _run_optimize(
     for trial in result.all_trials:
         trials_data.append({
             "params": {k: str(v) for k, v in trial.params.items()},
-            "metric_value": str(trial.metric_value),
+            "trial_score": str(trial.trial_score),
             "report": {
                 "total_return_pct": str(trial.report.total_return_pct),
                 "max_drawdown_pct": str(trial.report.max_drawdown_pct),

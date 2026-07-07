@@ -23,6 +23,7 @@ from optimizer.engine import (
     _MIN_WIN_RATE,
 )
 from optimizer.search import CategoricalParameter, ParameterRange, SearchSpace
+from optimizer.wfo import compute_composite, aggregate_scores
 
 
 # ===================================================================
@@ -61,6 +62,12 @@ def _make_report(
         total_fees_paid=Decimal("0"),
         equity_curve=[Decimal("10000"), Decimal("11000")],
     )
+
+
+def _expected_trial_score(report: BacktestReport) -> Decimal:
+    """Compute the expected trial_score for a single-fold run."""
+    composite = compute_composite(report)
+    return aggregate_scores([composite], Decimal("0.5"))
 
 
 def _make_search_space(size: int = 4) -> SearchSpace:
@@ -105,7 +112,7 @@ class TestTrialResult:
     def test_frozen_dataclass(self) -> None:
         tr = TrialResult(
             params={"p": Decimal("1")},
-            metric_value=Decimal("1.5"),
+            trial_score=Decimal("1.5"),
             report=_make_report(),
         )
         with pytest.raises(AttributeError):
@@ -120,7 +127,7 @@ class TestTrialResult:
 class TestOptimizationResult:
     def test_frozen_dataclass(self) -> None:
         report = _make_report()
-        trial = TrialResult(params={"p": Decimal("1")}, metric_value=Decimal("1.5"), report=report)
+        trial = TrialResult(params={"p": Decimal("1")}, trial_score=Decimal("1.5"), report=report)
         result = OptimizationResult(
             best_params={"p": Decimal("1")},
             best_metric_value=Decimal("1.5"),
@@ -134,7 +141,7 @@ class TestOptimizationResult:
 
     def test_created_at_default_is_utc_aware(self) -> None:
         report = _make_report()
-        trial = TrialResult(params={"p": Decimal("1")}, metric_value=Decimal("1.5"), report=report)
+        trial = TrialResult(params={"p": Decimal("1")}, trial_score=Decimal("1.5"), report=report)
         result = OptimizationResult(
             best_params={"p": Decimal("1")},
             best_metric_value=Decimal("1.5"),
@@ -148,7 +155,7 @@ class TestOptimizationResult:
 
     def test_naive_created_at_raises(self) -> None:
         report = _make_report()
-        trial = TrialResult(params={"p": Decimal("1")}, metric_value=Decimal("1.5"), report=report)
+        trial = TrialResult(params={"p": Decimal("1")}, trial_score=Decimal("1.5"), report=report)
         with pytest.raises(ValueError, match="must be timezone-aware"):
             OptimizationResult(
                 best_params={"p": Decimal("1")},
@@ -162,8 +169,8 @@ class TestOptimizationResult:
 
     def test_all_trials_tuple_preserved(self) -> None:
         report = _make_report()
-        t1 = TrialResult(params={"p": Decimal("1")}, metric_value=Decimal("1.5"), report=report)
-        t2 = TrialResult(params={"p": Decimal("2")}, metric_value=Decimal("2.0"), report=report)
+        t1 = TrialResult(params={"p": Decimal("1")}, trial_score=Decimal("1.5"), report=report)
+        t2 = TrialResult(params={"p": Decimal("2")}, trial_score=Decimal("2.0"), report=report)
         result = OptimizationResult(
             best_params={"p": Decimal("2")},
             best_metric_value=Decimal("2.0"),
@@ -329,6 +336,7 @@ class TestOptimizerEngineRunSuccess:
     @pytest.mark.asyncio
     async def test_single_trial_returns_result(self) -> None:
         report = _make_report(metric_value=Decimal("1.5"))
+        expected_score = _expected_trial_score(report)
         factory = _make_factory()
         bot_engine = factory.create.return_value
         bot_engine.last_report = report
@@ -339,7 +347,7 @@ class TestOptimizerEngineRunSuccess:
 
         result = await engine.run(datetime.now(UTC), datetime.now(UTC))
         assert isinstance(result, OptimizationResult)
-        assert result.best_metric_value == Decimal("1.5")
+        assert result.best_metric_value == expected_score
         assert result.best_report is report
         assert result.target_metric == "sharpe_ratio"
         assert result.total_trials == 1
@@ -347,13 +355,14 @@ class TestOptimizerEngineRunSuccess:
 
     @pytest.mark.asyncio
     async def test_tracks_best_params(self) -> None:
-        """Engine should pick the trial with highest metric_value.
+        """Engine should pick the trial with highest trial_score.
 
         Each trial reuses the same bot_engine mock, but last_report stays
         constant — all reports have the same metric_value. We verify that
-        all 3 trials produce the same metric.
+        all 3 trials produce the same score.
         """
         r1 = _make_report(metric_value=Decimal("1.5"))
+        expected_score = _expected_trial_score(r1)
 
         factory = _make_factory()
         bot_engine = factory.create.return_value
@@ -364,13 +373,14 @@ class TestOptimizerEngineRunSuccess:
         engine = OptimizerEngine(factory=factory, search_space=ss, config=cfg)
 
         result = await engine.run(datetime.now(UTC), datetime.now(UTC))
-        assert result.best_metric_value == Decimal("1.5")
+        assert result.best_metric_value == expected_score
         assert result.total_trials == 3
 
     @pytest.mark.asyncio
     async def test_backtest_error_skips_trial(self) -> None:
         """A failing trial should be skipped; remaining trials still produce result."""
         r1 = _make_report(metric_value=Decimal("1.0"))
+        expected_score = _expected_trial_score(r1)
         factory = _make_factory()
         bot_engine = factory.create.return_value
         bot_engine.start = AsyncMock(
@@ -383,7 +393,7 @@ class TestOptimizerEngineRunSuccess:
         engine = OptimizerEngine(factory=factory, search_space=ss, config=cfg)
 
         result = await engine.run(datetime.now(UTC), datetime.now(UTC))
-        assert result.best_metric_value == Decimal("1.0")
+        assert result.best_metric_value == expected_score
         assert result.total_trials == 1
 
     @pytest.mark.asyncio
@@ -421,6 +431,7 @@ class TestOptimizerEngineRunSuccess:
     @pytest.mark.asyncio
     async def test_all_trials_tuple_contains_trial_results(self) -> None:
         report = _make_report(metric_value=Decimal("1.5"))
+        expected_score = _expected_trial_score(report)
         factory = _make_factory()
         bot_engine = factory.create.return_value
         bot_engine.last_report = report
@@ -432,7 +443,7 @@ class TestOptimizerEngineRunSuccess:
         result = await engine.run(datetime.now(UTC), datetime.now(UTC))
         for trial in result.all_trials:
             assert isinstance(trial, TrialResult)
-            assert trial.metric_value == Decimal("1.5")
+            assert trial.trial_score == expected_score
             assert isinstance(trial.params, dict)
             assert "risk.risk_per_trade_pct" in trial.params
 
@@ -469,7 +480,7 @@ class TestOptimizerEngineRunSuccess:
 
         await engine.run(datetime.now(UTC), datetime.now(UTC))
 
-        log_events = [e for e in structlog_capture if e.get("event") == "optimizer_trial_failed"]
+        log_events = [e for e in structlog_capture if e.get("event") == "optimizer_fold_failed"]
         assert len(log_events) == 1
         assert log_events[0]["trial_number"] == 1
 
@@ -496,7 +507,7 @@ class TestOptimizerEngineRunSuccess:
         with pytest.raises(OptimizerError, match="All optimizer trials failed"):
             await engine.run(datetime.now(UTC), datetime.now(UTC))
 
-        log_events = [e for e in structlog_capture if e.get("event") == "optimizer_trial_missing_metric"]
+        log_events = [e for e in structlog_capture if e.get("event") == "optimizer_fold_filtered"]
         assert len(log_events) == 2  # both trials fail
         assert log_events[0]["trial_number"] == 1
         assert log_events[1]["trial_number"] == 2

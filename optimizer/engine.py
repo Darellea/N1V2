@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import random
+import warnings
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,6 +18,13 @@ from infrastructure.enums import TradingMode
 from infrastructure.exceptions import BacktestError, OptimizerError
 
 from optimizer.search import SearchSpace
+from optimizer.wfo import (
+    _N_FOLDS,
+    _VARIANCE_PENALTY,
+    aggregate_scores,
+    compute_composite,
+    generate_folds,
+)
 
 _MIN_TRADES: int = 50
 _MAX_DRAWDOWN_PCT: Decimal = Decimal("15")
@@ -28,8 +36,10 @@ logger = structlog.get_logger(__name__)
 @dataclass(frozen=True)
 class TrialResult:
     params: dict[str, Decimal | str]
-    metric_value: Decimal
+    trial_score: Decimal
     report: BacktestReport
+    fold_reports: tuple[BacktestReport, ...] = ()
+    fold_scores: tuple[Decimal, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,15 +80,32 @@ class OptimizerEngine:
         seed = self._config.optimizer.random_seed
         target_metric = self._config.optimizer.target_metric
 
+        # Warn once if target_metric is non-default (ignored under walk-forward scoring)
+        if target_metric != "sharpe_ratio":
+            logger.warning(
+                "optimizer_target_metric_ignored",
+                target_metric=target_metric,
+                message="target_metric is ignored under walk-forward scoring; "
+                "composite objective (Sharpe * (1 - DD%/100)) is used instead",
+            )
+
         if len(all_params) <= max_iterations:
             sampled = all_params
         else:
             random.seed(seed)
             sampled = random.sample(all_params, max_iterations)
 
+        # Pre-compute folds once for the full date range
+        folds = generate_folds(start, end, _N_FOLDS)
+        logger.info(
+            "optimizer_folds_generated",
+            n_folds=len(folds),
+            folds=[(s.isoformat(), e.isoformat()) for s, e in folds],
+        )
+
         trials: list[TrialResult] = []
         best_params: dict[str, Decimal | str] = {}
-        best_metric_value = Decimal("-Inf")
+        best_trial_score = Decimal("-Inf")
         best_report: BacktestReport | None = None
         interrupted = False
 
@@ -86,6 +113,11 @@ class OptimizerEngine:
             # --- Parallel execution path ---
             config_dict = self._config.model_dump()
             total_planned = len(sampled)
+
+            def serialize_folds(
+                folds: list[tuple[datetime, datetime]],
+            ) -> list[tuple[str, str]]:
+                return [(s.isoformat(), e.isoformat()) for s, e in folds]
 
             try:
                 with concurrent.futures.ProcessPoolExecutor(
@@ -98,12 +130,11 @@ class OptimizerEngine:
                         args = (
                             config_dict,
                             _serialize_params(params),
-                            start.isoformat(),
-                            end.isoformat(),
                             target_metric,
                             _MIN_TRADES,
                             float(_MAX_DRAWDOWN_PCT),
                             float(_MIN_WIN_RATE),
+                            serialize_folds(folds),
                         )
                         future = executor.submit(_run_trial_worker, args)
                         future_to_idx[future] = idx
@@ -124,11 +155,11 @@ class OptimizerEngine:
                                 "optimizer_trial_complete",
                                 trial_number=idx + 1,
                                 params=_serialize_params(result.params),
-                                metric_value=str(result.metric_value),
+                                trial_score=str(result.trial_score),
                             )
                             trials.append(result)
-                            if result.metric_value > best_metric_value:
-                                best_metric_value = result.metric_value
+                            if result.trial_score > best_trial_score:
+                                best_trial_score = result.trial_score
                                 best_params = dict(result.params)
                                 best_report = result.report
                         else:
@@ -145,107 +176,138 @@ class OptimizerEngine:
                 interrupted = True
 
         else:
-            # --- Sequential execution path (original) ---
+            # --- Sequential execution path ---
             for idx, params in enumerate(sampled):
                 try:
                     trial_config = _apply_params(self._config, params)
 
-                    # Inject date range into trial config for BotEngine._backtest_loop()
-                    trial_config = trial_config.model_copy(update={
-                        "backtest": trial_config.backtest.model_copy(update={
-                            "start_date": start,
-                            "end_date": end,
+                    # Run one backtest per fold, sharing the same param set
+                    fold_reports: list[BacktestReport] = []
+                    fold_composites: list[Decimal] = []
+                    fold_rejected = False
+
+                    for fold_idx, (fold_start, fold_end) in enumerate(folds):
+                        # Inject fold date range
+                        fold_config = trial_config.model_copy(update={
+                            "backtest": trial_config.backtest.model_copy(update={
+                                "start_date": fold_start,
+                                "end_date": fold_end,
+                            })
                         })
-                    })
 
-                    # Create fresh BotEngine per trial —
-                    # prevents cross-trial state contamination (Bug 2 fix).
-                    try:
-                        bot_engine = await self._factory.create(
-                            TradingMode.BACKTEST, trial_config,
-                        )
-                    except Exception:
-                        logger.warning(
-                            "optimizer_trial_factory_failed",
-                            trial_number=idx + 1,
-                            params=_serialize_params(params),
-                        )
-                        continue
-
-                    try:
-                        await bot_engine.start()
-                        report = bot_engine.last_report
-                        if report is None:
+                        # Create fresh BotEngine per fold
+                        try:
+                            bot_engine = await self._factory.create(
+                                TradingMode.BACKTEST, fold_config,
+                            )
+                        except Exception:
                             logger.warning(
-                                "optimizer_trial_no_report",
+                                "optimizer_fold_factory_failed",
                                 trial_number=idx + 1,
+                                fold=fold_idx + 1,
                                 params=_serialize_params(params),
                             )
-                            continue
-                    except BacktestError:
-                        logger.warning(
-                            "optimizer_trial_failed",
+                            fold_rejected = True
+                            break
+
+                        try:
+                            await bot_engine.start()
+                            report = bot_engine.last_report
+                            if report is None:
+                                logger.warning(
+                                    "optimizer_fold_no_report",
+                                    trial_number=idx + 1,
+                                    fold=fold_idx + 1,
+                                    params=_serialize_params(params),
+                                )
+                                fold_rejected = True
+                                break
+                        except BacktestError:
+                            logger.warning(
+                                "optimizer_fold_failed",
+                                trial_number=idx + 1,
+                                fold=fold_idx + 1,
+                                params=_serialize_params(params),
+                            )
+                            fold_rejected = True
+                            break
+
+                        # Constraint filtering per fold — fail entire trial if any fold fails
+                        if report.total_trades < _MIN_TRADES:
+                            logger.debug(
+                                "optimizer_fold_filtered",
+                                reason="insufficient_trades",
+                                total_trades=report.total_trades,
+                                trial_number=idx + 1,
+                                fold=fold_idx + 1,
+                            )
+                            fold_rejected = True
+                            break
+                        if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
+                            logger.debug(
+                                "optimizer_fold_filtered",
+                                reason="excessive_drawdown",
+                                max_drawdown_pct=str(report.max_drawdown_pct),
+                                limit=str(_MAX_DRAWDOWN_PCT),
+                                trial_number=idx + 1,
+                                fold=fold_idx + 1,
+                            )
+                            fold_rejected = True
+                            break
+                        if report.win_rate < _MIN_WIN_RATE:
+                            logger.debug(
+                                "optimizer_fold_filtered",
+                                reason="low_win_rate",
+                                win_rate=str(report.win_rate),
+                                trial_number=idx + 1,
+                                fold=fold_idx + 1,
+                            )
+                            fold_rejected = True
+                            break
+
+                        composite = compute_composite(report)
+                        fold_reports.append(report)
+                        fold_composites.append(composite)
+
+                    if fold_rejected:
+                        logger.debug(
+                            "optimizer_trial_fold_rejected",
                             trial_number=idx + 1,
                             params=_serialize_params(params),
                         )
                         continue
 
-                    metric_raw = getattr(report, target_metric, None)
-                    if metric_raw is None:
-                        logger.warning(
-                            "optimizer_trial_missing_metric",
+                    if not fold_composites:
+                        logger.debug(
+                            "optimizer_trial_no_folds",
                             trial_number=idx + 1,
-                            target_metric=target_metric,
+                            params=_serialize_params(params),
                         )
                         continue
 
-                    metric_value = _to_decimal(metric_raw)
-
-                    # Constraint filtering — discard invalid trials (Fix 3)
-                    if report.total_trades < _MIN_TRADES:
-                        logger.debug(
-                            "optimizer_trial_filtered",
-                            reason="insufficient_trades",
-                            total_trades=report.total_trades,
-                            trial_number=idx + 1,
-                        )
-                        continue
-                    if report.max_drawdown_pct > _MAX_DRAWDOWN_PCT:
-                        logger.debug(
-                            "optimizer_trial_filtered",
-                            reason="excessive_drawdown",
-                            max_drawdown_pct=str(report.max_drawdown_pct),
-                            limit=str(_MAX_DRAWDOWN_PCT),
-                            trial_number=idx + 1,
-                        )
-                        continue
-                    if report.win_rate < _MIN_WIN_RATE:
-                        logger.debug(
-                            "optimizer_trial_filtered",
-                            reason="low_win_rate",
-                            win_rate=str(report.win_rate),
-                            trial_number=idx + 1,
-                        )
-                        continue
+                    trial_score = aggregate_scores(fold_composites, _VARIANCE_PENALTY)
 
                     logger.info(
                         "optimizer_trial_complete",
                         trial_number=idx + 1,
                         params=_serialize_params(params),
-                        metric_value=str(metric_value),
+                        trial_score=str(trial_score),
+                        fold_scores=[str(s) for s in fold_composites],
                     )
 
                     trial = TrialResult(
                         params=dict(params),
-                        metric_value=metric_value,
-                        report=report,
+                        trial_score=trial_score,
+                        report=fold_reports[-1],  # Last fold's report for reference
+                        fold_reports=tuple(fold_reports),
+                        fold_scores=tuple(fold_composites),
                     )
                     trials.append(trial)
 
-                    if metric_value > best_metric_value:
-                        best_metric_value = metric_value
+                    if trial_score > best_trial_score:
+                        best_trial_score = trial_score
                         best_params = dict(params)
-                        best_report = report
+                        best_report = fold_reports[-1]
 
                 except (KeyboardInterrupt, asyncio.CancelledError):
                     logger.warning(
@@ -270,14 +332,15 @@ class OptimizerEngine:
         logger.info(
             "optimizer_complete",
             best_params=_serialize_params(best_params),
-            best_metric_value=str(best_metric_value),
+            best_trial_score=str(best_trial_score),
             total_trials=len(trials),
             interrupted=interrupted,
+            note="Walk-forward scoring with risk-adjusted composite objective",
         )
 
         return OptimizationResult(
             best_params=best_params,
-            best_metric_value=best_metric_value,
+            best_metric_value=best_trial_score,
             best_report=best_report,
             all_trials=tuple(trials),
             target_metric=target_metric,
@@ -314,16 +377,24 @@ def _serialize_params(params: dict[str, Decimal | str]) -> dict[str, Decimal | s
 
 
 # ---------------------------------------------------------------------------
-# Parallel trial execution helpers (module-level for ProcessPoolExecutor pickling)
+# Per-fold backtest runner (async, called from both sequential and parallel
+# paths).  Kept as a module-level helper for pickling in ProcessPoolExecutor.
 # ---------------------------------------------------------------------------
 
 
-async def _run_trial_async(trial_config: N1V2Config) -> BacktestReport | None:
-    """Execute one backtest trial inside a worker process event loop."""
+async def _run_fold(trial_config: N1V2Config) -> BacktestReport | None:
+    """Execute one backtest fold inside a worker process event loop."""
     factory = BotFactory()
     bot_engine = await factory.create(TradingMode.BACKTEST, trial_config)
     await bot_engine.start()
     return bot_engine.last_report
+
+
+# ---------------------------------------------------------------------------
+# Parallel trial execution worker (module-level for ProcessPoolExecutor
+# pickling).  Each worker runs the fold loop independently, with the same
+# walk-forward logic as the sequential path.
+# ---------------------------------------------------------------------------
 
 
 def _run_trial_worker(args: tuple) -> TrialResult | None:
@@ -335,12 +406,11 @@ def _run_trial_worker(args: tuple) -> TrialResult | None:
     (
         config_dict,
         params_str,
-        start_iso,
-        end_iso,
-        target_metric,
+        target_metric,          # kept for backward compat, not used in scoring
         min_trades,
         max_drawdown_pct,
         min_win_rate,
+        folds_iso,               # list of (start_iso, end_iso) tuples
     ) = args
 
     _wlogger = structlog.get_logger("optimizer.worker")
@@ -351,41 +421,49 @@ def _run_trial_worker(args: tuple) -> TrialResult | None:
 
         trial_config = _apply_params(config, params)
 
-        # Inject date range
-        start = datetime.fromisoformat(start_iso)
-        end = datetime.fromisoformat(end_iso)
-        trial_config = trial_config.model_copy(update={
-            "backtest": trial_config.backtest.model_copy(update={
-                "start_date": start,
-                "end_date": end,
+        # Run one backtest per fold
+        fold_reports: list[BacktestReport] = []
+        fold_composites: list[Decimal] = []
+
+        for fold_idx, (fold_start_iso, fold_end_iso) in enumerate(folds_iso):
+            fold_start = datetime.fromisoformat(fold_start_iso)
+            fold_end = datetime.fromisoformat(fold_end_iso)
+
+            fold_config = trial_config.model_copy(update={
+                "backtest": trial_config.backtest.model_copy(update={
+                    "start_date": fold_start,
+                    "end_date": fold_end,
+                })
             })
-        })
 
-        # Run the full async chain in a fresh event loop
-        report = asyncio.run(_run_trial_async(trial_config))
+            report = asyncio.run(_run_fold(fold_config))
 
-        if report is None:
+            if report is None:
+                return None
+
+            # Constraint filtering per fold — fail entire trial if any fold fails
+            if report.total_trades < min_trades:
+                return None
+            if Decimal(str(report.max_drawdown_pct)) > Decimal(str(max_drawdown_pct)):
+                return None
+            if Decimal(str(report.win_rate)) < Decimal(str(min_win_rate)):
+                return None
+
+            composite = compute_composite(report)
+            fold_reports.append(report)
+            fold_composites.append(composite)
+
+        if not fold_composites:
             return None
 
-        # Extract metric
-        metric_raw = getattr(report, target_metric, None)
-        if metric_raw is None:
-            return None
-
-        metric_value = _to_decimal(metric_raw)
-
-        # Constraint filtering (mirrors sequential path thresholds)
-        if report.total_trades < min_trades:
-            return None
-        if Decimal(str(report.max_drawdown_pct)) > Decimal(str(max_drawdown_pct)):
-            return None
-        if Decimal(str(report.win_rate)) < Decimal(str(min_win_rate)):
-            return None
+        trial_score = aggregate_scores(fold_composites, _VARIANCE_PENALTY)
 
         return TrialResult(
             params=dict(params),
-            metric_value=metric_value,
-            report=report,
+            trial_score=trial_score,
+            report=fold_reports[-1],
+            fold_reports=tuple(fold_reports),
+            fold_scores=tuple(fold_composites),
         )
     except Exception as exc:
         _wlogger.error(
