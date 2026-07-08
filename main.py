@@ -106,15 +106,9 @@ def _populate_search_space(space: SearchSpace, config: N1V2Config) -> None:
     ))
     space.add_range(ParameterRange(
         name="risk.max_total_exposure_pct",
-        min_value=Decimal("0.35"),
+        min_value=Decimal("0.30"),
         max_value=Decimal("0.60"),
         step=Decimal("0.05"),
-    ))
-    space.add_range(ParameterRange(
-        name="risk.min_ml_confidence",
-        min_value=Decimal("0.30"),
-        max_value=Decimal("0.70"),
-        step=Decimal("0.10"),
     ))
 
 

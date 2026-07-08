@@ -61,6 +61,9 @@ class PortfolioTracker:
         # Per-symbol closed trade records for breakdown reporting
         self._closed_trades: list[dict] = []
 
+        # Fix 15a — per-symbol trailing stop watermarks for per-bar trailing updates
+        self._trailing_watermarks: dict[str, Decimal] = {}
+
         # Fix 2a — total fees paid accumulator (entry + exit)
         self._total_fees_paid: Decimal = Decimal("0")
 
@@ -173,6 +176,10 @@ class PortfolioTracker:
             position = self._positions.pop(symbol, None)
             if position is None:
                 raise PortfolioError(f"No open position for {symbol}")
+
+            # Fix 15a — clear trailing watermark so a future position on the same
+            # symbol does not inherit a stale watermark from the closed position.
+            self.clear_trailing_watermark(symbol)
 
             # Realized P&L = (fill_price - entry_price) * quantity for LONG, negated for SHORT
             if position.side is SignalType.LONG:
@@ -311,6 +318,90 @@ class PortfolioTracker:
                     current_price=price,
                     unrealized_pnl=new_unrealized,
                 )
+
+    # ------------------------------------------------------------------
+    # Fix 15a — trailing stop per-bar updates
+    # ------------------------------------------------------------------
+
+    def update_trailing_stop(
+        self,
+        symbol: str,
+        current_price: Decimal,
+        atr: Decimal,
+    ) -> None:
+        """Per-bar trailing stop update — ratchets stop-loss toward price.
+
+        No-op if ``stop_calculator != "trailing"`` or *symbol* has no open
+        position.  Gating is internal so call sites invoke unconditionally.
+        """
+        # Gate 1 — only active when trailing stop calculator is configured
+        if self._config.risk.stop_calculator != "trailing":
+            return
+
+        position = self._positions.get(symbol)
+        if position is None:
+            return
+
+        entry_price = position.entry_price
+        is_long = position.side is SignalType.LONG
+
+        # Gate 2 — initialise watermark on first call for this symbol
+        if symbol not in self._trailing_watermarks:
+            self._trailing_watermarks[symbol] = entry_price
+
+        watermark = self._trailing_watermarks[symbol]
+
+        # Step 1 — update watermark to the extreme price seen so far
+        if is_long:
+            watermark = max(watermark, current_price)
+        else:
+            watermark = min(watermark, current_price)
+        self._trailing_watermarks[symbol] = watermark
+
+        # Step 2 — check activation threshold
+        if is_long:
+            move_pct = (watermark - entry_price) / entry_price
+        else:
+            move_pct = (entry_price - watermark) / entry_price
+
+        if move_pct < self._config.risk.trailing_stop_activation_pct:
+            return  # not yet activated — watermark tracking only
+
+        # Step 3 — compute candidate trailing stop
+        trailing_distance = atr * self._config.risk.trailing_stop_atr_multiplier
+        if is_long:
+            candidate_stop = watermark - trailing_distance
+        else:
+            candidate_stop = watermark + trailing_distance
+
+        # Step 4 — ratchet: never loosen the stop
+        old_stop = position.stop_loss
+        if is_long:
+            new_stop = max(old_stop, candidate_stop)
+        else:
+            new_stop = min(old_stop, candidate_stop)
+
+        if new_stop == old_stop:
+            return  # no change
+
+        # Step 5 — replace position with updated stop_loss
+        self._positions[symbol] = replace(position, stop_loss=new_stop)
+
+        logger.info(
+            "trailing_stop_updated",
+            symbol=symbol,
+            old_stop=str(old_stop),
+            new_stop=str(new_stop),
+            watermark=str(watermark),
+        )
+
+    def clear_trailing_watermark(self, symbol: str) -> None:
+        """Remove trailing watermark for *symbol* — called when a position closes.
+
+        Prevents stale watermarks from leaking into a future position on the
+        same symbol.
+        """
+        self._trailing_watermarks.pop(symbol, None)
 
     async def snapshot(self) -> AccountSnapshot:
         """Build and return the current ``AccountSnapshot``."""

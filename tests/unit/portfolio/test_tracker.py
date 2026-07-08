@@ -299,3 +299,168 @@ class TestPortfolioTracker:
         await tracker.open_position(r2, s2, stops)
         snap = await tracker.snapshot()
         assert snap.open_position_count == 2
+
+    # ------------------------------------------------------------------
+    # Fix 15a — trailing stop per-bar update tests
+    # ------------------------------------------------------------------
+
+
+@pytest.fixture
+def trailing_tracker(event_bus, config):
+    """PortfolioTracker with stop_calculator='trailing' and trailing config set."""
+    from decimal import Decimal
+    import copy
+    cfg = copy.deepcopy(config)
+    cfg.portfolio.initial_cash = Decimal("10000")
+    cfg.risk.stop_calculator = "trailing"
+    cfg.risk.trailing_stop_activation_pct = Decimal("0.01")  # 1%
+    cfg.risk.trailing_stop_atr_multiplier = Decimal("2.0")
+    event_bus.subscribe = AsyncMock()
+    return PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+
+class TestTrailingStop:
+    """Unit tests for PortfolioTracker.update_trailing_stop() and clear_trailing_watermark()."""
+
+    async def _open_long(self, tracker, symbol="BTC/USDT", stop=Decimal("45000"), tp=Decimal("55000")):
+        """Helper: open a LONG position (entry=50000 from factory default)."""
+        report = ExecutionReportFactory.build(symbol=symbol, side="BUY")
+        signal = TradingSignalFactory.build(symbol=symbol, signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=stop, take_profit=tp)
+        await tracker.open_position(report, signal, stops)
+
+    async def _open_short(self, tracker, symbol="BTC/USDT", stop=Decimal("55000"), tp=Decimal("45000")):
+        """Helper: open a SHORT position (entry=50000 from factory default)."""
+        report = ExecutionReportFactory.build(symbol=symbol, side="SELL")
+        signal = TradingSignalFactory.build(symbol=symbol, signal_type=SignalType.SHORT)
+        stops = StopLevels(stop_loss=stop, take_profit=tp)
+        await tracker.open_position(report, signal, stops)
+
+    # --- Gate: stop_calculator != "trailing" ---
+
+    async def test_noop_when_stop_calculator_not_trailing(self, tracker):
+        """update_trailing_stop is no-op when stop_calculator != 'trailing'."""
+        await self._open_long(tracker)
+        old_stop = tracker._positions["BTC/USDT"].stop_loss
+        tracker.update_trailing_stop("BTC/USDT", Decimal("55000"), Decimal("1000"))
+        assert tracker._positions["BTC/USDT"].stop_loss == old_stop
+        assert "BTC/USDT" not in tracker._trailing_watermarks
+
+    # --- Gate: symbol not in positions ---
+
+    async def test_noop_when_symbol_not_in_positions(self, trailing_tracker):
+        """update_trailing_stop is no-op when symbol has no open position."""
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("55000"), Decimal("1000"))
+        assert "BTC/USDT" not in trailing_tracker._trailing_watermarks
+
+    # --- Watermark initialization ---
+
+    async def test_watermark_initialized_to_entry_price(self, trailing_tracker):
+        """Watermark initializes to entry_price on first call."""
+        await self._open_long(trailing_tracker)
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50000"), Decimal("1000"))
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("50000")
+
+    # --- LONG watermark update ---
+
+    async def test_long_watermark_tracks_max_price(self, trailing_tracker):
+        """LONG watermark updates to max(current_price, watermark)."""
+        await self._open_long(trailing_tracker)
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50500"), Decimal("1000"))
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("50500")
+        # Lower price should not reduce watermark
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50200"), Decimal("1000"))
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("50500")
+
+    # --- SHORT watermark update ---
+
+    async def test_short_watermark_tracks_min_price(self, trailing_tracker):
+        """SHORT watermark updates to min(current_price, watermark)."""
+        await self._open_short(trailing_tracker)
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("49500"), Decimal("1000"))
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("49500")
+        # Higher price should not reduce watermark
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("49800"), Decimal("1000"))
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("49500")
+
+    # --- Activation threshold boundary ---
+
+    async def test_trailing_not_activated_below_threshold(self, trailing_tracker):
+        """Stop does not move when move_pct < activation_pct."""
+        await self._open_long(trailing_tracker, stop=Decimal("45000"))
+        # Move to 50400 → (50400-50000)/50000 = 0.008 = 0.8% < 1% threshold
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50400"), Decimal("1000"))
+        assert trailing_tracker._positions["BTC/USDT"].stop_loss == Decimal("45000")
+
+    async def test_trailing_activated_at_threshold(self, trailing_tracker):
+        """Stop activates when move_pct >= activation_pct."""
+        await self._open_long(trailing_tracker, stop=Decimal("45000"))
+        # Move to 50500 → (50500-50000)/50000 = 0.01 = 1% >= 1% threshold
+        # candidate = 50500 - (1000 * 2.0) = 50500 - 2000 = 48500
+        # ratchet = max(45000, 48500) = 48500
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50500"), Decimal("1000"))
+        assert trailing_tracker._positions["BTC/USDT"].stop_loss == Decimal("48500")
+
+    # --- Ratchet never-loosens (LONG) ---
+
+    async def test_long_ratchet_never_loosens(self, trailing_tracker):
+        """LONG trailing stop only increases, never decreases."""
+        await self._open_long(trailing_tracker, stop=Decimal("45000"))
+        # Bar 1: price=51000, atr=1000 → candidate=51000-2000=49000, ratchet=max(45000,49000)=49000
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("51000"), Decimal("1000"))
+        assert trailing_tracker._positions["BTC/USDT"].stop_loss == Decimal("49000")
+        # Bar 2: price drops to 50500, atr=1000 → candidate=50500-2000=48500, ratchet=max(49000,48500)=49000
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50500"), Decimal("1000"))
+        assert trailing_tracker._positions["BTC/USDT"].stop_loss == Decimal("49000")
+
+    # --- Ratchet never-loosens (SHORT) ---
+
+    async def test_short_ratchet_never_loosens(self, trailing_tracker):
+        """SHORT trailing stop only decreases, never increases."""
+        await self._open_short(trailing_tracker, stop=Decimal("55000"))
+        # Bar 1: price=49000, atr=1000 → candidate=49000+2000=51000, ratchet=min(55000,51000)=51000
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("49000"), Decimal("1000"))
+        assert trailing_tracker._positions["BTC/USDT"].stop_loss == Decimal("51000")
+        # Bar 2: price rises to 49500, atr=1000 → candidate=49500+2000=51500, ratchet=min(51000,51500)=51000
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("49500"), Decimal("1000"))
+        assert trailing_tracker._positions["BTC/USDT"].stop_loss == Decimal("51000")
+
+    # --- clear_trailing_watermark ---
+
+    async def test_clear_trailing_watermark_removes_watermark(self, trailing_tracker):
+        """clear_trailing_watermark removes the watermark for the symbol."""
+        await self._open_long(trailing_tracker)
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50000"), Decimal("1000"))
+        assert "BTC/USDT" in trailing_tracker._trailing_watermarks
+        trailing_tracker.clear_trailing_watermark("BTC/USDT")
+        assert "BTC/USDT" not in trailing_tracker._trailing_watermarks
+
+    async def test_clear_trailing_watermark_noop_for_unknown_symbol(self, trailing_tracker):
+        """clear_trailing_watermark does not raise for unknown symbol."""
+        trailing_tracker.clear_trailing_watermark("NONEXISTENT")  # should not raise
+
+    # --- Watermark cleared on close_position for all four reasons ---
+
+    @pytest.mark.parametrize("reason", ["stop_loss", "take_profit", "signal_replacement", "backtest_end"])
+    async def test_watermark_cleared_on_close(self, trailing_tracker, reason):
+        """close_position clears trailing watermark regardless of close reason."""
+        await self._open_long(trailing_tracker)
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50000"), Decimal("1000"))
+        assert "BTC/USDT" in trailing_tracker._trailing_watermarks
+        await trailing_tracker.close_position("BTC/USDT", Decimal("50000"), Decimal("0"), reason=reason)
+        assert "BTC/USDT" not in trailing_tracker._trailing_watermarks
+
+    # --- New position on same symbol gets fresh watermark ---
+
+    async def test_new_position_gets_fresh_watermark_after_close(self, trailing_tracker):
+        """Opening a new position on a previously-closed symbol starts with a fresh watermark."""
+        await self._open_long(trailing_tracker, symbol="BTC/USDT")
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("51000"), Decimal("1000"))
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("51000")
+        await trailing_tracker.close_position("BTC/USDT", Decimal("51000"), Decimal("0"), reason="take_profit")
+        assert "BTC/USDT" not in trailing_tracker._trailing_watermarks
+        # Open a new position on the same symbol
+        await self._open_long(trailing_tracker, symbol="BTC/USDT")
+        trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50000"), Decimal("1000"))
+        # Watermark should be the new entry price (50000), not the old 51000
+        assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("50000")

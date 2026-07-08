@@ -96,6 +96,8 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT,
     DEFAULT_RISK_MIN_REWARD_RISK_RATIO,
     DEFAULT_RISK_RR_TOLERANCE,
+    DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT,
+    DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER,
     DEFAULT_SECURITY_MAX_INPUT_LENGTH,
     DEFAULT_SECURITY_SANITIZE_INPUTS,
     DEFAULT_TRADING_MAX_OPEN_POSITIONS,
@@ -155,6 +157,8 @@ class RiskConfig(BaseModel):
     sizing_algorithm: str = "kelly"
     stop_calculator: str = "atr"
     min_stop_distance_pct: Decimal = Decimal("0.005")
+    trailing_stop_activation_pct: Decimal = DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT
+    trailing_stop_atr_multiplier: Decimal = DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER
 
     @field_validator("min_reward_risk_ratio")
     @classmethod

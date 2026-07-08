@@ -49,6 +49,8 @@ DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT: Decimal = Decimal("0.20")
 DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT: Decimal = Decimal("0.80")
 DEFAULT_RISK_MIN_REWARD_RISK_RATIO: Decimal = Decimal("1.5")
 DEFAULT_RISK_RR_TOLERANCE: Decimal = Decimal("0.05")
+DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT: Decimal = Decimal("0.01")
+DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER: Decimal = Decimal("2.0")
 
 # ---------------------------------------------------------------------------
 # ML

@@ -528,6 +528,21 @@ class BotEngine:
                     #    PAPER/LIVE: only the newest bar — iterating all historical bars would
                     #    re-evaluate exits on stale data (Finding 6 / Fix 9).
                     await self._evaluate_exits(bars[-1])
+                    # 1a. Per-bar trailing stop update (Fix 15b) — computed from the full bar
+                    #     buffer (period 14, min 15 bars).  No-op internally when
+                    #     stop_calculator != "trailing".
+                    if len(bars) >= 15:
+                        highs = [b.high for b in bars]
+                        lows = [b.low for b in bars]
+                        closes = [b.close for b in bars]
+                        atr_values = atr_indicator(highs, lows, closes, 14)
+                        atr_value = atr_values[-1] if atr_values else Decimal("0")
+                        latest_bar = bars[-1]
+                        self._portfolio_tracker.update_trailing_stop(
+                            symbol=latest_bar.symbol,
+                            current_price=latest_bar.close,
+                            atr=atr_value,
+                        )
                     # 2. Mark-to-market all open positions
                     prices = {bar.symbol: bar.close for bar in bars}
                     await self._portfolio_tracker.update_prices(prices)
@@ -758,9 +773,26 @@ class BotEngine:
 
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
                     await self._evaluate_exits(bar)
-                    # 2. Mark-to-market only for symbols still holding positions after exit eval
+                    # 2. Per-bar trailing stop update (Fix 15b) — only for symbols still holding
+                    #    positions after exit evaluation.  No-op internally when
+                    #    stop_calculator != "trailing".  ATR computed from bar buffer
+                    #    (period 14, min 15 bars) — same pattern as _evaluate_exits() slippage.
                     remaining_positions = await self._portfolio_tracker.get_open_positions()
                     if symbol in remaining_positions:
+                        buffer = bar_buffers.get(key, [])
+                        if len(buffer) >= 15:
+                            highs = [b.high for b in buffer]
+                            lows = [b.low for b in buffer]
+                            closes = [b.close for b in buffer]
+                            atr_values = atr_indicator(highs, lows, closes, 14)
+                            atr_value = atr_values[-1] if atr_values else Decimal("0")
+                            self._portfolio_tracker.update_trailing_stop(
+                                symbol=symbol,
+                                current_price=bar.close,
+                                atr=atr_value,
+                            )
+                        await self._portfolio_tracker.update_prices({symbol: bar.close})
+                    else:
                         await self._portfolio_tracker.update_prices({symbol: bar.close})
                     # 3. Process new signals / strategy logic
                     # Update fill simulator with bars up to current index (no look-ahead)
