@@ -98,6 +98,8 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_RR_TOLERANCE,
     DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT,
     DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER,
+    DEFAULT_RISK_PARTIAL_TAKE_PROFIT_ENABLED,
+    DEFAULT_RISK_PARTIAL_TAKE_PROFIT_FRACTION,
     DEFAULT_SECURITY_MAX_INPUT_LENGTH,
     DEFAULT_SECURITY_SANITIZE_INPUTS,
     DEFAULT_TRADING_MAX_OPEN_POSITIONS,
@@ -159,6 +161,8 @@ class RiskConfig(BaseModel):
     min_stop_distance_pct: Decimal = Decimal("0.005")
     trailing_stop_activation_pct: Decimal = DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT
     trailing_stop_atr_multiplier: Decimal = DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER
+    partial_take_profit_enabled: bool = DEFAULT_RISK_PARTIAL_TAKE_PROFIT_ENABLED
+    partial_take_profit_fraction: Decimal = DEFAULT_RISK_PARTIAL_TAKE_PROFIT_FRACTION
 
     @field_validator("min_reward_risk_ratio")
     @classmethod

@@ -30,6 +30,11 @@ class Position:
     entry_confidence: Decimal = Decimal("0")
     entry_bar_index: int = 0
     strategy_id: str = ""
+    original_quantity: Decimal = Decimal("0")
+    original_stop_loss: Decimal = Decimal("0")
+    partial_take_profit_price: Decimal | None = None
+    partial_tp_taken: bool = False
+    banked_realized_pnl: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
         if self.side not in (SignalType.LONG, SignalType.SHORT):

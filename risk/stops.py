@@ -133,8 +133,9 @@ class ATRStopCalculator(BaseStopCalculator):
                 )
                 stop_loss = max_stop
 
+        fraction = self._config.risk.partial_take_profit_fraction
         partial_take_profit = (
-            (entry + take_profit) / Decimal("2")
+            entry + (take_profit - entry) * fraction
             if is_long or is_short
             else None
         )
@@ -175,8 +176,9 @@ class FixedPctStopCalculator(BaseStopCalculator):
             stop_loss = entry * (Decimal("1") - stop_pct)
             take_profit = entry * (Decimal("1") + stop_pct)
 
+        fraction = self._config.risk.partial_take_profit_fraction
         partial_take_profit = (
-            (entry + take_profit) / Decimal("2")
+            entry + (take_profit - entry) * fraction
             if is_long or is_short
             else None
         )
@@ -250,8 +252,9 @@ class TrailingStopCalculator(BaseStopCalculator):
                 )
                 stop_loss = max_stop
 
+        fraction = self._config.risk.partial_take_profit_fraction
         partial_take_profit = (
-            (entry + take_profit) / Decimal("2")
+            entry + (take_profit - entry) * fraction
             if is_long or is_short
             else None
         )

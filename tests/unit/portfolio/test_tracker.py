@@ -300,9 +300,271 @@ class TestPortfolioTracker:
         snap = await tracker.snapshot()
         assert snap.open_position_count == 2
 
+    async def test_get_r_history_returns_copy(self, tracker, buy_report, signal, stops):
+        """get_r_history returns a mutable copy of internal _r_history."""
+        await tracker.open_position(buy_report, signal, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+        hist = tracker.get_r_history()
+        assert len(hist) == 1
+        # Mutating the returned list must not affect internal state
+        hist.append(Decimal("999"))
+        assert len(tracker._r_history) == 1
+
+    async def test_get_total_fees_paid_accumulates(self, tracker, buy_report, signal, stops):
+        """get_total_fees_paid returns sum of entry + exit fees."""
+        await tracker.open_position(buy_report, signal, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+        assert tracker.get_total_fees_paid() == Decimal("15")  # 10 entry + 5 exit
+
+    async def test_get_closed_trades_returns_copy(self, tracker, buy_report, signal, stops):
+        """get_closed_trades returns a mutable copy of internal _closed_trades."""
+        await tracker.open_position(buy_report, signal, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+        trades = tracker.get_closed_trades()
+        assert len(trades) == 1
+        trades.append({"test": True})
+        assert len(tracker._closed_trades) == 1
+
+    async def test_open_position_invalid_side_raises(self, tracker, stops):
+        """open_position raises PortfolioError for NEUTRAL/HOLD signal."""
+        from tests.factories import TradingSignalFactory
+        from infrastructure.enums import SignalType
+        report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.NEUTRAL)
+        with pytest.raises(PortfolioError, match="Cannot open position"):
+            await tracker.open_position(report, signal, stops)
+
     # ------------------------------------------------------------------
-    # Fix 15a — trailing stop per-bar update tests
+    # Fix 17 — partial take-profit tests
     # ------------------------------------------------------------------
+
+
+class TestPartialTakeProfit:
+    """Fix 17: portfolio_tracker.reduce_position() and close_position() updates."""
+
+    @pytest.fixture
+    def partial_tracker(self, event_bus, config):
+        """PortfolioTracker with partial_take_profit_enabled=True."""
+        from decimal import Decimal
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        cfg.risk.partial_take_profit_enabled = True
+        cfg.risk.partial_take_profit_fraction = Decimal("0.5")
+        event_bus.subscribe = AsyncMock()
+        return PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+    async def _open_long(
+        self,
+        tracker,
+        symbol="BTC/USDT",
+        entry=Decimal("50000"),
+        qty=Decimal("0.01"),
+        stop=Decimal("45000"),
+        tp=Decimal("55000"),
+        partial_tp=Decimal("52500"),
+    ):
+        """Helper: open a LONG position with partial TP level."""
+        report = ExecutionReportFactory.build(symbol=symbol, side="BUY")
+        report = MagicMock(
+            symbol=symbol,
+            side="BUY",
+            filled_price=entry,
+            filled_quantity=qty,
+            fee=Decimal("10"),
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        signal = TradingSignalFactory.build(symbol=symbol, signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=stop, take_profit=tp, partial_take_profit=partial_tp)
+        await tracker.open_position(report, signal, stops)
+
+    async def _open_short(
+        self,
+        tracker,
+        symbol="BTC/USDT",
+        entry=Decimal("50000"),
+        qty=Decimal("0.01"),
+        stop=Decimal("55000"),
+        tp=Decimal("45000"),
+        partial_tp=Decimal("47500"),
+    ):
+        """Helper: open a SHORT position with partial TP level."""
+        report = MagicMock(
+            symbol=symbol,
+            side="SELL",
+            filled_price=entry,
+            filled_quantity=qty,
+            fee=Decimal("10"),
+            timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        signal = TradingSignalFactory.build(symbol=symbol, signal_type=SignalType.SHORT)
+        stops = StopLevels(stop_loss=stop, take_profit=tp, partial_take_profit=partial_tp)
+        await tracker.open_position(report, signal, stops)
+
+    # --- Test 1: Partial fires and reduces quantity correctly ---
+
+    async def test_partial_reduces_quantity_correctly(self, partial_tracker):
+        """reduce_position halves quantity when fraction=0.5."""
+        await self._open_long(partial_tracker)
+        pos = partial_tracker._positions["BTC/USDT"]
+        assert pos.original_quantity == Decimal("0.01")
+        assert pos.quantity == Decimal("0.01")
+        assert pos.partial_tp_taken is False
+
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("52500"), fee=Decimal("5"))
+
+        updated = partial_tracker._positions["BTC/USDT"]
+        # closed_qty = 0.01 * 0.5 = 0.005, remaining_qty = 0.01 - 0.005 = 0.005
+        assert updated.quantity == Decimal("0.005")
+        assert updated.partial_tp_taken is True
+        # original_quantity stays unchanged
+        assert updated.original_quantity == Decimal("0.01")
+
+    # --- Test 2: Stop moves to breakeven (LONG and SHORT) ---
+
+    async def test_partial_stop_moves_to_breakeven_long(self, partial_tracker):
+        """LONG: stop moves to max(old_stop, entry_price) after partial."""
+        await self._open_long(partial_tracker, stop=Decimal("45000"))
+        pos = partial_tracker._positions["BTC/USDT"]
+        assert pos.stop_loss == Decimal("45000")
+
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("52500"), fee=Decimal("5"))
+
+        updated = partial_tracker._positions["BTC/USDT"]
+        # max(45000, 50000) = 50000
+        assert updated.stop_loss == Decimal("50000")
+
+    async def test_partial_stop_moves_to_breakeven_short(self, partial_tracker):
+        """SHORT: stop moves to min(old_stop, entry_price) after partial."""
+        await self._open_short(partial_tracker, stop=Decimal("55000"))
+        pos = partial_tracker._positions["BTC/USDT"]
+        assert pos.stop_loss == Decimal("55000")
+
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("47500"), fee=Decimal("5"))
+
+        updated = partial_tracker._positions["BTC/USDT"]
+        # min(55000, 50000) = 50000
+        assert updated.stop_loss == Decimal("50000")
+
+    # --- Test 3: _r_history gets exactly ONE entry for partial+final lifecycle ---
+
+    async def test_r_history_one_entry_per_lifecycle(self, partial_tracker):
+        """After partial reduce then final close, _r_history has exactly 1 entry."""
+        await self._open_long(partial_tracker)
+
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("52500"), fee=Decimal("5"))
+        # _r_history should still be empty (partial does NOT record R)
+        assert partial_tracker._r_history == []
+
+        # Now close the remaining position
+        await partial_tracker.close_position("BTC/USDT", fill_price=Decimal("55000"), fee=Decimal("5"), reason="take_profit")
+        assert len(partial_tracker._r_history) == 1
+
+    # --- Test 4: R-multiple uses original_quantity/original_stop_loss ---
+
+    async def test_r_multiple_uses_original_values(self, partial_tracker):
+        """R-multiple must use original_quantity/original_stop_loss, not reduced values.
+
+        After partial reduce, remaining quantity is 0.005 and stop is at breakeven
+        (50000).  If the R formula mistakenly used reduced values, risk_amount would
+        be 0 and R would be very large.  The correct formula uses original_quantity=0.01
+        and original_stop_loss=45000, yielding risk_amount=50.
+        """
+        entry = Decimal("50000")
+        stop = Decimal("45000")
+        qty = Decimal("0.01")
+        await self._open_long(partial_tracker, entry=entry, qty=qty, stop=stop)
+        pos = partial_tracker._positions["BTC/USDT"]
+
+        # Partial at 52500: closed_qty=0.005, partial_realized=(52500-50000)*0.005=12.5
+        partial_fill = Decimal("52500")
+        partial_fee = Decimal("5")
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=partial_fill, fee=partial_fee)
+
+        updated = partial_tracker._positions["BTC/USDT"]
+        assert updated.quantity == Decimal("0.005")  # reduced
+        assert updated.stop_loss == Decimal("50000")  # breakeven
+
+        # Close remaining position at 53000
+        close_fill = Decimal("53000")
+        close_fee = Decimal("5")
+        await partial_tracker.close_position("BTC/USDT", fill_price=close_fill, fee=close_fee, reason="take_profit")
+
+        # Compute expected R using original values:
+        # partial_realized = (52500-50000)*0.005 = 12.5, partial_net = 12.5 - 5 = 7.5
+        # realized (final) = (53000-50000)*0.005 = 15
+        # total_fee = 5 + 10 = 15, realized_after_fee = 15 - 15 = 0
+        # combined_net = 7.5 + 0 = 7.5
+        # risk_amount = abs(50000-45000)*0.01 = 50, risk_capital = 50 + 10 = 60
+        # R = 7.5 / 60 = 0.125
+        combined_net = Decimal("7.5")
+        expected_r = combined_net / Decimal("60")
+        assert partial_tracker._r_history[-1] == expected_r
+
+        # Sanity: if formula used reduced stop/quantity, R would be different
+        wrong_risk_amount = abs(entry - updated.stop_loss) * updated.quantity  # 0
+        wrong_risk_capital = wrong_risk_amount + pos.entry_fee  # 0 + 10 = 10
+        wrong_r = combined_net / wrong_risk_capital if wrong_risk_capital > 0 else Decimal("0")
+        assert wrong_r != expected_r  # would be 0.75 vs 0.125
+
+    # --- Test 5: Disabled flag is a true no-op ---
+
+    async def test_partial_disabled_is_noop(self, tracker):
+        """When partial_take_profit_enabled=False, reduce_position returns immediately."""
+        # tracker fixture has partial_take_profit_enabled=False (default config)
+        report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("45000"), take_profit=Decimal("55000"), partial_take_profit=Decimal("52500"))
+        await tracker.open_position(report, signal, stops)
+
+        original_qty = tracker._positions["BTC/USDT"].quantity
+        original_stop = tracker._positions["BTC/USDT"].stop_loss
+        original_banked = tracker._positions["BTC/USDT"].banked_realized_pnl
+
+        await tracker.reduce_position("BTC/USDT", fill_price=Decimal("52500"), fee=Decimal("5"))
+
+        # Everything unchanged
+        assert tracker._positions["BTC/USDT"].quantity == original_qty
+        assert tracker._positions["BTC/USDT"].stop_loss == original_stop
+        assert tracker._positions["BTC/USDT"].banked_realized_pnl == original_banked
+        assert tracker._positions["BTC/USDT"].partial_tp_taken is False
+
+    # --- Test 6: Double-partial-fire prevented ---
+
+    async def test_double_partial_fire_prevented(self, partial_tracker):
+        """Calling reduce_position twice on the same position only reduces once."""
+        await self._open_long(partial_tracker)
+
+        # First partial
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("52500"), fee=Decimal("5"))
+        after_first = partial_tracker._positions["BTC/USDT"]
+        assert after_first.quantity == Decimal("0.005")
+        assert after_first.partial_tp_taken is True
+
+        # Second partial — should be no-op
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("53000"), fee=Decimal("3"))
+        after_second = partial_tracker._positions["BTC/USDT"]
+        assert after_second.quantity == Decimal("0.005")  # unchanged
+        assert after_second.partial_tp_taken is True
+
+    # --- Test 7: Partial does NOT publish EVENT_POSITION_CLOSED ---
+
+    async def test_partial_does_not_publish_position_closed(self, partial_tracker, event_bus):
+        """reduce_position must not publish EVENT_POSITION_CLOSED."""
+        await self._open_long(partial_tracker)
+        # Clear any events from open_position (entry cost is deducted but no events published at open)
+        event_bus.clear()
+
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=Decimal("52500"), fee=Decimal("5"))
+
+        # No EVENT_POSITION_CLOSED should have been published
+        closed_events = [e for e in event_bus.published if e.name == "position.closed"]
+        assert len(closed_events) == 0
+
+        # But after final close, EVENT_POSITION_CLOSED should fire
+        await partial_tracker.close_position("BTC/USDT", fill_price=Decimal("55000"), fee=Decimal("5"), reason="take_profit")
+        closed_events_after = [e for e in event_bus.published if e.name == "position.closed"]
+        assert len(closed_events_after) == 1
 
 
 @pytest.fixture

@@ -51,6 +51,8 @@ DEFAULT_RISK_MIN_REWARD_RISK_RATIO: Decimal = Decimal("1.5")
 DEFAULT_RISK_RR_TOLERANCE: Decimal = Decimal("0.05")
 DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT: Decimal = Decimal("0.01")
 DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER: Decimal = Decimal("2.0")
+DEFAULT_RISK_PARTIAL_TAKE_PROFIT_ENABLED: bool = False
+DEFAULT_RISK_PARTIAL_TAKE_PROFIT_FRACTION: Decimal = Decimal("0.5")
 
 # ---------------------------------------------------------------------------
 # ML

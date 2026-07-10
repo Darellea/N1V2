@@ -1412,13 +1412,39 @@ class BotEngine:
                 fill_price = position.take_profit
                 reason = "take_profit"
 
+        # Partial take-profit — checked only if stop-loss and take-profit both miss.
+        # Uses maker_fee_pct (TP-like fill).  Must not fall through to any other
+        # exit logic this bar after a partial fires.
+        if fill_price is None and reason is None:
+            if (
+                self._config.risk.partial_take_profit_enabled
+                and not position.partial_tp_taken
+                and position.partial_take_profit_price is not None
+            ):
+                if position.side is SignalType.LONG:
+                    if bar.high >= position.partial_take_profit_price:
+                        fill_price = position.partial_take_profit_price
+                        reason = "partial_take_profit"
+                else:  # SHORT
+                    if bar.low <= position.partial_take_profit_price:
+                        fill_price = position.partial_take_profit_price
+                        reason = "partial_take_profit"
+
         if fill_price is None or reason is None:
+            return
+
+        if reason == "partial_take_profit":
+            # Partial take-profit — compute fee and delegate to reduce_position.
+            # Fee uses maker_fee_pct (TP-like fill convention).
+            fee_rate = self._config.execution.maker_fee_pct
+            close_fee = fee_rate * (position.original_quantity * self._config.risk.partial_take_profit_fraction) * fill_price
+            await self._portfolio_tracker.reduce_position(symbol=symbol, fill_price=fill_price, fee=close_fee)
             return
 
         # Apply ATR-based adverse slippage for stop-loss exits only.
         # This is deliberate asymmetry: stop-losses are market orders that
         # suffer adverse selection during gap moves.  Take-profit exits
-        # (below) fill at the exact trigger price with no slippage because
+        # fill at the exact trigger price with no slippage because
         # they are effectively limit orders.  Entry fills (process_pending)
         # use no slippage and maker fee — see docstring above.
         # Fix 1 — Apply ATR-based slippage in backtest mode only (adverse direction)
@@ -1433,10 +1459,8 @@ class BotEngine:
                 atr_value = atr_values[-1] if atr_values else Decimal("0")
                 slippage = atr_value * self._config.execution.backtest_slippage_atr_multiplier
                 if position.side is SignalType.LONG:
-                    # LONG: stop-loss fills below the trigger price
                     fill_price = fill_price - slippage
                 else:
-                    # SHORT: stop-loss fills above the trigger price
                     fill_price = fill_price + slippage
                 fill_price = max(fill_price, Decimal("0.01"))
         # TP: fill at exact trigger price, no adverse slippage (deliberate asymmetry —

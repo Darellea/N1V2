@@ -150,6 +150,11 @@ class PortfolioTracker:
                 ),
                 entry_bar_index=entry_bar_index,
                 strategy_id=signal.strategy_id,
+                original_quantity=quantity,
+                original_stop_loss=stops.stop_loss,
+                partial_take_profit_price=stops.partial_take_profit,
+                partial_tp_taken=False,
+                banked_realized_pnl=Decimal("0"),
             )
             self._positions[report.symbol] = position
 
@@ -159,6 +164,60 @@ class PortfolioTracker:
                 side=side.value,
                 quantity=str(quantity),
                 entry_price=str(entry_price),
+            )
+
+    async def reduce_position(self, symbol: str, fill_price: Decimal, fee: Decimal) -> None:
+        """Partially close a position at partial_take_profit.
+
+        Does NOT remove from _positions, does NOT touch _r_history/_closed_trades/
+        win_count/loss_count/circuit-breaker event — those are recorded once,
+        at final close only.
+        """
+        async with self._lock:
+            # Guard: no-op if disabled or symbol not open or already taken
+            if not self._config.risk.partial_take_profit_enabled:
+                return
+            position = self._positions.get(symbol)
+            if position is None:
+                return
+            if position.partial_tp_taken:
+                return
+
+            closed_qty = position.original_quantity * self._config.risk.partial_take_profit_fraction
+            remaining_qty = position.quantity - closed_qty
+
+            if position.side is SignalType.LONG:
+                partial_realized = (fill_price - position.entry_price) * closed_qty
+            else:
+                partial_realized = (position.entry_price - fill_price) * closed_qty
+
+            partial_net = partial_realized - fee
+            self._cash += fill_price * closed_qty - fee
+            self._total_fees_paid += fee
+
+            # Move stop to breakeven, ratcheted safely
+            entry_price = position.entry_price
+            old_stop = position.stop_loss
+            if position.side is SignalType.LONG:
+                new_stop = max(old_stop, entry_price)
+            else:
+                new_stop = min(old_stop, entry_price)
+
+            self._positions[symbol] = replace(
+                position,
+                quantity=remaining_qty,
+                stop_loss=new_stop,
+                partial_tp_taken=True,
+                banked_realized_pnl=position.banked_realized_pnl + partial_net,
+            )
+
+            logger.info(
+                "position_partial_closed",
+                symbol=symbol,
+                closed_qty=str(closed_qty),
+                remaining_qty=str(remaining_qty),
+                fill_price=str(fill_price),
+                partial_net=str(partial_net),
             )
 
     async def close_position(self, symbol: str, fill_price: Decimal, fee: Decimal, reason: str) -> Decimal:
@@ -199,17 +258,21 @@ class PortfolioTracker:
             # uses total_fee = fee + position.entry_fee.
             total_fee = fee + position.entry_fee
             realized_after_fee = realized - total_fee
-            self._realized_pnl += realized_after_fee
+
+            # Fix 17f: combine any banked realized PnL from partial take-profit
+            # with the final close PnL for a single accurate total on the full trade.
+            combined_net = position.banked_realized_pnl + realized_after_fee
+            self._realized_pnl += combined_net
             self._cash += fill_price * position.quantity - fee
             self._total_fees_paid += fee
 
-            # R-multiple: normalize PnL by total risk capital committed
-            # (price risk + entry fee) so R reflects net PnL per unit of
-            # total capital at risk.
+            # R-multiple: use original_quantity and original_stop_loss so R
+            # is based on the initial risk capital — unaffected by partial
+            # reduction.  Use combined_net (banked + final) for the numerator.
             risk_amount = (
-                abs(position.entry_price - position.stop_loss) * position.quantity
+                abs(position.entry_price - position.original_stop_loss) * position.original_quantity
             )
-            realized_net = realized - total_fee
+            realized_net = combined_net
             risk_capital = risk_amount + position.entry_fee
             r_multiple = (
                 realized_net / risk_capital
@@ -233,14 +296,15 @@ class PortfolioTracker:
                 "exit_price": str(fill_price),
                 "quantity": str(position.quantity),
                 "r_multiple": str(r_multiple),
-                "pnl": str(realized_after_fee),
+                "pnl": str(combined_net),
                 "total_fee": str(total_fee),
                 "close_time": datetime.now(UTC).isoformat(),
                 "reason": reason,
+                "partial_take_profit_applied": position.partial_tp_taken,
             })
 
             # Capture values needed for event emission (outside lock)
-            _realized_pnl = realized_after_fee
+            _realized_pnl = combined_net
 
             logger.info(
                 "position_closed",
