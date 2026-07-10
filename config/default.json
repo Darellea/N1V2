@@ -15,7 +15,7 @@
     "max_drawdown_pct": 0.1,
     "max_position_size_pct": 0.30,
     "atr_multiplier": 4.0,
-    "min_ml_confidence": 0.40,
+    "min_ml_confidence": 0.0,
     "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.2,
     "max_total_exposure_pct": 0.60,

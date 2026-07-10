@@ -283,6 +283,17 @@ class PortfolioTracker:
         async with self._lock:
             self._positions = positions
             self._cash = cash
+            self._realized_pnl = Decimal("0")
+            self._peak_equity = cash
+            self._last_reconciliation = datetime.now(UTC)
+            self._r_history = []
+            self._win_count = 0
+            self._loss_count = 0
+            self._total_win_r = Decimal("0")
+            self._total_loss_r = Decimal("0")
+            self._closed_trades = []
+            self._trailing_watermarks = {}
+            self._total_fees_paid = Decimal("0")
             logger.info(
                 "portfolio_state_restored",
                 position_count=len(positions),

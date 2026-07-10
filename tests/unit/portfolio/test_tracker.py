@@ -464,3 +464,69 @@ class TestTrailingStop:
         trailing_tracker.update_trailing_stop("BTC/USDT", Decimal("50000"), Decimal("1000"))
         # Watermark should be the new entry price (50000), not the old 51000
         assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("50000")
+
+
+class TestRestoreState:
+    """Fix 16: restore_state() resets all 11 accumulator fields to fresh-session defaults."""
+
+    async def test_restore_state_resets_all_accumulators(self, tracker, event_bus):
+        """All 11 session-accumulator fields are reset after restore_state()."""
+        # Arrange — populate all 11 fields with non-default values
+        tracker._realized_pnl = Decimal("1234.56")
+        tracker._peak_equity = Decimal("99999")
+        tracker._last_reconciliation = datetime(2024, 1, 1, tzinfo=UTC)
+        tracker._r_history = [Decimal("1.5"), Decimal("-0.5")]
+        tracker._win_count = 10
+        tracker._loss_count = 5
+        tracker._total_win_r = Decimal("15.0")
+        tracker._total_loss_r = Decimal("3.0")
+        tracker._closed_trades = [{"symbol": "BTC/USDT"}]
+        tracker._trailing_watermarks = {"BTC/USDT": Decimal("50000")}
+        tracker._total_fees_paid = Decimal("99.99")
+
+        # Act
+        from portfolio.snapshot import Position
+        from infrastructure.enums import SignalType
+        pos = Position(
+            symbol="ETH/USDT",
+            side=SignalType.LONG,
+            quantity=Decimal("0.5"),
+            entry_price=Decimal("3000"),
+            current_price=Decimal("3100"),
+            unrealized_pnl=Decimal("50"),
+            stop_loss=Decimal("2800"),
+            take_profit=Decimal("3500"),
+            opened_at=datetime.now(UTC),
+            entry_fee=Decimal("1.5"),
+            entry_confidence=Decimal("0.8"),
+            entry_bar_index=10,
+            strategy_id="test_strat",
+        )
+        restored_cash = Decimal("7500")
+        await tracker.restore_state(positions={"ETH/USDT": pos}, cash=restored_cash)
+
+        # Assert — 11 fields reset to fresh-session defaults
+        assert tracker._realized_pnl == Decimal("0")
+        assert tracker._peak_equity == restored_cash  # uses restored cash, not initial_cash
+        # _last_reconciliation should be "now" — check it's recent
+        assert tracker._last_reconciliation > datetime(2025, 1, 1, tzinfo=UTC)
+        assert tracker._r_history == []
+        assert tracker._win_count == 0
+        assert tracker._loss_count == 0
+        assert tracker._total_win_r == Decimal("0")
+        assert tracker._total_loss_r == Decimal("0")
+        assert tracker._closed_trades == []
+        assert tracker._trailing_watermarks == {}
+        assert tracker._total_fees_paid == Decimal("0")
+
+        # Verify positions and cash were set correctly
+        assert tracker._positions == {"ETH/USDT": pos}
+        assert tracker._cash == restored_cash
+
+        # Verify the 6 non-accumulator fields are untouched
+        assert tracker._config is not None
+        assert tracker._event_bus is event_bus
+        assert tracker._lock is not None
+        # _recon_task and _running were never set — they remain None/False
+        assert tracker._recon_task is None
+        assert tracker._running is False
