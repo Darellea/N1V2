@@ -1214,8 +1214,8 @@ async def test_11_paper_report_writer(config: Any) -> None:
             return
         required_fields = [
             "total_return_pct", "max_drawdown_pct", "sharpe_ratio",
-            "sortino_ratio", "total_trades", "win_rate", "avg_win",
-            "avg_loss", "profit_factor", "expectancy", "total_fees_paid",
+            "sortino_ratio", "total_trades", "win_rate", "avg_win_r",
+            "avg_loss_r", "profit_factor", "expectancy", "total_fees_paid",
             "equity_curve", "created_at",
         ]
         missing = [f for f in required_fields if f not in report_data]

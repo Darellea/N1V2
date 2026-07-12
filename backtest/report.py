@@ -25,7 +25,23 @@ ANNUALIZATION_FACTOR: float = math.sqrt(365)
 
 @dataclass(frozen=True)
 class BacktestReport:
-    """Immutable backtest report with computed performance metrics."""
+    """Immutable backtest report with computed performance metrics.
+
+    Units per field:
+
+    **Equity-based metrics** (dollar / percentage):
+        ``total_return_pct``  — total return as a percentage of starting equity.
+        ``max_drawdown_pct``  — maximum peak-to-trough drawdown in percent.
+        ``sharpe_ratio``      — annualised Sharpe ratio (unitless).
+        ``sortino_ratio``     — annualised Sortino ratio (unitless).
+
+    **Risk-normalised metrics** (R-multiples):
+        ``win_rate``          — fraction of closed trades that were profitable.
+        ``avg_win_r``         — average winning trade in R-multiples.
+        ``avg_loss_r``        — average losing trade in R-multiples.
+        ``profit_factor``     — gross profit / gross loss (R-multiples).
+        ``expectancy``        — expected value per trade in R-multiples.
+    """
 
     total_return_pct: Decimal
     max_drawdown_pct: Decimal
@@ -33,8 +49,8 @@ class BacktestReport:
     sortino_ratio: Decimal
     total_trades: int
     win_rate: Decimal
-    avg_win: Decimal
-    avg_loss: Decimal
+    avg_win_r: Decimal
+    avg_loss_r: Decimal
     profit_factor: Decimal
     expectancy: Decimal
     total_fees_paid: Decimal
@@ -104,8 +120,8 @@ class BacktestReportGenerator:
             sortino_ratio=sortino_ratio,
             total_trades=trade_stats["total_trades"],
             win_rate=trade_stats["win_rate"],
-            avg_win=trade_stats["avg_win_r"],
-            avg_loss=trade_stats["avg_loss_r"],
+            avg_win_r=trade_stats["avg_win_r"],
+            avg_loss_r=trade_stats["avg_loss_r"],
             profit_factor=trade_stats["profit_factor"],
             expectancy=trade_stats["expectancy"],
             total_fees_paid=self._tracker.get_total_fees_paid(),
@@ -402,16 +418,20 @@ tr:hover {{ background: #f8f9fa; }}
 <h1>Backtest Report</h1>
 <p style="color:#6c757d;">{result.start.date()} → {result.end.date()} &middot; {result.total_bars} bars &middot; {", ".join(result.symbols)} ({", ".join(result.timeframes)})</p>
 
-<h2>Summary Metrics</h2>
+<h2>Equity-Based Metrics</h2>
 <div class="summary">
 <div class="card"><div class="label">Total Return</div><div class="value {'positive' if report.total_return_pct >= 0 else 'negative'}">{report.total_return_pct:.2f}%</div></div>
 <div class="card"><div class="label">Max Drawdown</div><div class="value negative">{report.max_drawdown_pct:.2f}%</div></div>
 <div class="card"><div class="label">Sharpe Ratio</div><div class="value">{report.sharpe_ratio}</div></div>
 <div class="card"><div class="label">Sortino Ratio</div><div class="value">{report.sortino_ratio}</div></div>
+</div>
+
+<h2>Risk-Normalized Metrics (R-multiples)</h2>
+<div class="summary">
 <div class="card"><div class="label">Total Trades</div><div class="value">{report.total_trades}</div></div>
 <div class="card"><div class="label">Win Rate</div><div class="value">{report.win_rate:.2%}</div></div>
-<div class="card"><div class="label">Avg Win</div><div class="value positive">{report.avg_win}</div></div>
-<div class="card"><div class="label">Avg Loss</div><div class="value negative">{report.avg_loss}</div></div>
+<div class="card"><div class="label">Avg Win R</div><div class="value positive">{report.avg_win_r} R</div></div>
+<div class="card"><div class="label">Avg Loss R</div><div class="value negative">{report.avg_loss_r} R</div></div>
 <div class="card"><div class="label">Profit Factor</div><div class="value">{report.profit_factor}</div></div>
 <div class="card"><div class="label">Expectancy</div><div class="value {'positive' if report.expectancy >= 0 else 'negative'}">{report.expectancy:.4f} R</div></div>
 </div>
