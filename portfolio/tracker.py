@@ -301,6 +301,7 @@ class PortfolioTracker:
                 "close_time": datetime.now(UTC).isoformat(),
                 "reason": reason,
                 "partial_take_profit_applied": position.partial_tp_taken,
+                "strategy_id": position.strategy_id,
             })
 
             # Capture values needed for event emission (outside lock)

@@ -213,7 +213,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         tracker.get_closed_trades.return_value = [
             {"symbol": "BTC/USDT", "side": "LONG", "entry_price": "100.0", "exit_price": "110.0",
              "quantity": "0.1", "r_multiple": "1.0", "pnl": "1.0", "total_fee": "0.01",
-             "close_time": "2024-01-02T00:00:00"},
+             "close_time": "2024-01-02T00:00:00", "strategy_id": "test_strategy"},
         ]
 
         generator = BacktestReportGenerator(config=config, tracker=tracker)
@@ -296,7 +296,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         tracker.get_closed_trades.return_value = [
             {"symbol": "BTC/USDT", "side": "LONG", "entry_price": "100.0", "exit_price": "110.0",
              "quantity": "0.1", "r_multiple": "1.0", "pnl": "1.0", "total_fee": "0.01",
-             "close_time": "2024-01-02T00:00:00"},
+             "close_time": "2024-01-02T00:00:00", "strategy_id": "test_strategy"},
         ]
 
         generator = BacktestReportGenerator(config=config, tracker=tracker)

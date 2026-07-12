@@ -55,6 +55,7 @@ class BacktestReport:
     expectancy: Decimal
     total_fees_paid: Decimal
     equity_curve: list[Decimal]
+    per_strategy: dict[str, dict] | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self) -> None:
@@ -81,6 +82,7 @@ class BacktestReportGenerator:
     """
 
     def __init__(self, config: N1V2Config, tracker: PortfolioTracker) -> None:
+        self._config = config
         self._report_dir = Path(config.backtest.report_dir)
         self._report_dir.mkdir(parents=True, exist_ok=True)
         self._tracker = tracker
@@ -113,6 +115,8 @@ class BacktestReportGenerator:
 
         trade_stats = self._compute_trade_stats()
 
+        per_strategy = self._compute_per_strategy_stats()
+
         report = BacktestReport(
             total_return_pct=total_return_pct,
             max_drawdown_pct=max_drawdown_pct,
@@ -126,6 +130,7 @@ class BacktestReportGenerator:
             expectancy=trade_stats["expectancy"],
             total_fees_paid=self._tracker.get_total_fees_paid(),
             equity_curve=equity_curve,
+            per_strategy=per_strategy,
         )
 
         await self._write_outputs(result, report)
@@ -209,6 +214,74 @@ class BacktestReportGenerator:
                 else Decimal("999")
             )
             result[sym] = {
+                "total_trades": total,
+                "win_rate": win_rate,
+                "avg_win_r": avg_win,
+                "avg_loss_r": avg_loss,
+                "profit_factor": profit_factor,
+                "expectancy": expectancy,
+                "total_pnl": data["pnl"],
+            }
+
+        return result
+
+    def _compute_per_strategy_stats(self) -> dict[str, dict]:
+        """Compute per-strategy breakdown from closed trade records.
+
+        Returns a dict keyed by strategy_id, each containing:
+        total_trades, win_rate, avg_win_r, avg_loss_r, profit_factor,
+        expectancy, total_pnl.
+
+        Includes strategies with zero closed trades (seeded from config)
+        so the caller can see which strategies never traded.
+        """
+        # Seed from enabled strategies so strategies that never trade
+        # still appear in the breakdown with zeroed metrics.
+        # enabled_strategies are FQCNs (e.g. "strategy.impls.rsi.RSIStrategy")
+        # but strategy_id in closed trades is the short class name (e.g. "RSIStrategy").
+        known_strategies: list[str] = []
+        try:
+            for fqcn in self._config.strategy.enabled_strategies:
+                known_strategies.append(fqcn.rsplit(".", 1)[-1])
+        except Exception:
+            pass
+
+        trades = self._tracker.get_closed_trades()
+        if not trades and not known_strategies:
+            return {}
+
+        by_strategy: dict[str, dict] = {}
+        for sid in known_strategies:
+            by_strategy[sid] = {"wins": [], "losses": [], "pnl": Decimal("0")}
+
+        for t in trades:
+            sid = t.get("strategy_id", "unknown")
+            if sid not in by_strategy:
+                by_strategy[sid] = {"wins": [], "losses": [], "pnl": Decimal("0")}
+            r = Decimal(t["r_multiple"])
+            pnl = Decimal(t["pnl"])
+            by_strategy[sid]["pnl"] += pnl
+            if r > Decimal("0"):
+                by_strategy[sid]["wins"].append(r)
+            else:
+                by_strategy[sid]["losses"].append(abs(r))
+
+        result: dict[str, dict] = {}
+        for sid, data in by_strategy.items():
+            wins = data["wins"]
+            losses = data["losses"]
+            total = len(wins) + len(losses)
+            win_rate = Decimal(len(wins)) / Decimal(total) if total > 0 else Decimal("0")
+            avg_win = sum(wins) / Decimal(len(wins)) if wins else Decimal("0")
+            avg_loss = sum(losses) / Decimal(len(losses)) if losses else Decimal("0")
+            expectancy = (win_rate * avg_win) - ((Decimal("1") - win_rate) * avg_loss)
+            gross_profit = sum(wins)
+            gross_loss = sum(losses)
+            profit_factor = (
+                gross_profit / gross_loss if gross_loss > Decimal("0")
+                else Decimal("999")
+            )
+            result[sid] = {
                 "total_trades": total,
                 "win_rate": win_rate,
                 "avg_win_r": avg_win,
@@ -346,6 +419,7 @@ class BacktestReportGenerator:
             },
             "report": asdict(report),
             "per_symbol": self._compute_per_symbol_stats(),
+            "per_strategy": self._compute_per_strategy_stats(),
         }
         await asyncio_to_thread_write(
             json_path,
@@ -390,6 +464,16 @@ class BacktestReportGenerator:
         )
         if not per_symbol_rows:
             per_symbol_rows = "<tr><td colspan='8'>No closed trades</td></tr>"
+
+        per_strategy = self._compute_per_strategy_stats()
+        per_strategy_rows = "\n".join(
+            f"<tr><td>{sid}</td><td>{d['total_trades']}</td><td>{d['win_rate']:.2%}</td>"
+            f"<td>{d['avg_win_r']}</td><td>{d['avg_loss_r']}</td>"
+            f"<td>{d['profit_factor']}</td><td>{d['expectancy']:.4f}</td><td>{d['total_pnl']}</td></tr>"
+            for sid, d in sorted(per_strategy.items())
+        )
+        if not per_strategy_rows:
+            per_strategy_rows = "<tr><td colspan='8'>No closed trades</td></tr>"
 
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -449,6 +533,14 @@ tr:hover {{ background: #f8f9fa; }}
 <thead><tr><th>Symbol</th><th>Trades</th><th>Win Rate</th><th>Avg Win (R)</th><th>Avg Loss (R)</th><th>Profit Factor</th><th>Expectancy (R)</th><th>Total PnL</th></tr></thead>
 <tbody>
 {per_symbol_rows}
+</tbody>
+</table>
+
+<h2>Per-Strategy Breakdown</h2>
+<table>
+<thead><tr><th>Strategy</th><th>Trades</th><th>Win Rate</th><th>Avg Win (R)</th><th>Avg Loss (R)</th><th>Profit Factor</th><th>Expectancy (R)</th><th>Total PnL</th></tr></thead>
+<tbody>
+{per_strategy_rows}
 </tbody>
 </table>
 </body>

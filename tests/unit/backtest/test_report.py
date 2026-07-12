@@ -191,3 +191,115 @@ class TestBacktestReportGenerator:
         # tracker returns one win R=1.0, win_rate=1.0
         # expectancy = 1.0 * 1.0 + 0 * 0 = 1.0
         assert report.expectancy == Decimal("1.0")
+
+    async def test_per_strategy_stats_returns_empty_dict_when_no_trades(self, config, tracker):
+        """_compute_per_strategy_stats returns empty dict with no closed trades."""
+        tracker.get_closed_trades.return_value = []
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
+        result = gen._compute_per_strategy_stats()
+        assert result == {}
+
+    async def test_per_strategy_stats_aggregates_across_strategies(self, config):
+        """_compute_per_strategy_stats groups by strategy_id correctly."""
+        tracker = MagicMock(spec=PortfolioTracker)
+        tracker.get_closed_trades.return_value = [
+            {"symbol": "BTC/USDT", "r_multiple": "1.0", "pnl": "100.0",
+             "strategy_id": "strat_a"},
+            {"symbol": "ETH/USDT", "r_multiple": "2.0", "pnl": "200.0",
+             "strategy_id": "strat_a"},
+            {"symbol": "BTC/USDT", "r_multiple": "-0.5", "pnl": "-50.0",
+             "strategy_id": "strat_b"},
+            {"symbol": "ETH/USDT", "r_multiple": "0.3", "pnl": "30.0",
+             "strategy_id": "strat_b"},
+        ]
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
+        result = gen._compute_per_strategy_stats()
+
+        # strat_a: 2 wins, R=[1.0, 2.0], pnl=300
+        assert "strat_a" in result
+        assert result["strat_a"]["total_trades"] == 2
+        assert result["strat_a"]["win_rate"] == Decimal("1")
+        assert result["strat_a"]["avg_win_r"] == Decimal("1.5")
+        assert result["strat_a"]["avg_loss_r"] == Decimal("0")
+        assert result["strat_a"]["profit_factor"] == Decimal("999")
+        assert result["strat_a"]["total_pnl"] == Decimal("300")
+
+        # strat_b: 1 win, 1 loss, R=[-0.5, 0.3], pnl=-20
+        assert "strat_b" in result
+        assert result["strat_b"]["total_trades"] == 2
+        assert result["strat_b"]["win_rate"] == Decimal("0.5")
+        assert result["strat_b"]["avg_win_r"] == Decimal("0.3")
+        assert result["strat_b"]["avg_loss_r"] == Decimal("0.5")
+        profit_factor = Decimal("0.3") / Decimal("0.5")
+        assert result["strat_b"]["profit_factor"] == profit_factor
+        assert result["strat_b"]["total_pnl"] == Decimal("-20.0")
+
+    async def test_per_strategy_stats_falls_back_to_unknown(self, config):
+        """_compute_per_strategy_stats uses 'unknown' when strategy_id is missing."""
+        tracker = MagicMock(spec=PortfolioTracker)
+        tracker.get_closed_trades.return_value = [
+            {"symbol": "BTC/USDT", "r_multiple": "1.0", "pnl": "100.0"},
+        ]
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
+        result = gen._compute_per_strategy_stats()
+        assert "unknown" in result
+        assert result["unknown"]["total_trades"] == 1
+        assert result["unknown"]["total_pnl"] == Decimal("100.0")
+
+    async def test_per_strategy_stats_zeroed_metrics_when_all_losses(self, config):
+        """_compute_per_strategy_stats returns zeroed metrics for all-loss strategy."""
+        tracker = MagicMock(spec=PortfolioTracker)
+        tracker.get_closed_trades.return_value = [
+            {"symbol": "BTC/USDT", "r_multiple": "-0.5", "pnl": "-50.0",
+             "strategy_id": "strat_a"},
+            {"symbol": "ETH/USDT", "r_multiple": "-1.0", "pnl": "-100.0",
+             "strategy_id": "strat_a"},
+        ]
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
+        result = gen._compute_per_strategy_stats()
+
+        assert "strat_a" in result
+        assert result["strat_a"]["total_trades"] == 2
+        assert result["strat_a"]["win_rate"] == Decimal("0")
+        assert result["strat_a"]["avg_win_r"] == Decimal("0")
+        assert result["strat_a"]["avg_loss_r"] == Decimal("0.75")  # (0.5 + 1.0) / 2
+        assert result["strat_a"]["profit_factor"] == Decimal("0")  # gross_profit=0
+        assert result["strat_a"]["total_pnl"] == Decimal("-150.0")
+
+    async def test_backtest_report_accepts_per_strategy_field(self):
+        """BacktestReport can be constructed with per_strategy field."""
+        report = BacktestReport(
+            total_return_pct=Decimal("0"),
+            max_drawdown_pct=Decimal("0"),
+            sharpe_ratio=Decimal("0"),
+            sortino_ratio=Decimal("0"),
+            total_trades=0,
+            win_rate=Decimal("0"),
+            avg_win_r=Decimal("0"),
+            avg_loss_r=Decimal("0"),
+            profit_factor=Decimal("0"),
+            expectancy=Decimal("0"),
+            total_fees_paid=Decimal("0"),
+            equity_curve=[Decimal("10000")],
+            per_strategy={"test": {"total_trades": 0}},
+        )
+        assert report.per_strategy is not None
+        assert "test" in report.per_strategy
+
+    async def test_backtest_report_per_strategy_defaults_to_none(self):
+        """BacktestReport.per_strategy defaults to None (backward compatible)."""
+        report = BacktestReport(
+            total_return_pct=Decimal("0"),
+            max_drawdown_pct=Decimal("0"),
+            sharpe_ratio=Decimal("0"),
+            sortino_ratio=Decimal("0"),
+            total_trades=0,
+            win_rate=Decimal("0"),
+            avg_win_r=Decimal("0"),
+            avg_loss_r=Decimal("0"),
+            profit_factor=Decimal("0"),
+            expectancy=Decimal("0"),
+            total_fees_paid=Decimal("0"),
+            equity_curve=[Decimal("10000")],
+        )
+        assert report.per_strategy is None
