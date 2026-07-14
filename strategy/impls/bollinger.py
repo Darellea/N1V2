@@ -130,7 +130,7 @@ class BollingerStrategy(BaseStrategy):
             ml_direction = context.ml_prediction.direction
 
             # -- ML direction contradiction ----------------------------------
-            if self._is_ml_contradicting(signal_type, ml_direction, ml_confidence, self._config.risk.min_ml_confidence):
+            if self._is_ml_contradicting(signal_type, ml_direction, ml_confidence, self._config.risk.ml_contradiction_threshold):
                 return []
 
             # -- technical confidence ----------------------------------------

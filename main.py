@@ -266,6 +266,23 @@ async def main() -> None:
         )
         return
 
+    # 1d. BACKTEST mode: run backtest and return early — no server lifecycle.
+    #     Mirrors the OPTIMIZE pattern: construct bot_engine, start directly,
+    #     log completion, and return.  Avoids the forever-blocking
+    #     asyncio.gather(bot_engine.start(), run_server(...)) used by
+    #     PAPER/LIVE modes that need an indefinite API server.
+    if mode == TradingMode.BACKTEST:
+        factory = BotFactory()
+        bot_engine = await factory.create(mode, config)
+        logger.info("backtest_started", mode=mode.value)
+        await bot_engine.start()
+        clear_contextvars()
+        logger.info(
+            "n1v2_backtest_finished",
+            mode=mode.value,
+        )
+        return
+
     # 2. Wire full component graph via BotFactory
     factory = BotFactory()
     bot_engine = await factory.create(mode, config)

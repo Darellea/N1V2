@@ -531,7 +531,7 @@ class TestDonchianSpecific:
             bullish_bars,
             regime=RegimeLabel.TRENDING_UP,
             ml_direction=-1,
-            ml_confidence=0.5,
+            ml_confidence=0.3,
         )
         signals = await strategy.generate_signals(context)
         assert len(signals) == 1

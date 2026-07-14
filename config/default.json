@@ -13,12 +13,13 @@
   },
   "risk": {
     "max_drawdown_pct": 0.1,
-    "max_position_size_pct": 0.30,
+    "max_position_size_pct": 0.3,
     "atr_multiplier": 4.0,
     "min_ml_confidence": 0.0,
+    "ml_contradiction_threshold": "0.40",
     "kelly_bootstrap_trades": 20,
     "max_symbol_exposure_pct": 0.2,
-    "max_total_exposure_pct": 0.60,
+    "max_total_exposure_pct": 0.6,
     "min_reward_risk_ratio": "2.0",
     "rr_tolerance": 0.05
   },

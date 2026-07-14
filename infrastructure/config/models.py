@@ -88,6 +88,7 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_MAX_DRAWDOWN_PCT,
     DEFAULT_RISK_MAX_POSITION_SIZE_PCT,
     DEFAULT_RISK_MIN_ML_CONFIDENCE,
+    DEFAULT_RISK_ML_CONTRADICTION_THRESHOLD,
     DEFAULT_RISK_REWARD_RISK_RATIO,
     DEFAULT_RISK_RISK_PER_TRADE_PCT,
     DEFAULT_RISK_TARGET_VOLATILITY,
@@ -151,6 +152,7 @@ class RiskConfig(BaseModel):
     fixed_stop_pct: Decimal = DEFAULT_RISK_FIXED_STOP_PCT
     max_daily_loss_usdt: Decimal = DEFAULT_RISK_MAX_DAILY_LOSS_USDT
     min_ml_confidence: Decimal = DEFAULT_RISK_MIN_ML_CONFIDENCE
+    ml_contradiction_threshold: Decimal = DEFAULT_RISK_ML_CONTRADICTION_THRESHOLD
     kelly_bootstrap_trades: int = DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES
     max_symbol_exposure_pct: Decimal = DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT
     max_total_exposure_pct: Decimal = DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT

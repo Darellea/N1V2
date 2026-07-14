@@ -603,6 +603,9 @@ class PortfolioTracker:
                 pass
             self._recon_task = None
 
+        # Unsubscribe from order fill events — symmetric with start()'s subscribe call.
+        self._event_bus.unsubscribe(EVENT_ORDER_FILLED, self._on_order_filled)
+
         logger.info("portfolio_tracker_stopped")
 
     # ------------------------------------------------------------------

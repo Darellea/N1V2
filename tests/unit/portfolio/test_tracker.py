@@ -23,6 +23,7 @@ def tracker(event_bus, config):
     cfg = copy.deepcopy(config)
     cfg.portfolio.initial_cash = Decimal("10000")
     event_bus.subscribe = AsyncMock()
+    event_bus.unsubscribe = MagicMock()
     return PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
 
 
@@ -35,6 +36,7 @@ def tracker_with_client(event_bus, config):
     client = MagicMock()
     client.fetch_positions.return_value = []
     event_bus.subscribe = AsyncMock()
+    event_bus.unsubscribe = MagicMock()
     return PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
 
 

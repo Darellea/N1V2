@@ -39,6 +39,20 @@ class FakeEventBus:
             self._handlers[event_name] = []
         self._handlers[event_name].append(handler)
 
+    def unsubscribe(
+        self,
+        event_name: str,
+        handler: Callable[[Event], Awaitable[None]],
+    ) -> None:
+        """Remove a handler. Silent no-op if not found — mirrors EventBus.unsubscribe()."""
+        handlers = self._handlers.get(event_name)
+        if handlers is None:
+            return
+        try:
+            handlers.remove(handler)
+        except ValueError:
+            pass
+
     async def publish(self, event: Event) -> None:
         self.published.append(event)
         handlers = list(self._handlers.get(event.name, []))
