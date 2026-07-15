@@ -93,7 +93,7 @@ class KellySizer(BasePositionSizer):
         q = Decimal("1") - win_rate
         # Kelly: f = W/A - (1-W)/B where A=avg_win, B=avg_loss
         # Expanded: (W*B - (1-W)*A) / (A*B)
-        raw_fraction = (win_rate * avg_loss - q * avg_win) / (avg_win * avg_loss)
+        raw_fraction = (win_rate * avg_win - q * avg_loss) / (avg_win * avg_loss)
         half_kelly = raw_fraction * Decimal("0.5")
 
         capped = min(half_kelly, decision.max_position_size)
@@ -113,8 +113,10 @@ class KellySizer(BasePositionSizer):
             )
         if signal.current_price <= Decimal("0"):
             return Decimal("0")
-        notional = position_fraction * account.equity
-        notional_cap = (decision.max_position_size * account.equity) / signal.current_price
+        notional = position_fraction * self._config.portfolio.initial_cash
+        # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
+        notional_cap = (decision.max_position_size * self._config.portfolio.initial_cash) / signal.current_price
+        # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
         units = notional / signal.current_price
         return min(units, notional_cap)
 
@@ -136,7 +138,8 @@ class FixedFractionalSizer(BasePositionSizer):
             self._config.risk.risk_per_trade_pct * decision.size_multiplier,
             Decimal("0.001"),
         )
-        risk_amount = account.balance * effective_risk_per_trade
+        risk_amount = self._config.portfolio.initial_cash * effective_risk_per_trade
+        # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
         entry_price = signal.current_price
 
         # stop_price sourced from signal metadata — spec: "prices from signal"
@@ -175,7 +178,8 @@ class FixedFractionalSizer(BasePositionSizer):
         position_size = risk_amount / risk_distance
 
         # Cap notional value to decision.max_position_size × equity
-        notional_cap = (decision.max_position_size * account.balance) / entry_price
+        notional_cap = (decision.max_position_size * self._config.portfolio.initial_cash) / entry_price
+        # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
         position_size = min(position_size, notional_cap)
         # logger.info(
         #     "DIAG_size_transform",
@@ -255,5 +259,6 @@ class VolatilityAdjustedSizer(FixedFractionalSizer):
 
         if signal.current_price <= Decimal("0"):
             return Decimal("0")
-        notional_cap = (decision.max_position_size * account.equity) / signal.current_price
+        notional_cap = (decision.max_position_size * self._config.portfolio.initial_cash) / signal.current_price
+        # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
         return min(scaled, notional_cap)

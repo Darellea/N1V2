@@ -420,6 +420,7 @@ class BacktestReportGenerator:
             "report": asdict(report),
             "per_symbol": self._compute_per_symbol_stats(),
             "per_strategy": self._compute_per_strategy_stats(),
+            "closed_trades": self._tracker.get_closed_trades(),
         }
         await asyncio_to_thread_write(
             json_path,

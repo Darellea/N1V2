@@ -78,16 +78,17 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        # Recomputation (corrected formula):
+        # Corrected Kelly formula: f* = (W*W_avg - (1-W)*L_avg) / (W_avg*L_avg)
         # W = 16/30 = 0.5333, A = avg_win = 2.0, B = avg_loss = 1.0
-        # raw_fraction = (W*B - (1-W)*A) / (A*B) = (0.5333*1 - 0.4667*2) / (2*1)
-        #              = (0.5333 - 0.9333) / 2 = -0.4 / 2 = -0.2
-        # half_kelly = -0.2 * 0.5 = -0.1 → capped = -0.1 → position_fraction = max(-0.1, 0) = 0
-        # kelly_negative_fraction_fallback fires → FixedFractionalSizer:
-        #   risk_amount = 10000 * 0.02 = 200, distance = 50000-49000 = 1000 → 0.2
-        #   notional_cap = 0.5 * 10000 / 50000 = 0.1
-        #   result = min(0.2, 0.1) = 0.1
-        assert round(result, 10) == Decimal("0.1")
+        # raw_fraction = (W*A - (1-W)*B) / (A*B) = (0.5333*2 - 0.4667*1) / (2*1)
+        #              = (1.0667 - 0.4667) / 2 = 0.6 / 2 = 0.3
+        # half_kelly = 0.3 * 0.5 = 0.15 → capped = min(0.15, 0.5) = 0.15
+        # position_fraction = max(0.15, 0) = 0.15
+        # notional = 0.15 * 10000 = 1500
+        # notional_cap = 0.5 * 10000 / 50000 = 0.1
+        # units = 1500 / 50000 = 0.03
+        # result = min(0.03, 0.1) = 0.03
+        assert round(result, 10) == Decimal("0.03")
 
     async def test_kelly_delegates_to_fixed_fractional_below_bootstrap(self, sizer: KellySizer) -> None:
         """5 wins + 5 losses < 30 -> fixed fractional path."""
@@ -119,16 +120,17 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        # Recomputation (corrected formula):
+        # Corrected Kelly formula: f* = (W*W_avg - (1-W)*L_avg) / (W_avg*L_avg)
         # W = 3/5 = 0.6, A = avg_win = 2.0, B = avg_loss = 1.0
-        # raw_fraction = (W*B - (1-W)*A) / (A*B) = (0.6*1 - 0.4*2) / (2*1)
-        #              = (0.6 - 0.8) / 2 = -0.2 / 2 = -0.1
-        # half_kelly = -0.1 * 0.5 = -0.05 → capped = -0.05 → position_fraction = max(-0.05, 0) = 0
-        # kelly_negative_fraction_fallback fires → FixedFractionalSizer:
-        #   risk_amount = 10000 * 0.02 = 200, distance = 50000-49000 = 1000 → 0.2
-        #   notional_cap = 0.5 * 10000 / 50000 = 0.1
-        #   result = min(0.2, 0.1) = 0.1
-        assert result == Decimal("0.1")
+        # raw_fraction = (W*A - (1-W)*B) / (A*B) = (0.6*2 - 0.4*1) / (2*1)
+        #              = (1.2 - 0.4) / 2 = 0.8 / 2 = 0.4
+        # half_kelly = 0.4 * 0.5 = 0.2 → capped = min(0.2, 0.5) = 0.2
+        # position_fraction = max(0.2, 0) = 0.2
+        # notional = 0.2 * 10000 = 2000
+        # notional_cap = 0.5 * 10000 / 50000 = 0.1
+        # units = 2000 / 50000 = 0.04
+        # result = min(0.04, 0.1) = 0.04
+        assert result == Decimal("0.04")
 
 
 class TestFixedFractionalSizer:

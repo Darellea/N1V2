@@ -54,6 +54,7 @@ def tracker():
     mock = MagicMock(spec=PortfolioTracker)
     mock.get_r_history.return_value = [Decimal("1.0")]  # one win: R=1.0
     mock.get_total_fees_paid.return_value = Decimal("0")
+    mock.get_closed_trades.return_value = []
     return mock
 
 
