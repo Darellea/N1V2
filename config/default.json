@@ -26,13 +26,13 @@
   "strategy": {
     "enabled_strategies": [
       "strategy.impls.rsi.RSIStrategy",
-      "strategy.impls.macd.MACDStrategy",
       "strategy.impls.ema_cross.EMACrossStrategy",
+      "strategy.impls.macd.MACDStrategy",
       "strategy.impls.bollinger.BollingerStrategy",
-      "strategy.impls.donchian.DonchianStrategy",
-      "strategy.impls.obv.OBVStrategy",
       "strategy.impls.atr_breakout.ATRBreakoutStrategy",
-      "strategy.impls.vwap_pullback.VWAPPullbackStrategy"
+      "strategy.impls.donchian.DonchianStrategy",
+      "strategy.impls.vwap_pullback.VWAPPullbackStrategy",
+      "strategy.impls.obv.OBVStrategy"
     ],
     "symbols": [
       "BTC/USDT",
@@ -88,7 +88,7 @@
     }
   },
   "backtest": {
-    "start_date": "2024-01-01T00:00:00Z",
+    "start_date": "2022-06-01T00:00:00Z",
     "end_date": "2024-06-01T00:00:00Z",
     "initial_capital": "10000.00",
     "slippage_pct": "0.001",
@@ -98,7 +98,7 @@
   },
   "ml": {
     "use_regime_scaling": true,
-    "max_inference_ms": 500,
+    "max_inference_ms": 2000,
     "prediction_cache_ttl_seconds": 3600,
     "prediction_cache_max_size": 1000
   },

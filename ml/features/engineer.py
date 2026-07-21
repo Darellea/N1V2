@@ -59,8 +59,8 @@ class FeatureEngineer(FeatureEngineerProtocol):
                 retryable=False,
             )
 
-        # Single-slot rolling cache: same (last_bar_timestamp, buffer_length) = cache hit
-        cache_key = (bars[-1].timestamp, len(bars))
+        # Single-slot rolling cache: same (symbol, last_bar_timestamp, buffer_length) = cache hit
+        cache_key = (bars[-1].symbol, bars[-1].timestamp, len(bars))
         if self._cache_key == cache_key and self._cache_value is not None:
             return self._cache_value.copy()
 

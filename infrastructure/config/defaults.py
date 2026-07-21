@@ -60,7 +60,7 @@ DEFAULT_RISK_PARTIAL_TAKE_PROFIT_FRACTION: Decimal = Decimal("0.5")
 # ---------------------------------------------------------------------------
 DEFAULT_ML_DATA_PATH: str = "data/ml"
 DEFAULT_ML_MODEL_PATH: str = "models"
-DEFAULT_ML_MAX_INFERENCE_MS: int = 100
+DEFAULT_ML_MAX_INFERENCE_MS: int = 2000
 DEFAULT_ML_CONFIDENCE_THRESHOLD: float = 0.6
 DEFAULT_ML_REGIME_CONFIDENCE_THRESHOLD: float = 0.6
 DEFAULT_ML_FEATURE_STORE_TTL_SECONDS: int = 3600
