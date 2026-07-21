@@ -3,6 +3,7 @@ from __future__ import annotations
 """Regime classifier wrapping a scikit-learn RandomForestClassifier."""
 
 import asyncio
+import warnings
 from pathlib import Path
 
 import joblib
@@ -17,6 +18,24 @@ from ml.features.engineer import FeatureEngineer
 from ml.interfaces import RegimeDetectorProtocol
 
 logger = structlog.get_logger(__name__)
+
+
+def _predict_safe(model: object, X: np.ndarray) -> np.ndarray:
+    """Run ``model.predict(X)`` with sklearn parallel UserWarning suppressed.
+
+    ``RandomForestClassifier`` with ``n_jobs=-1`` uses sklearn's internal
+    ``Parallel``/``delayed`` which can fire ``UserWarning`` from
+    ``sklearn.utils.parallel._FuncWrapper.__call__`` when config or warning
+    filters are not propagated to worker threads.  This is harmless and comes
+    from sklearn internals — the scoped suppression below is the minimal fix.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            category=UserWarning,
+            module="sklearn.utils.parallel",
+        )
+        return model.predict(X)  # type: ignore[union-attr]
 
 
 class RegimeClassifier(RegimeDetectorProtocol):
@@ -77,7 +96,7 @@ class RegimeClassifier(RegimeDetectorProtocol):
         last_features = features[-1, :].reshape(1, -1)
 
         try:
-            pred: np.ndarray = await asyncio.to_thread(self._model.predict, last_features)  # type: ignore[union-attr]
+            pred: np.ndarray = await asyncio.to_thread(_predict_safe, self._model, last_features)
         except (ValueError, AttributeError) as exc:
             raise MLError(
                 f"Regime classifier inference failed: {exc}",

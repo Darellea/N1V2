@@ -549,6 +549,60 @@ class TestPartialTakeProfit:
         assert after_second.quantity == Decimal("0.005")  # unchanged
         assert after_second.partial_tp_taken is True
 
+    # --- Test 8: SHORT partial close cash flow (Fix C-01: side-aware debit) ---
+
+    async def test_partial_cash_flow_short(self, partial_tracker):
+        """SHORT partial close must debit cash (buy-to-cover cost), not credit."""
+        # Documented example: SHORT 100@$50 entry, partial buy-back 50@$45, fee $1
+        entry = Decimal("50")
+        qty = Decimal("100")
+        entry_fee = Decimal("10")
+        await self._open_short(
+            partial_tracker,
+            entry=entry,
+            qty=qty,
+            stop=entry * Decimal("1.1"),  # $55
+            tp=entry * Decimal("0.9"),    # $45
+            partial_tp=entry * Decimal("0.94"),  # $47
+        )
+        # After open: proceeds = 50*100 - 10 = 4990, cash = 10000 + 4990 = 14990
+        assert partial_tracker._cash == Decimal("14990")
+
+        fill = Decimal("45")
+        fee = Decimal("1")
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=fill, fee=fee)
+
+        # correct: cash -= 45*50 + 1 = 2251, so cash = 14990 - 2251 = 12739
+        # buggy (no side check): cash += 45*50 - 1 = +2249, giving 17239 (inflated by 4500)
+        expected_cash = Decimal("14990") - (fill * qty * Decimal("0.5") + fee)
+        assert partial_tracker._cash == expected_cash
+
+    # --- Test 9: LONG partial close cash flow (regression: existing behavior unchanged) ---
+
+    async def test_partial_cash_flow_long(self, partial_tracker):
+        """LONG partial close still credits cash (sale proceeds) — no regression."""
+        entry = Decimal("50")
+        qty = Decimal("100")
+        entry_fee = Decimal("10")
+        await self._open_long(
+            partial_tracker,
+            entry=entry,
+            qty=qty,
+            stop=entry * Decimal("0.9"),   # $45
+            tp=entry * Decimal("1.1"),     # $55
+            partial_tp=entry * Decimal("1.06"),  # $53
+        )
+        # After open: cost = 50*100 + 10 = 5010, cash = 10000 - 5010 = 4990
+        assert partial_tracker._cash == Decimal("4990")
+
+        fill = Decimal("55")
+        fee = Decimal("1")
+        await partial_tracker.reduce_position("BTC/USDT", fill_price=fill, fee=fee)
+
+        # LONG partial: cash += 55*50 - 1 = 2749, so cash = 4990 + 2749 = 7739
+        expected_cash = Decimal("4990") + (fill * qty * Decimal("0.5") - fee)
+        assert partial_tracker._cash == expected_cash
+
     # --- Test 7: Partial does NOT publish EVENT_POSITION_CLOSED ---
 
     async def test_partial_does_not_publish_position_closed(self, partial_tracker, event_bus):

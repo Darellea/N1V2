@@ -199,7 +199,10 @@ class PortfolioTracker:
                 partial_realized = (position.entry_price - fill_price) * closed_qty
 
             partial_net = partial_realized - fee
-            self._cash += fill_price * closed_qty - fee
+            if position.side is SignalType.LONG:
+                self._cash += fill_price * closed_qty - fee
+            else:
+                self._cash -= fill_price * closed_qty + fee
             self._total_fees_paid += fee
 
             # Move stop to breakeven, ratcheted safely

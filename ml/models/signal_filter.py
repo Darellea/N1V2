@@ -3,6 +3,7 @@ from __future__ import annotations
 """Signal filter wrapping a scikit-learn GradientBoostingClassifier."""
 
 import asyncio
+import warnings
 from pathlib import Path
 
 import joblib
@@ -15,6 +16,24 @@ from infrastructure.signals import TradingSignal
 from ml.interfaces import SignalFilterProtocol
 
 logger = structlog.get_logger(__name__)
+
+
+def _predict_proba_safe(model: object, X: np.ndarray) -> np.ndarray:
+    """Run ``model.predict_proba(X)`` with sklearn parallel UserWarning suppressed.
+
+    ``RandomForestClassifier`` with ``n_jobs=-1`` uses sklearn's internal
+    ``Parallel``/``delayed`` which can fire ``UserWarning`` from
+    ``sklearn.utils.parallel._FuncWrapper.__call__`` when config or warning
+    filters are not propagated to worker threads.  This is harmless and comes
+    from sklearn internals — the scoped suppression below is the minimal fix.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            category=UserWarning,
+            module="sklearn.utils.parallel",
+        )
+        return model.predict_proba(X)  # type: ignore[union-attr]
 
 
 class SignalFilterModel(SignalFilterProtocol):
@@ -81,7 +100,7 @@ class SignalFilterModel(SignalFilterProtocol):
             ) from exc
 
         try:
-            proba: np.ndarray = await asyncio.to_thread(self._model.predict_proba, features)  # type: ignore[union-attr]
+            proba: np.ndarray = await asyncio.to_thread(_predict_proba_safe, self._model, features)
         except (ValueError, IndexError) as exc:
             raise MLError(
                 f"Signal filter inference failed: {exc}",
