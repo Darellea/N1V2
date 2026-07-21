@@ -123,9 +123,16 @@ class PortfolioTracker:
             # Track entry fee in total fees paid
             self._total_fees_paid += fee
 
-            # Deduct cost from cash
-            cost = entry_price * quantity + fee
-            self._cash -= cost
+            # Fix 25a: side-aware cash flow — LONG debits cost, SHORT credits proceeds.
+            # Verified formula: equity = cash + Σ(sign × current_price × quantity)
+            # where sign = +1 for LONG, -1 for SHORT.  Fixing cash flow alone is
+            # insufficient — must be applied together with Fix 25c (snapshot equity).
+            if side is SignalType.LONG:
+                cost = entry_price * quantity + fee
+                self._cash -= cost
+            else:  # SHORT
+                proceeds = entry_price * quantity - fee
+                self._cash += proceeds
 
             unrealized = Position.compute_unrealized_pnl(
                 side=side,
@@ -263,7 +270,14 @@ class PortfolioTracker:
             # with the final close PnL for a single accurate total on the full trade.
             combined_net = position.banked_realized_pnl + realized_after_fee
             self._realized_pnl += combined_net
-            self._cash += fill_price * position.quantity - fee
+
+            # Fix 25b: side-aware cash flow on close — LONG credits proceeds,
+            # SHORT debits cost.  Must be applied together with Fix 25a (open)
+            # and Fix 25c (snapshot equity) for correctness.
+            if position.side is SignalType.LONG:
+                self._cash += fill_price * position.quantity - fee
+            else:  # SHORT
+                self._cash -= fill_price * position.quantity + fee
             self._total_fees_paid += fee
 
             # R-multiple: use original_quantity and original_stop_loss so R
@@ -484,8 +498,13 @@ class PortfolioTracker:
         async with self._lock:
             positions = tuple(self._positions.values())
             total_unrealized = sum(p.unrealized_pnl for p in positions)
+
+            # Fix 25c: side-aware position valuation — LONG adds, SHORT subtracts.
+            # Verified formula: equity = cash + Σ(sign × current_price × quantity)
+            # where sign = +1 for LONG, -1 for SHORT.  This is the third leg of
+            # the combined fix (25a + 25b + 25c) — none is independently correct.
             equity = self._cash + sum(
-                p.current_price * p.quantity
+                (p.current_price * p.quantity if p.side is SignalType.LONG else -(p.current_price * p.quantity))
                 for p in self._positions.values()
             )
 

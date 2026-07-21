@@ -730,6 +730,171 @@ class TestTrailingStop:
         assert trailing_tracker._trailing_watermarks["BTC/USDT"] == Decimal("50000")
 
 
+class TestFix25SideAwareCashAndEquity:
+    """Fix 25: side-aware cash flow (open/close) + side-aware equity valuation (snapshot).
+
+    Verified formula: equity = cash + Σ(sign × current_price × quantity)
+    where sign = +1 for LONG, -1 for SHORT.  All three sites (25a, 25b, 25c)
+    must be applied together — fixing any subset produces incorrect results.
+    """
+
+    # ------------------------------------------------------------------
+    # Test 1: Hand-worked example from the bug report
+    # $10,000 cash, short 10 @ $100, price rises to $110, fee $1 → equity $9,899
+    # ------------------------------------------------------------------
+
+    async def test_hand_worked_short_example(self, event_bus, config):
+        """$10k cash, short 10 @ $100, price to $110, fee $1 → equity $9,899."""
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        event_bus.subscribe = AsyncMock()
+        event_bus.unsubscribe = MagicMock()
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+        # Open SHORT: 10 units @ $100, fee $1
+        # SHORT open credits proceeds = 100*10 - 1 = $999 → cash = 10000 + 999 = 10999
+        report = MagicMock(
+            symbol="BTC/USDT", side="SELL",
+            filled_price=Decimal("100"), filled_quantity=Decimal("10"),
+            fee=Decimal("1"), timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.SHORT)
+        stops = StopLevels(stop_loss=Decimal("110"), take_profit=Decimal("90"))
+        await tracker.open_position(report, signal, stops)
+
+        # Mid-trade: price rises to $110
+        # equity = cash + Σ(sign × price × qty) = 10999 + (-1 × 110 × 10) = 10999 - 1100 = 9899
+        await tracker.update_prices({"BTC/USDT": Decimal("110")})
+        snap = await tracker.snapshot()
+        assert snap.equity == Decimal("9899"), f"Expected 9899, got {snap.equity}"
+
+    # ------------------------------------------------------------------
+    # Test 2: SHORT round-trip — known profit
+    # ------------------------------------------------------------------
+
+    async def test_short_round_trip_profit(self, event_bus, config):
+        """SHORT open/close: short 10 @ $100, close @ $90, fee $1 each way → profit."""
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        event_bus.subscribe = AsyncMock()
+        event_bus.unsubscribe = MagicMock()
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+        # Open SHORT: 10 @ $100, fee $1 → proceeds = 1000 - 1 = 999 → cash = 10999
+        report = MagicMock(
+            symbol="BTC/USDT", side="SELL",
+            filled_price=Decimal("100"), filled_quantity=Decimal("10"),
+            fee=Decimal("1"), timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.SHORT)
+        stops = StopLevels(stop_loss=Decimal("110"), take_profit=Decimal("90"))
+        await tracker.open_position(report, signal, stops)
+        assert tracker._cash == Decimal("10999")
+
+        # Close SHORT: buy back @ $90, fee $1 → cost = 90*10 + 1 = 901 → cash = 10999 - 901 = 10098
+        realized = await tracker.close_position("BTC/USDT", Decimal("90"), Decimal("1"), reason="take_profit")
+        assert tracker._cash == Decimal("10098")
+        # Realized PnL = (100 - 90) * 10 - (1 + 1) = 100 - 2 = 98
+        assert realized == Decimal("98")
+
+    # ------------------------------------------------------------------
+    # Test 3: SHORT round-trip — known loss
+    # ------------------------------------------------------------------
+
+    async def test_short_round_trip_loss(self, event_bus, config):
+        """SHORT open/close: short 10 @ $100, close @ $110, fee $1 each way → loss."""
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        event_bus.subscribe = AsyncMock()
+        event_bus.unsubscribe = MagicMock()
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+        # Open SHORT: 10 @ $100, fee $1 → proceeds = 999 → cash = 10999
+        report = MagicMock(
+            symbol="BTC/USDT", side="SELL",
+            filled_price=Decimal("100"), filled_quantity=Decimal("10"),
+            fee=Decimal("1"), timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.SHORT)
+        stops = StopLevels(stop_loss=Decimal("110"), take_profit=Decimal("90"))
+        await tracker.open_position(report, signal, stops)
+        assert tracker._cash == Decimal("10999")
+
+        # Close SHORT: buy back @ $110, fee $1 → cost = 110*10 + 1 = 1101 → cash = 10999 - 1101 = 9898
+        realized = await tracker.close_position("BTC/USDT", Decimal("110"), Decimal("1"), reason="stop_loss")
+        assert tracker._cash == Decimal("9898")
+        # Realized PnL = (100 - 110) * 10 - (1 + 1) = -100 - 2 = -102
+        assert realized == Decimal("-102")
+
+    # ------------------------------------------------------------------
+    # Test 4: LONG-only regression — byte-identical to pre-fix behavior
+    # ------------------------------------------------------------------
+
+    async def test_long_only_regression(self, tracker, buy_report, signal, stops):
+        """LONG-only must produce identical cash/equity to pre-fix behavior."""
+        initial_cash = tracker._cash
+        await tracker.open_position(buy_report, signal, stops)
+        # LONG open: cost = 50000*0.01 + 10 = 510 → cash = 10000 - 510 = 9490
+        assert tracker._cash == initial_cash - Decimal("510")
+
+        snap = await tracker.snapshot()
+        # equity = cash + current_price * qty = 9490 + 50000*0.01 = 9490 + 500 = 9990
+        assert snap.equity == Decimal("9990")
+
+        # Close LONG at 55000, fee 5
+        realized = await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+        # cash += 55000*0.01 - 5 = 550 - 5 = 545 → cash = 9490 + 545 = 10035
+        assert tracker._cash == Decimal("10035")
+        # realized = (55000-50000)*0.01 - (5+10) = 50 - 15 = 35
+        assert realized == Decimal("35")
+
+    # ------------------------------------------------------------------
+    # Test 5: Mixed LONG+SHORT portfolio snapshot
+    # ------------------------------------------------------------------
+
+    async def test_mixed_long_short_snapshot(self, event_bus, config):
+        """Mixed LONG+SHORT portfolio: equity = cash + Σ(sign × price × qty)."""
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("20000")
+        event_bus.subscribe = AsyncMock()
+        event_bus.unsubscribe = MagicMock()
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
+
+        # LONG 0.5 ETH @ 3000, fee 10 → cost = 1500 + 10 = 1510 → cash = 20000 - 1510 = 18490
+        eth_report = MagicMock(
+            symbol="ETH/USDT", side="BUY",
+            filled_price=Decimal("3000"), filled_quantity=Decimal("0.5"),
+            fee=Decimal("10"), timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        eth_signal = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+        eth_stops = StopLevels(stop_loss=Decimal("2800"), take_profit=Decimal("3500"))
+        await tracker.open_position(eth_report, eth_signal, eth_stops)
+
+        # SHORT 10 BTC @ 100, fee 1 → proceeds = 1000 - 1 = 999 → cash = 18490 + 999 = 19489
+        btc_report = MagicMock(
+            symbol="BTC/USDT", side="SELL",
+            filled_price=Decimal("100"), filled_quantity=Decimal("10"),
+            fee=Decimal("1"), timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        btc_signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.SHORT)
+        btc_stops = StopLevels(stop_loss=Decimal("110"), take_profit=Decimal("90"))
+        await tracker.open_position(btc_report, btc_signal, btc_stops)
+
+        # Update prices: ETH → 3200, BTC → 105
+        await tracker.update_prices({"ETH/USDT": Decimal("3200"), "BTC/USDT": Decimal("105")})
+
+        snap = await tracker.snapshot()
+        # equity = 19489 + (3200*0.5) + (-1 * 105 * 10) = 19489 + 1600 - 1050 = 20039
+        assert snap.equity == Decimal("20039"), f"Expected 20039, got {snap.equity}"
+
+        # Verify balance (cash) is unchanged by snapshot
+        assert snap.balance == Decimal("19489")
+
+
 class TestRestoreState:
     """Fix 16: restore_state() resets all 11 accumulator fields to fresh-session defaults."""
 
