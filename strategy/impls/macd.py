@@ -13,7 +13,7 @@ from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import SignalContext
 from strategy.base import BaseStrategy
-from strategy.indicators import ema
+from strategy.indicators import atr, ema
 
 
 class MACDStrategy(BaseStrategy):
@@ -85,7 +85,9 @@ class MACDStrategy(BaseStrategy):
             if regime == RegimeLabel.UNKNOWN:
                 regime_penalty = Decimal("0.5")
 
-            # -- extract close prices ----------------------------------------
+            # -- extract price data -------------------------------------------
+            highs = [bar.high for bar in context.bars]
+            lows = [bar.low for bar in context.bars]
             closes = [bar.close for bar in context.bars]
 
             # -- compute EMAs for MACD line ----------------------------------
@@ -137,10 +139,14 @@ class MACDStrategy(BaseStrategy):
             if price == Decimal("0"):
                 return []
 
+            atr_series = atr(highs, lows, closes, self._slow_period)
+            atr_value = atr_series[-1]
+
             hist_magnitude = abs(hist_value)
-            technical_confidence = min(
-                hist_magnitude / (price * Decimal("0.001")),
-                Decimal("1.0"),
+            technical_confidence = (
+                min(hist_magnitude * Decimal("4") / atr_value, Decimal("1.0"))
+                if atr_value > Decimal("0")
+                else Decimal("0")
             )
 
             # Apply regime penalty to technical confidence only
@@ -188,6 +194,7 @@ class MACDStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "macd_line": str(macd_curr),
                         "signal_line": str(sig_curr),

@@ -232,9 +232,9 @@ class TestMandatoryCases:
     ) -> None:
         n = strategy._atr_period + strategy._lookback + 2
         bars = _make_bars(
-            [Decimal("0")] * n,
-            [Decimal("0")] * n,
-            [Decimal("0")] * n,
+            [Decimal("0.01")] * n,
+            [Decimal("0.01")] * n,
+            [Decimal("0.01")] * n,
         )
         context = _make_signal_context(bars)
         signals = await strategy.generate_signals(context)

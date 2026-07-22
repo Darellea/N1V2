@@ -188,6 +188,7 @@ class ATRBreakoutStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "atr": str(atr_value),
                         "range_high": str(range_high),

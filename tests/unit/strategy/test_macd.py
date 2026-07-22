@@ -546,7 +546,7 @@ class TestMACDStrategy:
     async def test_zero_price_returns_hold(self) -> None:
         """Strategy-specific: zero close price returns [] (division guard)."""
         n = 40
-        closes = [Decimal("100")] * (n - 1) + [Decimal("0")]  # last bar close = 0
+        closes = [Decimal("100")] * (n - 1) + [Decimal("11")]  # last bar ~ 0 (must keep low=close-10 > 0)
         bars = _build_bars(closes)
         ml = MLPrediction(direction=1, confidence=0.75, regime="trending_up",
                           model_version="v1.0", feature_hash="abc123")

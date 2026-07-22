@@ -13,7 +13,7 @@ from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import SignalContext
 from strategy.base import BaseStrategy
-from strategy.indicators import vwap
+from strategy.indicators import atr, vwap
 
 
 class VWAPPullbackStrategy(BaseStrategy):
@@ -95,14 +95,18 @@ class VWAPPullbackStrategy(BaseStrategy):
             closes = [bar.close for bar in context.bars]
             volumes = [bar.volume for bar in context.bars]
 
-            # -- compute VWAP ------------------------------------------------
+            # -- compute VWAP & ATR -------------------------------------------
             vwap_series = vwap(highs, lows, closes, volumes, self._vwap_period)
+            atr_series = atr(highs, lows, closes, self._vwap_period)
 
             vwap_curr = vwap_series[-1]
+            atr_value = atr_series[-1]
             vwap_prev = vwap_series[-2]
 
             # -- sentinel checks ---------------------------------------------
             if vwap_curr == Decimal("0") or vwap_prev == Decimal("0"):
+                return []
+            if atr_value == Decimal("0"):
                 return []
 
             # -- compute distance percentages --------------------------------
@@ -143,9 +147,12 @@ class VWAPPullbackStrategy(BaseStrategy):
 
             # -- technical confidence ----------------------------------------
             prior_extension = abs(dist_prev)
-            technical_confidence = min(
-                prior_extension / self._extension_threshold,
-                Decimal("1.0"),
+            excess_over_threshold = max(prior_extension - self._extension_threshold, Decimal("0"))
+            atr_pct = atr_value / vwap_curr
+            technical_confidence = (
+                min(excess_over_threshold / atr_pct, Decimal("1.0"))
+                if atr_pct > Decimal("0")
+                else Decimal("0")
             )
 
             # Apply regime penalty to technical confidence only
@@ -193,6 +200,7 @@ class VWAPPullbackStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "vwap": str(vwap_curr),
                         "distance_pct": str(dist_curr),

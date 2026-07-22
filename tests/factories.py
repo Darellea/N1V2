@@ -177,6 +177,7 @@ class TradingSignalFactory:
         symbol: str = "BTC/USDT",
         signal_type: SignalType = SignalType.LONG,
         confidence: float = 0.75,
+        blended_confidence: float | None = None,
         include_ml: bool = True,
         metadata: dict[str, Any] | None = None,
     ) -> "TradingSignal":
@@ -189,6 +190,8 @@ class TradingSignalFactory:
         if include_ml:
             ml = MLPredictionFactory.build(confidence=confidence)
             default_metadata["ml_prediction"] = ml.to_dict()
+        if blended_confidence is not None:
+            default_metadata["blended_confidence"] = str(blended_confidence)
         if metadata is not None:
             # Merge caller metadata with defaults; caller's keys override
             merged = default_metadata.copy()

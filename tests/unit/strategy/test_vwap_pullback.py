@@ -625,7 +625,7 @@ class TestVWAPPullbackStrategy:
         n = 25
         closes = [Decimal("100")] * (n - 4)
         closes.extend([Decimal("80"), Decimal("80.5"), Decimal("81"), Decimal("99.5")])
-        closes[-1] = Decimal("0")  # Last bar close is 0
+        closes[-1] = Decimal("11")  # Last bar ~ 0 (must keep low=close-10 > 0)
         bars = _build_bars(closes)
         ml = MLPrediction(direction=1, confidence=0.75, regime="ranging",
                           model_version="v1.0", feature_hash="abc123")

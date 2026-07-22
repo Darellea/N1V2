@@ -167,6 +167,7 @@ class EMACrossStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "ema_fast": str(fast_curr),
                         "ema_slow": str(slow_curr),

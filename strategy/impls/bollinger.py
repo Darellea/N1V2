@@ -188,6 +188,7 @@ class BollingerStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "upper": str(upper_curr),
                         "middle": str(middle_curr),

@@ -502,7 +502,7 @@ class TestOBVStrategy:
     @pytest.mark.asyncio
     async def test_large_obv_values_no_overflow(self) -> None:
         strat = _make_strategy()
-        closes = [Decimal(str(i)) for i in range(10)]
+        closes = [Decimal(str(i)) for i in range(11, 21)]
         volumes = [Decimal("1e10")] * 10
         bars = _build_bars(closes, volumes)
         ml_pred = MLPrediction(

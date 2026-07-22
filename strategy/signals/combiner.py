@@ -81,7 +81,17 @@ class SignalCombiner:
 
     @staticmethod
     def _extract_confidence(signal: TradingSignal) -> Decimal:
-        """Extract the ML confidence from a signal's metadata as Decimal."""
+        """Extract confidence for dedup/sorting from a signal's metadata."""
+        # Prefer blended_confidence (strategy‑specific, differentiated per
+        # strategy) over the shared raw ML prediction — the raw ML value is
+        # identical across all strategies on the same bar, making the former
+        # dedup a pure iteration‑order tiebreak.
+        blended = signal.metadata.get("blended_confidence")
+        if blended is not None:
+            return Decimal(str(blended))
+
+        # Fallback: raw ML prediction confidence (for backward compat with
+        # tests / pre‑blended signal factories).
         # metadata values are untyped dict payloads from TradingSignal — Any is unavoidable here
         ml_raw: Any = signal.metadata.get("ml_prediction")  # noqa: ANN401
         if ml_raw is None:

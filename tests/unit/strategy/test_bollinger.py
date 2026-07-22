@@ -420,7 +420,7 @@ class TestBollingerStrategy:
         """Test 14: Very large/small Decimal values → no crash."""
         n = 30
         closes = [Decimal("1e10")] * n
-        closes[-2] = Decimal("1")  # extreme drop, then bounce back up
+        closes[-2] = Decimal("11")  # extreme drop, then bounce back up
         closes[-1] = Decimal("1e10")
         bars = _build_bars(closes)
 

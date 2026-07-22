@@ -13,7 +13,7 @@ from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import SignalContext
 from strategy.base import BaseStrategy
-from strategy.indicators import ema, obv
+from strategy.indicators import ema, obv, std_dev
 
 
 class OBVStrategy(BaseStrategy):
@@ -115,10 +115,13 @@ class OBVStrategy(BaseStrategy):
 
             # -- technical confidence ----------------------------------------
             spread = abs(obv_curr - ema_curr)
-            base = abs(ema_curr) if ema_curr != Decimal("0") else Decimal("1")
-            technical_confidence = min(
-                spread / (base * Decimal("0.01")),
-                Decimal("1.0"),
+            spread_series = [abs(o - e) for o, e in zip(obv_series, obv_ema_series)]
+            spread_std_series = std_dev(spread_series, self._obv_ema_period)
+            spread_std = spread_std_series[-1]
+            technical_confidence = (
+                min(spread / spread_std, Decimal("1.0"))
+                if spread_std > Decimal("0")
+                else Decimal("0")
             )
 
             # Apply regime penalty to technical confidence only
@@ -166,6 +169,7 @@ class OBVStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "obv": str(obv_curr),
                         "obv_ema": str(ema_curr),

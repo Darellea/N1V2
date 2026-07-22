@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-from decimal import Decimal
-
 import pytest
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType
-from infrastructure.signals import TradingSignal
 from strategy.signals.combiner import SignalCombiner
 from tests.factories import TradingSignalFactory
 
@@ -16,34 +13,53 @@ class TestSignalCombiner:
     def combiner(self) -> SignalCombiner:
         return SignalCombiner(N1V2Config())
 
-    def test_duplicate_symbol_signal_type_highest_confidence_kept(
+    def test_duplicate_symbol_signal_type_highest_blended_confidence_kept(
         self, combiner: SignalCombiner,
     ) -> None:
         low_conf = TradingSignalFactory.build(
             symbol="BTC/USDT",
             signal_type=SignalType.LONG,
-            confidence=0.3,
+            blended_confidence=0.3,
         )
         high_conf = TradingSignalFactory.build(
             symbol="BTC/USDT",
             signal_type=SignalType.LONG,
-            confidence=0.9,
+            blended_confidence=0.9,
         )
         result = combiner.combine([low_conf, high_conf])
         assert len(result) == 1
         assert result[0].idempotency_key == high_conf.idempotency_key
 
+    def test_blended_confidence_overrides_ml_raw_confidence(
+        self, combiner: SignalCombiner,
+    ) -> None:
+        a = TradingSignalFactory.build(
+            symbol="BTC/USDT",
+            signal_type=SignalType.LONG,
+            confidence=0.9,
+            blended_confidence=0.3,
+        )
+        b = TradingSignalFactory.build(
+            symbol="BTC/USDT",
+            signal_type=SignalType.LONG,
+            confidence=0.1,
+            blended_confidence=0.8,
+        )
+        result = combiner.combine([a, b])
+        assert len(result) == 1
+        assert result[0].idempotency_key == b.idempotency_key
+
     def test_output_sorted_by_confidence_descending(
         self, combiner: SignalCombiner,
     ) -> None:
         signals = [
-            TradingSignalFactory.build(symbol="A/USDT", confidence=0.3),
-            TradingSignalFactory.build(symbol="B/USDT", confidence=0.9),
-            TradingSignalFactory.build(symbol="C/USDT", confidence=0.6),
+            TradingSignalFactory.build(symbol="A/USDT", blended_confidence=0.3),
+            TradingSignalFactory.build(symbol="B/USDT", blended_confidence=0.9),
+            TradingSignalFactory.build(symbol="C/USDT", blended_confidence=0.6),
         ]
         result = combiner.combine(signals)
         confidences = [
-            Decimal(str(s.metadata["ml_prediction"]["confidence"]))
+            SignalCombiner._extract_confidence(s)
             for s in result
         ]
         assert confidences == sorted(confidences, reverse=True)

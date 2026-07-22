@@ -178,6 +178,7 @@ class RSIStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "rsi": str(rsi_curr),
                         "oversold": str(self._oversold),

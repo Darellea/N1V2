@@ -13,7 +13,7 @@ from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import SignalContext
 from strategy.base import BaseStrategy
-from strategy.indicators import rolling_max, rolling_min
+from strategy.indicators import atr, rolling_max, rolling_min
 
 
 class DonchianStrategy(BaseStrategy):
@@ -126,9 +126,13 @@ class DonchianStrategy(BaseStrategy):
                 excess = dc_lower - current_close
             excess = max(excess, Decimal("0"))
 
-            technical_confidence = min(
-                excess / (channel_width * Decimal("0.1")),
-                Decimal("1.0"),
+            atr_series = atr(highs, lows, closes, self._period)
+            atr_value = atr_series[-1]
+
+            technical_confidence = (
+                min(excess / atr_value, Decimal("1.0"))
+                if atr_value > Decimal("0")
+                else Decimal("0")
             )
 
             # Apply regime penalty to technical confidence only
@@ -176,6 +180,7 @@ class DonchianStrategy(BaseStrategy):
                 current_price=current_price,
                 metadata={
                     "ml_prediction": ml_pred_dict,
+                    "blended_confidence": str(confidence),
                     "indicators": {
                         "dc_upper": str(dc_upper),
                         "dc_lower": str(dc_lower),
