@@ -938,14 +938,15 @@ class BotEngine:
                     except asyncio.CancelledError:
                         raise
                     except ExecutionError as exc:
-                        if not exc.retryable or attempt >= len(_RETRY_DELAYS_SECONDS):
-                            raise
+                        if not exc.retryable:
+                            last_exc_str = str(exc)
+                            raw_bars = None
+                            break
                         last_exc_str = str(exc)
                         continue
-                if raw_bars is None:
-                    # All retries exhausted — outer except below will count the failure
-                    raise RuntimeError(f"fetch_ohlcv exhausted retries for {symbol}")
                 try:
+                    if raw_bars is None:
+                        raise RuntimeError(f"fetch_ohlcv failed for {symbol}: {last_exc_str}")
                     if not raw_bars:
                         continue
 
@@ -1015,13 +1016,13 @@ class BotEngine:
                     self._consecutive_poll_failures += 1
                     if (
                         not self._is_disconnected
-                        and self._consecutive_poll_failures >= self._POLL_FAILURE_THRESHOLD
+                        and self._consecutive_poll_failures >= _POLL_FAILURE_THRESHOLD
                     ):
                         self._is_disconnected = True
                         logger.error(
                             "exchange_disconnected",
                             consecutive_failures=self._consecutive_poll_failures,
-                            threshold=self._POLL_FAILURE_THRESHOLD,
+                            threshold=_POLL_FAILURE_THRESHOLD,
                             last_error=str(exc),
                         )
                         self._fire_paper_alert(

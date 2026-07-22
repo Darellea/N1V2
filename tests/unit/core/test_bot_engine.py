@@ -7,10 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from core.bot_engine import BotEngine, EVENT_BOT_SHUTDOWN, EVENT_BOT_SHUTDOWN_REQUESTED
+from core.bot_engine import BotEngine, EVENT_BOT_SHUTDOWN, EVENT_BOT_SHUTDOWN_REQUESTED, _POLL_FAILURE_THRESHOLD
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, SignalStrength, Timeframe, TradingMode
 from infrastructure.events import Event
+from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import OHLCV, MLPrediction
 from tests.conftest import FakeEventBus
@@ -171,6 +172,243 @@ class TestBotEngine:
         with patch("core.bot_engine.SignalContextBuilder", wraps=SignalContextBuilder) as mock_builder:
             await engine._process_bars(bars)
             mock_builder.assert_called()
+
+    async def test_one_symbol_poll_failure_does_not_crash_others(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """One symbol's poll error (publish fails) does not crash polling for other symbols."""
+        config.execution.ws_poll_interval_seconds = 0
+        config.trading.symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=MagicMock(),
+            live_feed=AsyncMock(),
+        )
+        engine._public_bar_client = MagicMock()
+        engine._public_bar_client.fetch_ohlcv.return_value = [
+            [1_000_000.0, 1.0, 2.0, 1.0, 1.5, 100.0],
+        ]
+
+        # ETH/USDT publish raises; BTC and SOL publish succeed
+        published: list[str] = []
+        orig_publish = event_bus.publish
+
+        async def _track_publish(event: Event) -> None:
+            bars = event.payload.get("bars", [])
+            for bar in bars:
+                published.append(bar.symbol)
+            if any(bar.symbol == "ETH/USDT" for bar in bars):
+                raise RuntimeError("publish failed for ETH/USDT")
+            await orig_publish(event)
+
+        event_bus.publish = _track_publish
+
+        task = asyncio.create_task(engine._bar_polling_loop())
+        await asyncio.sleep(0.15)
+        assert not task.done(), "Polling task crashed — should still be alive"
+        engine._shutdown_event.set()
+        await asyncio.sleep(0.1)
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, RuntimeError):
+                pass
+
+        # NOTE: success of any symbol resets _consecutive_poll_failures (existing design),
+        # so we verify isolation by checking that BTC and SOL bars were published
+        # despite ETH's publish failure.
+        assert "BTC/USDT" in published
+        assert "SOL/USDT" in published
+
+    async def test_retry_exhaustion_triggers_disconnect_via_threshold(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """Retry exhaustion increments counter and trips disconnect at threshold."""
+        config.execution.ws_poll_interval_seconds = 0
+        config.trading.symbols = ["BTC/USDT"]
+
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=MagicMock(),
+            live_feed=AsyncMock(),
+        )
+        engine._public_bar_client = MagicMock()
+
+        call_count: int = 0
+        def _fetch_side_effect(symbol, timeframe, since, limit):
+            nonlocal call_count
+            call_count += 1
+            raise ExecutionError("exchange timeout", retryable=True)
+
+        engine._public_bar_client.fetch_ohlcv.side_effect = _fetch_side_effect
+        engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
+        assert not engine._is_disconnected
+
+        task = asyncio.create_task(engine._bar_polling_loop())
+        # Each retry cycle takes 1+2+4 = 7s for the failing symbol
+        await asyncio.sleep(8)
+        engine._shutdown_event.set()
+        await asyncio.sleep(0.2)
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, RuntimeError):
+                pass
+
+        assert engine._is_disconnected, (
+            f"Expected disconnected=True after threshold, "
+            f"got counter={engine._consecutive_poll_failures}, "
+            f"calls={call_count}"
+        )
+        assert engine._consecutive_poll_failures >= _POLL_FAILURE_THRESHOLD
+
+    async def test_consecutive_poll_failures_triggers_disconnect(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """After _POLL_FAILURE_THRESHOLD consecutive bar poll failures, _is_disconnected latches True."""
+        config.execution.ws_poll_interval_seconds = 0
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=MagicMock(),
+            live_feed=MagicMock(),
+        )
+        engine._public_bar_client = MagicMock()
+        engine._public_bar_client.fetch_ohlcv.return_value = [
+            [0.0, 1.0, 2.0, 1.0, 1.5, 100.0],
+        ]
+        engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
+        assert not engine._is_disconnected
+
+        with patch.object(event_bus, "publish", side_effect=RuntimeError("publish failed")):
+            task = asyncio.create_task(engine._bar_polling_loop())
+            await asyncio.sleep(0.15)
+            engine._shutdown_event.set()
+            await asyncio.sleep(0.1)
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, RuntimeError):
+                    pass
+
+        assert engine._is_disconnected
+        assert engine._consecutive_poll_failures >= _POLL_FAILURE_THRESHOLD
+
+    async def test_retry_exhaustion_with_other_symbols_survives(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """One symbol's fetch retry exhaustion does not crash polling; other symbols still publish."""
+        config.execution.ws_poll_interval_seconds = 0
+        config.trading.symbols = ["ETH/USDT", "BTC/USDT"]
+
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=MagicMock(),
+            live_feed=AsyncMock(),
+        )
+        engine._public_bar_client = MagicMock()
+
+        def _fetch_side_effect(symbol: str, timeframe: object, since: object, limit: object) -> object:
+            if symbol == "ETH/USDT":
+                raise ExecutionError("exchange timeout", retryable=True)
+            return [[1_000_000.0, 1.0, 2.0, 1.0, 1.5, 100.0]]
+
+        engine._public_bar_client.fetch_ohlcv.side_effect = _fetch_side_effect
+        engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
+
+        published: list[str] = []
+        orig_publish = event_bus.publish
+
+        async def _track_publish(event: Event) -> None:
+            bars = event.payload.get("bars", [])
+            for bar in bars:
+                published.append(bar.symbol)
+            await orig_publish(event)
+
+        event_bus.publish = _track_publish
+
+        disconnect_fired: bool = False
+        orig_alert = engine._fire_paper_alert
+
+        def _spy_alert(event_type: str, symbol: str, equity: object, extra_fields: list[dict], color: int) -> None:
+            nonlocal disconnect_fired
+            if event_type == "exchange_disconnected":
+                disconnect_fired = True
+            return orig_alert(event_type, symbol, equity, extra_fields, color)
+
+        engine._fire_paper_alert = _spy_alert
+
+        task = asyncio.create_task(engine._bar_polling_loop())
+        # One cycle of retries = 1+2+4 = 7s ETH, then BTC processes instantly
+        await asyncio.sleep(8)
+        assert not task.done(), "Task should still be alive after retry exhaustion"
+        engine._shutdown_event.set()
+        await asyncio.sleep(0.2)
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, RuntimeError):
+                pass
+
+        assert disconnect_fired, "ETH retry exhaustion should have triggered disconnect"
+        assert "BTC/USDT" in published, "BTC should publish despite ETH retry exhaustion"
+
+    async def test_non_retryable_error_does_not_crash_polling(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """Non-retryable ExecutionError for one symbol does not crash polling for others."""
+        config.execution.ws_poll_interval_seconds = 0
+        config.trading.symbols = ["ETH/USDT", "BTC/USDT", "SOL/USDT"]
+
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=MagicMock(),
+            live_feed=AsyncMock(),
+        )
+        engine._public_bar_client = MagicMock()
+
+        fetch_calls: list[str] = []
+
+        def _fetch_side_effect(symbol: str, timeframe: object, since: object, limit: object) -> object:
+            fetch_calls.append(symbol)
+            if symbol == "ETH/USDT":
+                raise ExecutionError("bad request", retryable=False)
+            return [[1_000_000.0, 1.0, 2.0, 1.0, 1.5, 100.0]]
+
+        engine._public_bar_client.fetch_ohlcv.side_effect = _fetch_side_effect
+
+        published: list[str] = []
+        orig_publish = event_bus.publish
+
+        async def _track_publish(event: Event) -> None:
+            bars = event.payload.get("bars", [])
+            for bar in bars:
+                published.append(bar.symbol)
+            await orig_publish(event)
+
+        event_bus.publish = _track_publish
+
+        task = asyncio.create_task(engine._bar_polling_loop())
+        await asyncio.sleep(0.15)
+        assert not task.done(), "Polling task crashed — should still be alive"
+        engine._shutdown_event.set()
+        await asyncio.sleep(0.1)
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, RuntimeError):
+                pass
+
+        # ETH fetch was attempted at least once and failed immediately (no retries)
+        assert "ETH/USDT" in fetch_calls, "ETH fetch should have been attempted"
+        assert "BTC/USDT" in published, "BTC should publish despite ETH non-retryable error"
+        assert "SOL/USDT" in published, "SOL should publish despite ETH non-retryable error"
+        assert "ETH/USDT" not in published, "ETH bars should not be published"
 
     async def test_all_dependencies_injected_as_mocks(
         self, config: N1V2Config, event_bus: FakeEventBus
