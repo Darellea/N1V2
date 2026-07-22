@@ -37,8 +37,20 @@ class OHLCV:
     volume: Decimal
 
     def __post_init__(self) -> None:
+        if not self.symbol:
+            raise ValueError("OHLCV.symbol must be non-empty")
         if self.timestamp.tzinfo is None:
             raise ValueError("OHLCV.timestamp must be timezone-aware (UTC)")
+        if self.open <= 0:
+            raise ValueError("OHLCV.open must be > 0")
+        if self.high <= 0:
+            raise ValueError("OHLCV.high must be > 0")
+        if self.low <= 0:
+            raise ValueError("OHLCV.low must be > 0")
+        if self.close <= 0:
+            raise ValueError("OHLCV.close must be > 0")
+        if self.volume < 0:
+            raise ValueError("OHLCV.volume must be >= 0")
         if self.high < self.low:
             raise ValueError("OHLCV.high must be >= low")
         if self.high < self.open:

@@ -25,6 +25,110 @@ class TestOHLCV:
         assert ohlcv.timeframe == Timeframe.H1
         assert ohlcv.open == Decimal("50000")
 
+    def test_open_zero_rejected(self) -> None:
+        with pytest.raises(ValueError, match="open must be > 0"):
+            OHLCV(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("0"),
+                high=Decimal("50500"),
+                low=Decimal("49500"),
+                close=Decimal("50200"),
+                volume=Decimal("100"),
+            )
+
+    def test_open_negative_rejected(self) -> None:
+        with pytest.raises(ValueError, match="open must be > 0"):
+            OHLCV(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("-1"),
+                high=Decimal("50500"),
+                low=Decimal("49500"),
+                close=Decimal("50200"),
+                volume=Decimal("100"),
+            )
+
+    def test_high_zero_rejected(self) -> None:
+        with pytest.raises(ValueError, match="high must be > 0"):
+            OHLCV(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("50000"),
+                high=Decimal("0"),
+                low=Decimal("49500"),
+                close=Decimal("50200"),
+                volume=Decimal("100"),
+            )
+
+    def test_low_zero_rejected(self) -> None:
+        with pytest.raises(ValueError, match="low must be > 0"):
+            OHLCV(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("50000"),
+                high=Decimal("50500"),
+                low=Decimal("0"),
+                close=Decimal("50200"),
+                volume=Decimal("100"),
+            )
+
+    def test_close_zero_rejected(self) -> None:
+        with pytest.raises(ValueError, match="close must be > 0"):
+            OHLCV(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("50000"),
+                high=Decimal("50500"),
+                low=Decimal("49500"),
+                close=Decimal("0"),
+                volume=Decimal("100"),
+            )
+
+    def test_volume_zero_accepted(self) -> None:
+        ohlcv = OHLCV(
+            symbol="BTC/USDT",
+            timeframe=Timeframe.H1,
+            timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            open=Decimal("50000"),
+            high=Decimal("50500"),
+            low=Decimal("49500"),
+            close=Decimal("50200"),
+            volume=Decimal("0"),
+        )
+        assert ohlcv.volume == Decimal("0")
+
+    def test_volume_negative_rejected(self) -> None:
+        with pytest.raises(ValueError, match="volume must be >= 0"):
+            OHLCV(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("50000"),
+                high=Decimal("50500"),
+                low=Decimal("49500"),
+                close=Decimal("50200"),
+                volume=Decimal("-1"),
+            )
+
+    def test_symbol_empty_rejected(self) -> None:
+        with pytest.raises(ValueError, match="symbol must be non-empty"):
+            OHLCV(
+                symbol="",
+                timeframe=Timeframe.H1,
+                timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                open=Decimal("50000"),
+                high=Decimal("50500"),
+                low=Decimal("49500"),
+                close=Decimal("50200"),
+                volume=Decimal("100"),
+            )
+
 
 class TestMLPrediction:
     def test_from_dict_roundtrip(self) -> None:

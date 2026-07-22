@@ -34,8 +34,18 @@ def critical_embed():
 
 
 @pytest.fixture
-def notifier(config):
-    return DiscordWebhookNotifier(config)
+def _test_config():
+    """Return a config with a non-empty webhook URL for HTTP-path tests."""
+    from infrastructure.config.models import N1V2Config
+    return N1V2Config(
+        exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
+        notifier={"discord_webhook_url": "https://discord.com/api/webhooks/test"},
+    )
+
+
+@pytest.fixture
+def notifier(_test_config):
+    return DiscordWebhookNotifier(_test_config)
 
 
 class TestDiscordWebhookNotifier:
@@ -200,3 +210,18 @@ class TestDiscordWebhookNotifier:
 
         mock_session.close.assert_called_once()
         assert notifier._session is None
+
+    async def test_empty_webhook_url_skips_send_gracefully(self, embed):
+        """Empty webhook URL must log warning and return, not crash (Fix 5)."""
+        from infrastructure.config.models import N1V2Config
+        c = N1V2Config(
+            exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
+            notifier={"discord_webhook_url": ""},
+        )
+        empty_notifier = DiscordWebhookNotifier(c)
+
+        # Should not raise
+        await empty_notifier.send(embed)
+
+        # Session should not be created
+        assert empty_notifier._session is None

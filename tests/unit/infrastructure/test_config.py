@@ -2,6 +2,7 @@ from __future__ import annotations
 import pytest
 from decimal import Decimal
 
+from infrastructure.config.env_var_schema import _coerce_env_value
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
 from infrastructure.exceptions import ConfigError
@@ -56,3 +57,54 @@ class TestN1V2Config:
         # Load config (no explicit config path, no mode)
         config = load_config()
         assert config.notifier.enabled is True
+
+    def test_env_var_decimal_precision_preserved(self) -> None:
+        """Env-var str "0.05" must produce exact Decimal("0.05") via Pydantic coercion (C-11)."""
+        from infrastructure.config.env_var_schema import parse_env_overrides
+        import os
+        os.environ["N1V2_RISK_MAX_DRAWDOWN_PCT"] = "0.05"
+        try:
+            overrides = parse_env_overrides()
+            config = N1V2Config(**overrides)
+            assert config.risk.max_drawdown_pct == Decimal("0.05")
+            assert tuple(config.risk.max_drawdown_pct.as_tuple().digits) == (5,)
+        finally:
+            del os.environ["N1V2_RISK_MAX_DRAWDOWN_PCT"]
+
+    def test_env_var_int_field_still_coerces(self) -> None:
+        """Integer-typed env-var fields must still work correctly."""
+        from infrastructure.config.env_var_schema import parse_env_overrides
+        import os
+        os.environ["N1V2_EXCHANGE_TIMEOUT_MS"] = "15000"
+        try:
+            overrides = parse_env_overrides()
+            config = N1V2Config(**overrides)
+            assert config.exchange.timeout_ms == 15000
+            assert isinstance(config.exchange.timeout_ms, int)
+        finally:
+            del os.environ["N1V2_EXCHANGE_TIMEOUT_MS"]
+
+    def test_env_var_bool_still_coerces(self) -> None:
+        """Boolean env-var fields must still work correctly."""
+        from infrastructure.config.env_var_schema import parse_env_overrides
+        import os
+        os.environ["N1V2_API_ENABLED"] = "false"
+        try:
+            overrides = parse_env_overrides()
+            config = N1V2Config(**overrides)
+            assert config.api.enabled is False
+            assert isinstance(config.api.enabled, bool)
+        finally:
+            del os.environ["N1V2_API_ENABLED"]
+
+    def test_coerce_env_value_numeric_str_returns_string(self) -> None:
+        """_coerce_env_value must return str for non-integer numeric strings (C-11)."""
+        result = _coerce_env_value("0.05")
+        assert isinstance(result, str)
+        assert result == "0.05"
+
+    def test_coerce_env_value_int_still_returns_int(self) -> None:
+        """_coerce_env_value must still return int for integer strings."""
+        result = _coerce_env_value("42")
+        assert isinstance(result, int)
+        assert result == 42

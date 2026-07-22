@@ -175,10 +175,10 @@ def _coerce_env_value(value: str, is_list: bool = False) -> Any:
     except ValueError:
         pass
 
-    try:
-        return float(stripped)  # non-financial coercion — float is safe here (config threshold, not monetary value)
-    except ValueError:
-        pass
+    # Not converting to float here — Pydantic coerces str to its target
+    # type (Decimal, float, int) exactly per field annotation.  Returning
+    # a bare float would lose precision for Decimal-destined values such
+    # as "0.05".  Integer env-vars are already handled above.
 
     if "," in stripped:
         return [item.strip() for item in stripped.split(",") if item.strip()]

@@ -43,7 +43,7 @@ DEFAULT_RISK_ATR_MULTIPLIER: Decimal = Decimal("2.0")
 DEFAULT_RISK_REWARD_RISK_RATIO: Decimal = Decimal("2.0")
 DEFAULT_RISK_FIXED_STOP_PCT: Decimal = Decimal("0.02")
 DEFAULT_RISK_MAX_DAILY_LOSS_USDT: Decimal = Decimal("1000.00")
-DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.6")
+DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.0")  # aligned with validated production config — see session handoff; 0.6 would create a dead zone with ml_contradiction_threshold=0.40 if config/default.json is ever absent
 DEFAULT_RISK_ML_CONTRADICTION_THRESHOLD: Decimal = Decimal("0.40")
 DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES: int = 30
 DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT: Decimal = Decimal("0.20")
@@ -92,7 +92,7 @@ DEFAULT_OBSERVABILITY_OTEL_ENDPOINT: str = ""
 # ---------------------------------------------------------------------------
 # Notifier
 # ---------------------------------------------------------------------------
-DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = "https://discord.com/api/webhooks/1500741435400654939/dnkao4B9hbOzYe0TiealQiskn2nLSMeW18uTF-DMxkj1Y_KNkBSqHhex6py7_lQusOB7"
+DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL: str = ""  # must be set via env var N1V2_NOTIFIER_DISCORD_WEBHOOK_URL or local config — no hardcoded credential in source
 DEFAULT_NOTIFIER_COOLDOWN_SECONDS: int = 60
 DEFAULT_NOTIFIER_ENABLED: bool = True
 DEFAULT_NOTIFIER_MAX_RETRIES: int = 3

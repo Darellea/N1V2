@@ -132,6 +132,14 @@ class ParquetDataLoader(IHistoricalDataProvider):
         if not pd.api.types.is_datetime64_any_dtype(df["timestamp"]):
             df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
 
+        if df["timestamp"].isna().any():
+            bad_rows = df.loc[df["timestamp"].isna(), :].index.tolist()
+            raise DataFetchError(
+                f"Parquet file {parquet_path} contains {len(bad_rows)} malformed "
+                f"timestamp(s) at row(s) {bad_rows} — NaT after to_datetime",
+                retryable=False,
+            )
+
         if df["timestamp"].dt.tz is None:
             raise DataFetchError(
                 f"Parquet file {parquet_path} contains naive timestamps",

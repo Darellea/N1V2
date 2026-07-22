@@ -32,7 +32,10 @@ from tests.factories import OHLCVFactory
 
 @pytest.fixture()
 def config() -> N1V2Config:
-    return N1V2Config()  # type: ignore[no-untyped-call]
+    return N1V2Config(
+        exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
+        notifier={"discord_webhook_url": "https://discord.com/api/webhooks/test"},
+    )
 
 
 @pytest.fixture()

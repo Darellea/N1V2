@@ -193,3 +193,26 @@ class TestParquetDataLoader:
             "symbol", "exchange", "timeframe",
         }
         assert expected_cols.issubset(set(df.columns))
+
+    async def test_malformed_timestamp_raises_data_fetch_error(self, mocker) -> None:
+        loader = ParquetDataLoader(data_root=Path("/fake/root"), config=MagicMock())
+        mocker.patch.object(Path, "is_dir", return_value=True)
+        mocker.patch(
+            "data.loader._find_parquet",
+            new=lambda *a: Path("/fake/root/binance/BTCUSDT/1h.parquet"),
+        )
+        df = _make_mock_df(count=3)
+        # Introduce None values that become NaT after pd.to_datetime
+        df.loc[0, "timestamp"] = None
+        df.loc[2, "timestamp"] = None
+        mocker.patch("pandas.read_parquet", return_value=df)
+
+        with pytest.raises(DataFetchError) as excinfo:
+            await loader.fetch(
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+                start=_naive(datetime(2024, 1, 1, tzinfo=timezone.utc)),
+                end=_naive(datetime(2024, 1, 1, 23, 59, tzinfo=timezone.utc)),
+            )
+        assert "malformed" in str(excinfo.value).lower() or "NaT" in str(excinfo.value)
+        assert excinfo.value.retryable is False

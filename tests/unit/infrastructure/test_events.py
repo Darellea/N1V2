@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -74,11 +75,11 @@ class TestNewBarEvent:
             symbol="BTC/USDT",
             timeframe="1h",
             timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
-            open="50000",
-            high="50500",
-            low="49500",
-            close="50200",
-            volume="100",
+            open=Decimal("50000"),
+            high=Decimal("50500"),
+            low=Decimal("49500"),
+            close=Decimal("50200"),
+            volume=Decimal("100"),
         )
         evt = NewBarEvent(symbol="BTC/USDT", timeframe="1h", bar=bar)
         assert evt.symbol == "BTC/USDT"
@@ -91,11 +92,11 @@ class TestNewBarEvent:
             symbol="BTC/USDT",
             timeframe="1h",
             timestamp=datetime(2024, 1, 1, tzinfo=timezone.utc),
-            open="50000",
-            high="50500",
-            low="49500",
-            close="50200",
-            volume="100",
+            open=Decimal("50000"),
+            high=Decimal("50500"),
+            low=Decimal("49500"),
+            close=Decimal("50200"),
+            volume=Decimal("100"),
         )
         evt = NewBarEvent(symbol="BTC/USDT", timeframe="1h", bar=bar)
         assert evt.timestamp.tzinfo is not None
