@@ -19,7 +19,9 @@ from tests.factories import OHLCVFactory, TradingSignalFactory
 
 @pytest.fixture()
 def config() -> N1V2Config:
-    return N1V2Config()  # type: ignore[no-untyped-call]
+    return N1V2Config(
+        portfolio={"initial_cash": "500000"},
+    )  # type: ignore[no-untyped-call]
 
 
 @pytest.fixture()
@@ -69,7 +71,7 @@ class TestSubmitAndOpen:
         snap = await tracker.snapshot()
         assert isinstance(snap.equity, Decimal)
         # Equity = initial_cash - cost (entry_price * qty + fee)
-        assert snap.equity < Decimal("100000")  # initial_cash default
+        assert snap.equity < Decimal("500000")  # below initial_cash after cost deduction
 
     async def test_fee_deducted_from_balance(
         self,

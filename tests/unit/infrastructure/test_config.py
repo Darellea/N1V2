@@ -32,19 +32,57 @@ class TestN1V2Config:
         monkeypatch.setenv("N1V2_EXCHANGE_API_SECRET", "test_api_secret")
         config = N1V2Config(
             exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
+            api={"api_key": "valid-key"},
         )
         # Should not raise
         config.validate_for_mode(TradingMode.PAPER)
 
-    def test_validate_for_mode_live_raises_when_api_key_empty(self) -> None:
+    def test_validate_for_mode_live_raises_when_exchange_api_key_empty(self) -> None:
         config = N1V2Config(
             exchange={"api_key": "", "api_secret": "test"},
             risk={
                 "circuit_breaker_loss_streak": 3,
             },
+            api={"api_key": "valid-key"},
         )
         with pytest.raises(ConfigError, match="api_key"):
             config.validate_for_mode(TradingMode.LIVE)
+
+    def test_validate_for_mode_paper_raises_when_api_key_empty(self, monkeypatch) -> None:
+        monkeypatch.setenv("N1V2_EXCHANGE_API_KEY", "test_api_key")
+        monkeypatch.setenv("N1V2_EXCHANGE_API_SECRET", "test_api_secret")
+        config = N1V2Config(
+            exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
+            api={"api_key": ""},
+        )
+        with pytest.raises(ConfigError, match="api.api_key"):
+            config.validate_for_mode(TradingMode.PAPER)
+
+    def test_validate_for_mode_live_raises_when_api_key_empty(self) -> None:
+        config = N1V2Config(
+            exchange={"api_key": "test", "api_secret": "test"},
+            risk={"circuit_breaker_loss_streak": 3},
+            api={"api_key": ""},
+        )
+        with pytest.raises(ConfigError, match="api.api_key"):
+            config.validate_for_mode(TradingMode.LIVE)
+
+    def test_validate_for_mode_live_passes_with_non_empty_api_key(self) -> None:
+        config = N1V2Config(
+            exchange={"api_key": "test", "api_secret": "test"},
+            risk={"circuit_breaker_loss_streak": 3},
+            api={"api_key": "some-valid-key"},
+        )
+        config.validate_for_mode(TradingMode.LIVE)  # should not raise
+
+    def test_validate_for_mode_backtest_not_affected_by_empty_api_key(self) -> None:
+        config = N1V2Config(
+            backtest={
+                "start_date": "2024-01-01T00:00:00Z",
+                "end_date": "2024-02-01T00:00:00Z",
+            },
+        )
+        config.validate_for_mode(TradingMode.BACKTEST)  # should not raise (no api check)
 
     def test_load_config_reads_dotenv_file(self, tmp_path, monkeypatch) -> None:
         """Verify load_config() reads .env file via python-dotenv."""

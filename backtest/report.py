@@ -20,7 +20,49 @@ from backtest.simulator import BacktestResult
 logger = structlog.get_logger(__name__)
 
 # Crypto markets trade 365 days/year (not 252, which is the US equity convention).
-ANNUALIZATION_FACTOR: float = math.sqrt(365)
+
+_CRYPTO_DAYS_PER_YEAR: int = 365
+
+# Maps Timeframe string values to bars-per-day for annualization.
+# Derived from the Timeframe enum in infrastructure/enums.py.
+_TIMEFRAME_TO_BARS: dict[str, int] = {
+    "1m": 1440,   # 24 * 60
+    "5m": 288,    # 24 * 60 / 5
+    "15m": 96,    # 24 * 60 / 15
+    "30m": 48,    # 24 * 60 / 30
+    "1h": 24,
+    "4h": 6,
+    "1d": 1,
+    "1w": 1,     # Weekly treated as 1 bar/day (lowest resolution)
+}
+
+
+def _compute_annualization_factor(timeframes: list[str]) -> float:
+    """Derive the annualization factor from the backtest's bar timeframe.
+
+    Uses the **first** timeframe in the list (typically the primary/strategy
+    timeframe) to compute ``bars_per_day``, then:
+
+        factor = sqrt(bars_per_day * 365)
+
+    Falls back to ``sqrt(365)`` (daily bars) when the timeframe string is
+    empty, unrecognised, or the list is empty.
+    """
+    if not timeframes:
+        logger.warning("annualization_factor_no_timeframes", fallback="daily")
+        return math.sqrt(_CRYPTO_DAYS_PER_YEAR)
+
+    tf_str = timeframes[0]
+    bars_per_day = _TIMEFRAME_TO_BARS.get(tf_str)
+    if bars_per_day is None:
+        logger.warning(
+            "annualization_factor_unrecognised_timeframe",
+            timeframe=tf_str,
+            fallback="daily",
+        )
+        return math.sqrt(_CRYPTO_DAYS_PER_YEAR)
+
+    return math.sqrt(bars_per_day * _CRYPTO_DAYS_PER_YEAR)
 
 
 @dataclass(frozen=True)
@@ -108,10 +150,12 @@ class BacktestReportGenerator:
         snapshots = result.snapshots
         equity_curve = [s.equity for s in snapshots]
 
+        annualization_factor = _compute_annualization_factor(result.timeframes)
+
         total_return_pct = self._compute_total_return(equity_curve)
         max_drawdown_pct = self._compute_max_drawdown(equity_curve)
-        sharpe_ratio = self._compute_sharpe(equity_curve)
-        sortino_ratio = self._compute_sortino(equity_curve)
+        sharpe_ratio = self._compute_sharpe(equity_curve, annualization_factor)
+        sortino_ratio = self._compute_sortino(equity_curve, annualization_factor)
 
         trade_stats = self._compute_trade_stats()
 
@@ -318,11 +362,22 @@ class BacktestReportGenerator:
         return max_dd
 
     @staticmethod
-    def _compute_sharpe(equity_curve: list[Decimal]) -> Decimal:
+    def _compute_sharpe(
+        equity_curve: list[Decimal],
+        annualization_factor: float,
+    ) -> Decimal:
         """Annualised Sharpe ratio.
 
         Uses ``float`` internally for the mean/std calculation (standard
         financial practice), then converts the result to ``Decimal``.
+
+        Parameters
+        ----------
+        equity_curve:
+            Sequential equity values (one per bar).
+        annualization_factor:
+            ``sqrt(bars_per_day * 365)`` derived from the actual bar
+            frequency of the backtest run.
         """
         if len(equity_curve) < 2:
             return Decimal("0")
@@ -338,15 +393,26 @@ class BacktestReportGenerator:
         std = math.sqrt(variance)
         if std == 0.0:
             return Decimal("0")
-        sharpe = mean_r / std * ANNUALIZATION_FACTOR
+        sharpe = mean_r / std * annualization_factor
         return Decimal(str(round(sharpe, 6)))
 
     @staticmethod
-    def _compute_sortino(equity_curve: list[Decimal]) -> Decimal:
+    def _compute_sortino(
+        equity_curve: list[Decimal],
+        annualization_factor: float,
+    ) -> Decimal:
         """Annualised Sortino ratio (downside deviation only).
 
         Uses ``float`` internally for the mean/std calculation, then
         converts the result to ``Decimal``.
+
+        Parameters
+        ----------
+        equity_curve:
+            Sequential equity values (one per bar).
+        annualization_factor:
+            ``sqrt(bars_per_day * 365)`` derived from the actual bar
+            frequency of the backtest run.
         """
         if len(equity_curve) < 2:
             return Decimal("0")
@@ -365,7 +431,7 @@ class BacktestReportGenerator:
         downside_std = math.sqrt(downside_var)
         if downside_std == 0.0:
             return Decimal("0")
-        sortino = mean_r / downside_std * ANNUALIZATION_FACTOR
+        sortino = mean_r / downside_std * annualization_factor
         return Decimal(str(round(sortino, 6)))
 
     # ------------------------------------------------------------------

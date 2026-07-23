@@ -327,6 +327,22 @@ class TestPortfolioTracker:
         trades.append({"test": True})
         assert len(tracker._closed_trades) == 1
 
+    async def test_open_position_raises_when_insufficient_cash(self, tracker, stops):
+        """Opening a LONG with cost exceeding available cash raises PortfolioError."""
+        from datetime import UTC, datetime
+        from unittest.mock import MagicMock
+        from infrastructure.types import ExecutionReport
+        # Tracker has $10000 cash — use a huge price to exceed it
+        report = MagicMock(
+            symbol="BTC/USDT", side="BUY",
+            filled_price=Decimal("9999999"), filled_quantity=Decimal("1"),
+            fee=Decimal("0"), timestamp=datetime(2024, 1, 1, tzinfo=UTC),
+        )
+        # Also need idempotency_key for close/event emission — ignore for open test
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        with pytest.raises(PortfolioError, match="Insufficient cash"):
+            await tracker.open_position(report, signal, stops)
+
     async def test_open_position_invalid_side_raises(self, tracker, stops):
         """open_position raises PortfolioError for NEUTRAL/HOLD signal."""
         from tests.factories import TradingSignalFactory

@@ -57,6 +57,7 @@ class TestPaperRun:
                 "max_consecutive_losses": 10,
                 "max_daily_loss_usdt": "10000",
             },
+            api={"api_key": "test-api-key"},
         )
 
         factory = BotFactory()

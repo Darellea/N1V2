@@ -312,13 +312,15 @@ async def main() -> None:
     )
 
     # 5. Run bot engine and API server concurrently
-    shutdown_event = asyncio.Event()
+    #
+    # Both run as tasks on the SAME event loop — no cross-loop lock crashes.
+    # We use asyncio.wait(FIRST_COMPLETED) so that when the bot engine stops
+    # (shutdown), the server task is cancelled rather than left orphaned.
 
     async def _shutdown() -> None:
         logger.info("shutdown_requested")
         await bot_engine.stop()
         await dispatcher.stop()
-        shutdown_event.set()
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -327,13 +329,25 @@ async def main() -> None:
         except (NotImplementedError, ValueError):
             pass
 
+    bot_task = asyncio.create_task(bot_engine.start())
+    server_task = asyncio.create_task(run_server(app, config))
+
     try:
-        await asyncio.gather(
-            bot_engine.start(),
-            run_server(app, config),
+        done, pending = await asyncio.wait(
+            {bot_task, server_task},
+            return_when=asyncio.FIRST_COMPLETED,
         )
+        for t in pending:
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
     except (KeyboardInterrupt, SystemExit):
         logger.info("process_interrupted")
+        for t in (bot_task, server_task):
+            if not t.done():
+                t.cancel()
     finally:
         await _shutdown()
         clear_contextvars()

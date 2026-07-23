@@ -47,6 +47,7 @@ class TestBotFactory:
         cfg.risk.sizing_algorithm = "kelly"
         cfg.risk.stop_calculator = "atr"
         cfg.exchange.base_url = "https://test.exchange"
+        cfg.api.api_key = "test-api-key"
         return cfg
 
     @pytest.fixture

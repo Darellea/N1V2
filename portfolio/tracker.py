@@ -129,6 +129,11 @@ class PortfolioTracker:
             # insufficient — must be applied together with Fix 25c (snapshot equity).
             if side is SignalType.LONG:
                 cost = entry_price * quantity + fee
+                if cost > self._cash:
+                    raise PortfolioError(
+                        f"Insufficient cash to open LONG {report.symbol}: "
+                        f"cost={cost} > cash={self._cash}",
+                    )
                 self._cash -= cost
             else:  # SHORT
                 proceeds = entry_price * quantity - fee

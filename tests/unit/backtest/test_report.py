@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+import math
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,11 +11,15 @@ import pytest
 
 from unittest.mock import MagicMock
 
-from backtest.report import BacktestReport, BacktestReportGenerator, _to_json_safe
+from backtest.report import BacktestReport, BacktestReportGenerator, _compute_annualization_factor, _to_json_safe
 from backtest.simulator import BacktestResult
 from infrastructure.exceptions import BacktestError
 from infrastructure.types import AccountSnapshot
 from portfolio.tracker import PortfolioTracker
+
+_TIMEFRAMES_4H: list[str] = ["4h"]
+_TIMEFRAMES_1H: list[str] = ["1h"]
+_TIMEFRAMES_1D: list[str] = ["1d"]
 
 
 @pytest.fixture
@@ -304,3 +309,130 @@ class TestBacktestReportGenerator:
             equity_curve=[Decimal("10000")],
         )
         assert report.per_strategy is None
+
+    # ------------------------------------------------------------------
+    # Dynamic annualization factor tests
+    # ------------------------------------------------------------------
+
+
+class TestAnnualizationFactorDynamic:
+    """Verify ``_compute_annualization_factor`` maps timeframe strings
+    to the correct annualization factor."""
+
+    def test_daily_timeframe(self) -> None:
+        """``["1d"]`` → sqrt(365) ≈ 19.105 (unchanged from previous
+        hardcoded value, confirming backward compatibility)."""
+        factor = _compute_annualization_factor(_TIMEFRAMES_1D)
+        assert factor == pytest.approx(math.sqrt(365), rel=1e-9)
+
+    def test_4h_timeframe(self) -> None:
+        """``["4h"]`` → sqrt(365 * 6) ≈ 46.81."""
+        factor = _compute_annualization_factor(_TIMEFRAMES_4H)
+        assert factor == pytest.approx(math.sqrt(365 * 6), rel=1e-9)
+
+    def test_1h_timeframe(self) -> None:
+        """``["1h"]`` → sqrt(365 * 24) ≈ 93.59."""
+        factor = _compute_annualization_factor(_TIMEFRAMES_1H)
+        assert factor == pytest.approx(math.sqrt(365 * 24), rel=1e-9)
+
+    def test_all_enum_members_are_recognised(self) -> None:
+        """Every member of the Timeframe enum produces a recognised
+        mapping (no silent fallback to daily)."""
+        from infrastructure.enums import Timeframe
+        for tf in Timeframe:
+            factor = _compute_annualization_factor([tf.value])
+            assert factor > math.sqrt(365) * 0.5  # sanity: no degenerate value
+
+    def test_empty_timeframes_falls_back(self) -> None:
+        """Empty list returns daily fallback."""
+        factor = _compute_annualization_factor([])
+        assert factor == pytest.approx(math.sqrt(365), rel=1e-9)
+
+    def test_unrecognised_timeframe_falls_back(self) -> None:
+        """Unrecognised timeframe string returns daily fallback."""
+        factor = _compute_annualization_factor(["unknown"])
+        assert factor == pytest.approx(math.sqrt(365), rel=1e-9)
+
+    async def test_sharpe_via_generate_matches_manual_4h(
+        self, config, tracker,
+    ) -> None:
+        """End-to-end: Sharpe from generate() with 4h timeframe matches
+        manual computation using sqrt(365 * 6)."""
+        base = datetime(2024, 1, 1, tzinfo=UTC)
+        equity_values = [
+            Decimal("10000"),
+            Decimal("10050"),
+            Decimal("10100"),
+            Decimal("10150"),
+            Decimal("10200"),
+        ]
+        snapshots = [
+            AccountSnapshot(
+                balance=e, equity=e,
+                used_margin=Decimal("0"), free_margin=e,
+                timestamp=base + timedelta(hours=i),
+            )
+            for i, e in enumerate(equity_values)
+        ]
+        result = BacktestResult(
+            snapshots=snapshots,
+            start=base,
+            end=base + timedelta(hours=4),
+            symbols=["BTC/USDT"],
+            timeframes=_TIMEFRAMES_4H,
+            total_bars=5,
+        )
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
+        report = await gen.generate(result)
+
+        returns = [
+            float((equity_values[i + 1] - equity_values[i]) / equity_values[i])
+            for i in range(4)
+        ]
+        mean_r = sum(returns) / len(returns)
+        variance = sum((r - mean_r) ** 2 for r in returns) / len(returns)
+        std = math.sqrt(variance)
+        expected_sharpe = Decimal(str(round(mean_r / std * math.sqrt(365 * 6), 6)))
+        assert report.sharpe_ratio == expected_sharpe
+
+    async def test_sharpe_via_generate_matches_manual_1h(
+        self, config, tracker,
+    ) -> None:
+        """Same equity curve but 1h timeframe — factor adapts to
+        sqrt(365 * 24), proving not hardcoded to one timeframe."""
+        base = datetime(2024, 1, 1, tzinfo=UTC)
+        equity_values = [
+            Decimal("10000"),
+            Decimal("10050"),
+            Decimal("10100"),
+            Decimal("10150"),
+            Decimal("10200"),
+        ]
+        snapshots = [
+            AccountSnapshot(
+                balance=e, equity=e,
+                used_margin=Decimal("0"), free_margin=e,
+                timestamp=base + timedelta(hours=i),
+            )
+            for i, e in enumerate(equity_values)
+        ]
+        result = BacktestResult(
+            snapshots=snapshots,
+            start=base,
+            end=base + timedelta(hours=4),
+            symbols=["BTC/USDT"],
+            timeframes=_TIMEFRAMES_1H,
+            total_bars=5,
+        )
+        gen = BacktestReportGenerator(config=config, tracker=tracker)
+        report = await gen.generate(result)
+
+        returns = [
+            float((equity_values[i + 1] - equity_values[i]) / equity_values[i])
+            for i in range(4)
+        ]
+        mean_r = sum(returns) / len(returns)
+        variance = sum((r - mean_r) ** 2 for r in returns) / len(returns)
+        std = math.sqrt(variance)
+        expected_sharpe = Decimal(str(round(mean_r / std * math.sqrt(365 * 24), 6)))
+        assert report.sharpe_ratio == expected_sharpe

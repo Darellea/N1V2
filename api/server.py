@@ -6,7 +6,6 @@ Provides ``create_app()`` — a factory function that assembles middleware,
 routers, and a lifespan context manager for managing shared state.
 """
 
-import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -106,7 +105,11 @@ def create_app(
 
 
 async def run_server(app: FastAPI, config: N1V2Config) -> None:
-    """Start the ``uvicorn`` server in a background thread.
+    """Start the ``uvicorn`` server on the current event loop.
+
+    Runs alongside ``BotEngine`` on the same event loop, eliminating
+    cross-event-loop ``asyncio.Lock`` crashes when the API handler
+    and the trading loop concurrently access ``PortfolioTracker``.
 
     Args:
         app: The configured ``FastAPI`` application.
@@ -117,10 +120,11 @@ async def run_server(app: FastAPI, config: N1V2Config) -> None:
 
     logger.info("api_server_starting", host=host, port=port)
 
-    await asyncio.to_thread(
-        uvicorn.run,
+    cfg = uvicorn.Config(
         app,
         host=host,
         port=port,
         log_level="info",
     )
+    server = uvicorn.Server(cfg)
+    await server.serve()

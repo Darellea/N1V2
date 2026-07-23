@@ -420,7 +420,7 @@ class BotEngine:
             return
 
         try:
-            from backtest.report import BacktestReport, BacktestReportGenerator
+            from backtest.report import BacktestReport, BacktestReportGenerator, _compute_annualization_factor
 
             # Take a final snapshot for the equity curve
             snapshot = await self._portfolio_tracker.snapshot()
@@ -431,11 +431,15 @@ class BotEngine:
                 tracker=self._portfolio_tracker,
             )
             trade_stats = generator._compute_trade_stats()
+            # Paper report has a single snapshot → len < 2, sharpe/sortino = 0.
+            # Factor passed for signature correctness only.
+            _paper_tf = [tf.value for tf in self._config.strategy.timeframes]
+            _paper_factor = _compute_annualization_factor(_paper_tf)
             report = BacktestReport(
                 total_return_pct=BacktestReportGenerator._compute_total_return(equity_curve),
                 max_drawdown_pct=BacktestReportGenerator._compute_max_drawdown(equity_curve),
-                sharpe_ratio=BacktestReportGenerator._compute_sharpe(equity_curve),
-                sortino_ratio=BacktestReportGenerator._compute_sortino(equity_curve),
+                sharpe_ratio=BacktestReportGenerator._compute_sharpe(equity_curve, _paper_factor),
+                sortino_ratio=BacktestReportGenerator._compute_sortino(equity_curve, _paper_factor),
                 total_trades=trade_stats["total_trades"],
                 win_rate=trade_stats["win_rate"],
                 avg_win_r=trade_stats["avg_win_r"],

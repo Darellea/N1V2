@@ -486,6 +486,13 @@ class N1V2Config(BaseModel):
         Raises:
             ConfigError: When a mode-specific requirement is violated.
         """
+        if mode in (TradingMode.LIVE, TradingMode.PAPER):
+            if not self.api.api_key:
+                raise ConfigError(
+                    f"api.api_key is required for {mode.value.upper()} mode — "
+                    "set a non-empty value or disable auth explicitly"
+                )
+
         if mode == TradingMode.LIVE:
             if not self.exchange.api_key:
                 raise ConfigError("exchange.api_key is required for LIVE mode")
