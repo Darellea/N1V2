@@ -567,6 +567,30 @@ class TestDonchianSpecific:
 
     # --- 14 ---
     @pytest.mark.asyncio()
+    async def test_technical_confidence_not_saturated_for_excess_over_atr(
+        self,
+    ) -> None:
+        """Regression guard: old formula excess/(channel_width*0.1) saturated to
+        1.0 for excess > 10% of channel width. New formula excess/atr_value gives
+        moderate confidence (~0.29) for the standard bullish breakout (close=108,
+        dc_upper=105, period=20).  Verify blended_confidence < 1.0 with
+        ml_weight=0 and ml_confidence=0."""
+        n = 22
+        highs = [Decimal("105")] * (n - 1) + [Decimal("110")]
+        lows = [Decimal("95")] * n
+        closes = [Decimal("102")] * (n - 1) + [Decimal("108")]
+        bars = _make_bars(highs, lows, closes)
+        s = _make_strategy(ml_weight=Decimal("0.0"))
+        await s.validate_config()
+        context = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        signals = await s.generate_signals(context)
+        assert len(signals) == 1
+        bc = Decimal(signals[0].metadata["blended_confidence"])
+        assert Decimal("0.10") < bc < Decimal("0.99"), (
+            f"Expected non-saturating confidence (0.1–0.99), got {bc}"
+        )
+
+    @pytest.mark.asyncio()
     async def test_generate_signals_never_raises(
         self,
         strategy: DonchianStrategy,

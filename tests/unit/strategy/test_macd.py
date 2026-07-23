@@ -557,6 +557,30 @@ class TestMACDStrategy:
         signals = await strat.generate_signals(ctx)
         assert len(signals) == 0
 
+    # -- technical_confidence guards against old-saturation regression ------
+
+    @pytest.mark.asyncio
+    async def test_technical_confidence_not_saturated_for_histogram(self) -> None:
+        """Regression guard: old formula hist_magnitude/(price*0.001) saturated
+        to 1.0 for histogram > 0.1% of price. New formula hist_magnitude*4/
+        atr_value gives moderate non-saturating confidence for the standard
+        bullish crossover (30 bars at 100 + ramp + spike).  Verify blended_
+        confidence < 1.0 with ml_weight=0 and ml_confidence=0."""
+        bars = _bullish_bars(40)
+        ml = MLPrediction(direction=1, confidence=0.0, regime="trending_up",
+                          model_version="v1.0", feature_hash="abc123")
+        ctx = _make_context(bars, ml_pred=ml)
+        cfg = N1V2Config()
+        cfg.strategy.macd.ml_weight = Decimal("0.0")
+        strat = _make_strategy(cfg)
+        await strat.validate_config()
+        signals = await strat.generate_signals(ctx)
+        assert len(signals) == 1
+        bc = Decimal(signals[0].metadata["blended_confidence"])
+        assert Decimal("0.01") < bc < Decimal("0.99"), (
+            f"Expected non-saturating confidence (0.01–0.99), got {bc}"
+        )
+
     # -- generate_signals never raises ---------------------------------------
 
     @pytest.mark.asyncio

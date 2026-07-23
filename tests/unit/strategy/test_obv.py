@@ -607,3 +607,82 @@ class TestOBVStrategy:
     def test_strategy_id(self) -> None:
         strat = _make_strategy()
         assert strat.strategy_id == "obv"
+
+    # ---- 29. technical_confidence for strong crossover ---------------------
+
+    @pytest.mark.asyncio
+    async def test_technical_confidence_standard_bullish(self) -> None:
+        """Regression guard: old formula spread/(base*0.01) saturated to 1.0
+        for ANY spread > 1% of base.  New formula spread/spread_std with the
+        standard bullish bars (period=4) produces blended_confidence in [0,1].
+        This scenario is a genuinely strong crossover (huge volume+price jump
+        on the last bar), so confidence may reach 1.0 — that is correct
+        behaviour for a strong signal, not a degenerate formula.
+
+        Verify the formula produces a valid in-range value without crashing."""
+        strat = _make_strategy()
+        bars = _bullish_bars()
+        ctx = _make_context(bars)
+        signals = await strat.generate_signals(ctx)
+        assert len(signals) == 1
+        bc = Decimal(signals[0].metadata["blended_confidence"])
+        assert Decimal("0.0") < bc <= Decimal("1.0"), (
+            f"Expected confidence in (0, 1], got {bc}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_technical_confidence_formula_no_crash_with_zero_failover(self) -> None:
+        """Edge case: when spread_std is 0 the formula must return 0 without
+        division-by-zero.  Use bars where OBV never moves (identical closes)."""
+        closes = [Decimal("100")] * 20
+        volumes = [Decimal("10")] * 20
+        bars = _build_bars(closes, volumes)
+        ml = MLPrediction(direction=1, confidence=0.0, regime="trending_up",
+                          model_version="v1.0", feature_hash="abc123")
+        ctx = _make_context(bars, ml_pred=ml)
+        strat = _make_strategy()
+        await strat.validate_config()
+        signals = await strat.generate_signals(ctx)
+        # No crossover should fire with flat OBV
+        assert signals == []
+
+    # ---- 30. technical_confidence — moderate crossover ---------------------
+
+    @pytest.mark.asyncio
+    async def test_technical_confidence_moderate_crossover(self) -> None:
+        """Regression guard: the old formula spread/(base*0.01) saturated to 1.0
+        for ANY positive spread (threshold at 1% of base).  The new formula
+        spread/spread_std must produce a non-saturating mid-range confidence for
+        a crossover whose spread is moderate relative to recent variability.
+
+        Bar design (period=4):
+          - 5 flat bars at 100        — warmup
+          - 4 oscillation bars        — large OBV swings → large spread_std
+          - 20 flat convergence bars  — EMA converges toward OBV
+          - 1 dip bar at 99 (vol=6)   — OBV dips below EMA
+          - 1 rise bar at 100 (vol=5) — OBV crosses above EMA with moderate gap
+
+        Expected: blended_confidence in approx (0.35, 0.80) with ml_weight=0."""
+        closes = [Decimal("100")] * 5
+        volumes = [Decimal("10")] * 5
+        closes += [Decimal("101"), Decimal("99"), Decimal("101"), Decimal("100")]
+        volumes += [Decimal("2000"), Decimal("1"), Decimal("2000"), Decimal("5")]
+        closes += [Decimal("100")] * 20
+        volumes += [Decimal("10")] * 20
+        closes += [Decimal("99"), Decimal("100")]
+        volumes += [Decimal("6"), Decimal("5")]
+
+        bars = _build_bars(closes, volumes)
+        ml = MLPrediction(direction=1, confidence=0.0, regime="ranging",
+                          model_version="v1.0", feature_hash="abc123")
+        ctx = _make_context(bars, ml_pred=ml)
+        cfg = _make_config()
+        cfg.strategy.obv.ml_weight = Decimal("0.0")
+        strat = _make_strategy(cfg)
+        await strat.validate_config()
+        signals = await strat.generate_signals(ctx)
+        assert len(signals) == 1
+        bc = Decimal(signals[0].metadata["blended_confidence"])
+        assert Decimal("0.35") < bc < Decimal("0.80"), (
+            f"Expected moderate non-saturating confidence (0.35–0.80), got {bc}"
+        )

@@ -1,34 +1,46 @@
 """Full-stack reproduction: real BotEngine + real create_app() + real HTTP request
 contending on portfolio_tracker._lock — all on the same event loop.
 
-Run: python tests/manual/test_full_stack_repro.py
+Formerly tests/manual/test_full_stack_repro.py (not collected by pytest due
+to non-test_* function name).  Moved here and renamed so CI catches
+regressions.
+
+Can also be run manually:
+    python tests/integration/test_full_stack_repro.py
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import httpx
+import pytest
 import structlog
 import uvicorn
 
-from api.server import create_app, run_server
+from api.server import create_app
 from core.factory import BotFactory
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
 from infrastructure.events import EventBus
 from infrastructure.observability.health import HealthRegistry
-from infrastructure.observability.logger import configure_logging
-from tests.factories import OHLCVFactory
 
 logger = structlog.get_logger(__name__)
 
 
-async def full_stack_test() -> bool:
+@pytest.fixture(autouse=True)
+def _set_env_vars() -> None:
+    """BotFactory.create(PAPER) requires these env vars per validate_for_mode."""
+    os.environ.setdefault("N1V2_EXCHANGE_API_KEY", "test_key")
+    os.environ.setdefault("N1V2_EXCHANGE_API_SECRET", "test_secret")
+
+
+@pytest.mark.asyncio
+async def test_full_stack_repro() -> None:
     """Full-stack reproduction:
     1. Real BotFactory.create() for PAPER mode
     2. Real create_app() with middleware and full routing
@@ -46,7 +58,6 @@ async def full_stack_test() -> bool:
     )
 
     # --- Wire full stack via BotFactory ---
-    print("=== Wiring full stack via BotFactory.create() ===")
     factory = BotFactory()
     bot_engine = await factory.create(TradingMode.PAPER, config)
 
@@ -55,10 +66,7 @@ async def full_stack_test() -> bool:
     event_bus: EventBus = bot_engine._event_bus  # noqa: SLF001
     health_registry = factory._container.resolve("health_registry")  # noqa: SLF001
 
-    print("  BotEngine wired: OK")
-
     # --- Create real FastAPI app via create_app() ---
-    print("=== Creating FastAPI app via create_app() ===")
     app = create_app(
         config=config,
         bot_engine=bot_engine,
@@ -66,7 +74,6 @@ async def full_stack_test() -> bool:
         health_registry=health_registry,
         event_bus=event_bus,
     )
-    print("  App created: OK")
 
     # --- Run both on the same event loop ---
     server_cfg = uvicorn.Config(app, host="127.0.0.1", port=18998, log_level="error")
@@ -78,22 +85,14 @@ async def full_stack_test() -> bool:
         _AUTH = {"Authorization": "Bearer test-api-key"}
 
         # --- Phase 1: Make API request first (no contention) ---
-        print("=== Phase 1: Baseline API request (no contention) ===")
         try:
             resp = await client.get(
                 "http://127.0.0.1:18998/performance",
                 headers=_AUTH,
                 timeout=10.0,
             )
-            print(f"  Status: {resp.status_code} (expected 200)")
-            data = resp.json()
-            print(f"  Balance: {data.get('balance')}")
-            if resp.status_code == 200:
-                print("  PASS: Baseline API request succeeds")
-            else:
-                print(f"  WARN: unexpected status {resp.status_code}: {data}")
+            assert resp.status_code == 200, f"Phase 1: expected 200, got {resp.status_code}: {resp.json()}"
         except RuntimeError as e:
-            print(f"  FAIL: RuntimeError in baseline: {e}")
             server.should_exit = True
             await asyncio.sleep(0.5)
             server_task.cancel()
@@ -101,23 +100,10 @@ async def full_stack_test() -> bool:
                 await server_task
             except asyncio.CancelledError:
                 pass
-            return False
-        except Exception as e:
-            print(f"  FAIL: Unexpected error in baseline: {type(e).__name__}: {e}")
-            server.should_exit = True
-            await asyncio.sleep(0.5)
-            server_task.cancel()
-            try:
-                await server_task
-            except asyncio.CancelledError:
-                pass
-            return False
+            pytest.fail(f"RuntimeError in baseline: {e}")
 
         # --- Phase 2: Contention — hold lock while making API request ---
-        print("=== Phase 2: Lock contention (hold lock + API request) ===")
-
         async def hold_lock_and_process(delay: float):
-            """Simulate real trading operation that holds tracker._lock."""
             async with tracker._lock:
                 await asyncio.sleep(delay)
 
@@ -131,10 +117,7 @@ async def full_stack_test() -> bool:
                 return {"status": resp.status_code, "body": resp.json()}
             except RuntimeError as e:
                 return {"RUNTIME_ERROR": str(e)}
-            except Exception as e:
-                return {"OTHER_ERROR": f"{type(e).__name__}: {e}"}
 
-        # Hold lock for 0.5s, make request 0.1s after lock acquired
         lock_task = asyncio.create_task(hold_lock_and_process(0.5))
         await asyncio.sleep(0.1)
         api_task = asyncio.create_task(fetch_performance("phase2"))
@@ -142,7 +125,6 @@ async def full_stack_test() -> bool:
         api_result = results[1]
 
         if "RUNTIME_ERROR" in api_result:
-            print(f"  FAIL: RuntimeError: {api_result['RUNTIME_ERROR']}")
             server.should_exit = True
             await asyncio.sleep(0.5)
             server_task.cancel()
@@ -150,16 +132,9 @@ async def full_stack_test() -> bool:
                 await server_task
             except asyncio.CancelledError:
                 pass
-            return False
-        elif "OTHER_ERROR" in api_result:
-            print(f"  INFO: Non-RuntimeError during lock hold: {api_result['OTHER_ERROR']}")
-            print("  (Expected: request may block until lock released)")
-        else:
-            print(f"  Status: {api_result.get('status')}")
-            print("  PASS: API request succeeded despite lock contention")
+            pytest.fail(f"RuntimeError during lock contention: {api_result['RUNTIME_ERROR']}")
 
         # --- Phase 3: N cycles of contention ---
-        print("=== Phase 3: 20 contention cycles ===")
         for i in range(20):
             lock_task = asyncio.create_task(hold_lock_and_process(0.05))
             await asyncio.sleep(0.01)
@@ -167,7 +142,6 @@ async def full_stack_test() -> bool:
             results = await asyncio.gather(lock_task, api_task)
             result = results[1]
             if "RUNTIME_ERROR" in result:
-                print(f"  FAIL: RuntimeError at cycle {i}: {result['RUNTIME_ERROR']}")
                 server.should_exit = True
                 await asyncio.sleep(0.5)
                 server_task.cancel()
@@ -175,55 +149,33 @@ async def full_stack_test() -> bool:
                     await server_task
                 except asyncio.CancelledError:
                     pass
-                return False
-        print("  PASS: No RuntimeError after 20 contention cycles")
+                pytest.fail(f"RuntimeError at contention cycle {i}: {result['RUNTIME_ERROR']}")
 
         # --- Phase 4: Headers/API key middleware test ---
-        print("=== Phase 4: API key auth (real middleware) ===")
-        try:
-            resp = await client.get(
-                "http://127.0.0.1:18998/performance",
-                headers=_AUTH,
-                timeout=10.0,
-            )
-            print(f"  With valid Bearer token: {resp.status_code} (expected 200)")
-            resp2 = await client.get(
-                "http://127.0.0.1:18998/performance",
-                timeout=10.0,
-            )
-            print(f"  Without auth: {resp2.status_code} (expected 401)")
-        except RuntimeError as e:
-            print(f"  FAIL: RuntimeError in middleware test: {e}")
-            server.should_exit = True
-            await asyncio.sleep(0.5)
-            server_task.cancel()
-            try:
-                await server_task
-            except asyncio.CancelledError:
-                pass
-            return False
+        resp = await client.get(
+            "http://127.0.0.1:18998/performance",
+            headers=_AUTH,
+            timeout=10.0,
+        )
+        assert resp.status_code == 200, f"Phase 4a: expected 200, got {resp.status_code}"
+
+        resp2 = await client.get(
+            "http://127.0.0.1:18998/performance",
+            timeout=10.0,
+        )
+        assert resp2.status_code == 401, f"Phase 4b: expected 401, got {resp2.status_code}"
 
     # --- Clean shutdown ---
-    print("=== Clean shutdown via should_exit ===")
     server.should_exit = True
     try:
         await asyncio.wait_for(server_task, timeout=5.0)
-        print("  Server exited cleanly")
     except asyncio.TimeoutError:
-        print("  Server did not exit within 5s — cancelling")
         server_task.cancel()
         try:
             await server_task
         except asyncio.CancelledError:
             pass
 
-    print("\n=== FULL STACK ALL PASS ===")
-    return True
-
 
 if __name__ == "__main__":
-    result = asyncio.run(full_stack_test())
-    msg = "PASS" if result else "FAIL"
-    print(f"Overall result: {msg}")
-    if not result:
-        sys.exit(1)
+    sys.exit(pytest.main([__file__]))

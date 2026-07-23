@@ -619,6 +619,31 @@ class TestVWAPPullbackStrategy:
 
     # -- Zero close price ----------------------------------------------------
 
+    # -- technical_confidence guards against old-saturation regression ------
+
+    @pytest.mark.asyncio
+    async def test_technical_confidence_not_saturated_for_prior_extension(self) -> None:
+        """Regression guard: old formula prior_extension/extension_threshold
+        saturated to 1.0 for any extension > threshold (e.g., 0.011/0.01→1.0).
+        New formula excess_over_threshold/atr_pct gives moderate confidence
+        for the standard bullish-bars scenario (22 bars at 100 + drops to
+        80..81 + pullback to 99.5) which would have saturated under the old
+        formula.  Verify blended_confidence < 1.0 with ml_weight=0."""
+        bars = _bullish_bars(26)
+        ml = MLPrediction(direction=1, confidence=0.0, regime="ranging",
+                          model_version="v1.0", feature_hash="abc123")
+        ctx = _make_context(bars, ml_pred=ml)
+        cfg = N1V2Config()
+        cfg.strategy.vwap_pullback.ml_weight = Decimal("0.0")
+        strat = _make_strategy(cfg)
+        await strat.validate_config()
+        signals = await strat.generate_signals(ctx)
+        assert len(signals) == 1
+        bc = Decimal(signals[0].metadata["blended_confidence"])
+        assert Decimal("0.50") < bc < Decimal("0.99"), (
+            f"Expected non-saturating confidence (0.5–0.99), got {bc}"
+        )
+
     @pytest.mark.asyncio
     async def test_zero_close_price_no_exception(self) -> None:
         """Strategy-specific: zero close price doesn't crash."""
