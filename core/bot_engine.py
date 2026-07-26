@@ -203,7 +203,6 @@ class BotEngine:
         self._diag_dropped_exposure: int = 0
         self._diag_dropped_zero_size: int = 0
         self._diag_dropped_existing_position: int = 0
-        self._diag_signals_executed: int = 0
 
         # Disconnect tracking — counter increments on each bar_poll_error;
         # reset on successful poll.  When counter reaches _POLL_FAILURE_THRESHOLD
@@ -648,7 +647,6 @@ class BotEngine:
         self._diag_dropped_exposure = 0
         self._diag_dropped_zero_size = 0
         self._diag_dropped_existing_position = 0
-        self._diag_signals_executed = 0
 
         snapshots: list[AccountSnapshot] = []
         all_symbols_processed: set[str] = set()
@@ -1326,7 +1324,6 @@ class BotEngine:
                     report, signal, stops,
                     entry_bar_index=per_sym_idx,
                 )
-                self._diag_signals_executed += 1
                 logger.info(
                     "order_submitted",
                     symbol=signal.symbol,

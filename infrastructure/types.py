@@ -80,6 +80,7 @@ class AccountSnapshot:
     open_position_count: int = 0
     exposure_by_symbol: dict[str, Decimal] = field(default_factory=dict)
     total_exposure_pct: Decimal = Decimal("0")
+    last_exit_reason_by_symbol: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.timestamp.tzinfo is None:

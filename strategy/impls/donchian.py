@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import structlog
+from structlog.contextvars import bind_contextvars, unbind_contextvars
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import RegimeLabel, SignalStrength, SignalType
@@ -14,6 +15,8 @@ from infrastructure.signals import TradingSignal
 from infrastructure.types import SignalContext
 from strategy.base import BaseStrategy
 from strategy.indicators import atr, rolling_max, rolling_min
+
+# NOTE: Temporary tracing for exit-reason gate verification — will be reverted.
 
 
 class DonchianStrategy(BaseStrategy):
@@ -36,6 +39,7 @@ class DonchianStrategy(BaseStrategy):
         self._period: int = cfg.period
         self._ml_weight: Decimal = cfg.ml_weight
         self._logger = structlog.get_logger()
+        self._per_symbol_state: dict[str, dict[str, SignalType | bool | None]] = {}
 
     # ------------------------------------------------------------------
     # Config validation
@@ -73,7 +77,9 @@ class DonchianStrategy(BaseStrategy):
             # -- regime check (before indicator computation) -----------------
             regime = context.regime
             regime_penalty = Decimal("1.0")
+            symbol = context.bars[0].symbol
             if regime == RegimeLabel.RANGING:
+                self._logger.debug("donchian_trace", action="REGIME_RANGING", symbol=symbol, bar_ts=context.bars[-1].timestamp.isoformat())
                 return []
             if regime == RegimeLabel.UNKNOWN:
                 regime_penalty = Decimal("0.5")
@@ -105,10 +111,45 @@ class DonchianStrategy(BaseStrategy):
             is_long = current_close > dc_upper
             is_short = current_close < dc_lower
 
+            # -- channel-reset state machine ---------------------------------
+            symbol = context.bars[0].symbol
+            state = self._per_symbol_state.setdefault(symbol, {
+                "last_signal_type": None,
+                "has_seen_position": False,
+                "awaiting_channel_reset": False,
+            })
+
             if not is_long and not is_short:
+                state["last_signal_type"] = None
+                state["has_seen_position"] = False
+                state["awaiting_channel_reset"] = False
+                self._logger.debug("donchian_trace", action="NO_BREAKOUT", symbol=symbol, bar_ts=context.bars[-1].timestamp.isoformat(), close=str(current_close), dc_upper=str(dc_upper), dc_lower=str(dc_lower))
                 return []
 
-            signal_type = SignalType.LONG if is_long else SignalType.SHORT
+            current_signal_type = SignalType.LONG if is_long else SignalType.SHORT
+
+            if state["last_signal_type"] is not None and current_signal_type != state["last_signal_type"]:
+                state["has_seen_position"] = False
+                state["awaiting_channel_reset"] = False
+
+            current_exposure = context.account.exposure_by_symbol.get(symbol, Decimal("0"))
+            last_reason = context.account.last_exit_reason_by_symbol.get(symbol, "")
+            if state["has_seen_position"] and state["last_signal_type"] == current_signal_type:
+                if current_exposure == Decimal("0"):
+                    if last_reason == "stop_loss":
+                        state["awaiting_channel_reset"] = True
+
+            if current_exposure > Decimal("0"):
+                state["has_seen_position"] = True
+
+            gate_blocked = state["awaiting_channel_reset"] and state["last_signal_type"] == current_signal_type
+            self._logger.debug("donchian_trace", action="BREAKOUT_EVAL", symbol=symbol, bar_ts=context.bars[-1].timestamp.isoformat(), close=str(current_close), dc_upper=str(dc_upper), dc_lower=str(dc_lower), is_long=str(is_long), is_short=str(is_short), exposure=str(current_exposure), last_reason=last_reason, last_signal_type=str(state["last_signal_type"]), has_seen_position=str(state["has_seen_position"]), awaiting_channel_reset=str(state["awaiting_channel_reset"]), gate_blocked=str(gate_blocked))
+
+            if gate_blocked:
+                self._logger.debug("donchian_trace", action="GATE_BLOCKED", symbol=symbol, bar_ts=context.bars[-1].timestamp.isoformat(), last_reason=last_reason)
+                return []
+
+            signal_type = current_signal_type
 
             # -- ML prediction helpers ---------------------------------------
             ml_pred_dict = context.ml_prediction.to_dict()
@@ -190,6 +231,10 @@ class DonchianStrategy(BaseStrategy):
                 },
             )
 
+            state["last_signal_type"] = signal_type
+            state["has_seen_position"] = True
+
+            self._logger.debug("donchian_trace", action="SIGNAL_GENERATED", symbol=symbol, bar_ts=bar_timestamp.isoformat(), signal_type=signal_type.name, strength=strength.name, confidence=str(confidence))
             return [signal]
 
         except Exception as exc:  # noqa: BLE001

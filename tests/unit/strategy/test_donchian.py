@@ -68,6 +68,8 @@ def _make_signal_context(
     ml_direction: int = 0,
     ml_confidence: float = 0.5,
     ml_regime: str | None = None,
+    exposure_by_symbol: dict[str, Decimal] | None = None,
+    last_exit_reason_by_symbol: dict[str, str] | None = None,
 ) -> SignalContext:
     account = AccountSnapshot(
         balance=Decimal("10000"),
@@ -75,6 +77,8 @@ def _make_signal_context(
         used_margin=Decimal("0"),
         free_margin=Decimal("10000"),
         timestamp=datetime.now(timezone.utc),
+        exposure_by_symbol=exposure_by_symbol or {},
+        last_exit_reason_by_symbol=last_exit_reason_by_symbol or {},
     )
     ml_pred = MLPrediction(
         direction=ml_direction,
@@ -248,6 +252,7 @@ class TestMandatoryCases:
             regime=RegimeLabel.UNKNOWN,
             ml_regime="unknown",
             ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0.1")},
         )
         signals_unknown = await strategy.generate_signals(context_unknown)
         assert len(signals_unknown) == 1
@@ -603,3 +608,208 @@ class TestDonchianSpecific:
         context = _make_signal_context(bars)
         signals = await strategy.generate_signals(context)
         assert isinstance(signals, list)
+
+    # --- Channel-reset gate tests ---------------------------------------
+
+    @pytest.mark.asyncio()
+    async def test_same_direction_signal_suppressed_after_sl(
+        self,
+    ) -> None:
+        """After generating a LONG signal, if the position closed via stop_loss
+        and the same-direction breakout persists, the signal is suppressed (gate)."""
+        n = 22
+        bars = _make_bars(
+            [Decimal("105")] * (n - 1) + [Decimal("110")],
+            [Decimal("95")] * n,
+            [Decimal("102")] * (n - 1) + [Decimal("108")],
+        )
+        ctx1 = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        strat = _make_strategy(ml_weight=Decimal("0.0"))
+
+        # First call: fresh breakout → signal emitted
+        s1 = await strat.generate_signals(ctx1)
+        assert len(s1) == 1
+        assert s1[0].signal_type == SignalType.LONG
+
+        # Second call: same breakout, no position, exit was stop_loss → suppressed
+        ctx2 = _make_signal_context(
+            bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0")},
+            last_exit_reason_by_symbol={"BTCUSDT": "stop_loss"},
+        )
+        s2 = await strat.generate_signals(ctx2)
+        assert len(s2) == 0
+
+    @pytest.mark.asyncio()
+    async def test_signal_allowed_when_position_open(
+        self,
+    ) -> None:
+        """Same-direction breakout with an open position is NOT suppressed."""
+        n = 22
+        bars = _make_bars(
+            [Decimal("105")] * (n - 1) + [Decimal("110")],
+            [Decimal("95")] * n,
+            [Decimal("102")] * (n - 1) + [Decimal("108")],
+        )
+        ctx1 = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        strat = _make_strategy(ml_weight=Decimal("0.0"))
+
+        s1 = await strat.generate_signals(ctx1)
+        assert len(s1) == 1
+
+        # Same breakout with an open position → NOT suppressed
+        ctx2 = _make_signal_context(
+            bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0.1")},
+        )
+        s2 = await strat.generate_signals(ctx2)
+        assert len(s2) == 1
+
+    @pytest.mark.asyncio()
+    async def test_signal_allowed_after_channel_clear_and_retrigger(
+        self,
+    ) -> None:
+        """After a stale LONG is gated, if price clears the channel and then
+        re-triggers, a new LONG signal IS allowed."""
+        n = 22
+        base_hi = [Decimal("105")] * n
+        base_lo = [Decimal("95")] * n
+        base_cl = [Decimal("100")] * n
+
+        # Breakout bars: last bar closes above dc_upper (105)
+        breakout_hi = [Decimal("105")] * (n - 1) + [Decimal("110")]
+        breakout_cl = [Decimal("100")] * (n - 1) + [Decimal("108")]
+
+        bars = _make_bars(breakout_hi, base_lo, breakout_cl)
+        flat_bars = _make_bars(base_hi, base_lo, base_cl)
+        strat = _make_strategy(ml_weight=Decimal("0.0"))
+
+        # FIRST breakout → signal
+        ctx1 = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        s1 = await strat.generate_signals(ctx1)
+        assert len(s1) == 1
+
+        # Stale breakout after stop_loss (exited, no position) → suppressed
+        ctx2 = _make_signal_context(
+            bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0")},
+            last_exit_reason_by_symbol={"BTCUSDT": "stop_loss"},
+        )
+        s2 = await strat.generate_signals(ctx2)
+        assert len(s2) == 0
+
+        # Inside channel → state cleared
+        ctx3 = _make_signal_context(flat_bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        s3 = await strat.generate_signals(ctx3)
+        assert len(s3) == 0
+
+        # Fresh breakout → signal allowed again
+        ctx4 = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        s4 = await strat.generate_signals(ctx4)
+        assert len(s4) == 1
+        assert s4[0].signal_type == SignalType.LONG
+
+    @pytest.mark.asyncio()
+    async def test_signal_not_suppressed_after_take_profit(
+        self,
+    ) -> None:
+        """After a position closes via take_profit, the same-direction
+        breakout is NOT suppressed (gate only blocks stop_loss exits)."""
+        n = 22
+        bars = _make_bars(
+            [Decimal("105")] * (n - 1) + [Decimal("110")],
+            [Decimal("95")] * n,
+            [Decimal("102")] * (n - 1) + [Decimal("108")],
+        )
+        ctx1 = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        strat = _make_strategy(ml_weight=Decimal("0.0"))
+
+        # First call: fresh breakout → signal emitted
+        s1 = await strat.generate_signals(ctx1)
+        assert len(s1) == 1
+        assert s1[0].signal_type == SignalType.LONG
+
+        # Second call: same breakout, no position, exit was take_profit → NOT suppressed
+        ctx2 = _make_signal_context(
+            bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0")},
+            last_exit_reason_by_symbol={"BTCUSDT": "take_profit"},
+        )
+        s2 = await strat.generate_signals(ctx2)
+        assert len(s2) == 1
+
+    @pytest.mark.asyncio()
+    async def test_signal_not_suppressed_after_signal_replacement(
+        self,
+    ) -> None:
+        """After a position closes via signal_replacement, the same-direction
+        breakout is NOT suppressed (gate only blocks stop_loss exits)."""
+        n = 22
+        bars = _make_bars(
+            [Decimal("105")] * (n - 1) + [Decimal("110")],
+            [Decimal("95")] * n,
+            [Decimal("102")] * (n - 1) + [Decimal("108")],
+        )
+        ctx1 = _make_signal_context(bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0)
+        strat = _make_strategy(ml_weight=Decimal("0.0"))
+
+        # First call: fresh breakout → signal emitted
+        s1 = await strat.generate_signals(ctx1)
+        assert len(s1) == 1
+        assert s1[0].signal_type == SignalType.LONG
+
+        # Second call: same breakout, no position, exit was signal_replacement → NOT suppressed
+        ctx2 = _make_signal_context(
+            bars, regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0")},
+            last_exit_reason_by_symbol={"BTCUSDT": "signal_replacement"},
+        )
+        s2 = await strat.generate_signals(ctx2)
+        assert len(s2) == 1
+
+    @pytest.mark.asyncio()
+    async def test_direction_flip_allows_signal_through_gate(
+        self,
+    ) -> None:
+        """After a LONG breakout is gated, a SHORT breakout (direction flip)
+        IS still allowed."""
+        n = 22
+        # LONG breakout bars
+        long_hi = [Decimal("105")] * (n - 1) + [Decimal("110")]
+        long_lo = [Decimal("95")] * n
+        long_cl = [Decimal("102")] * (n - 1) + [Decimal("108")]
+
+        # SHORT breakout bars
+        short_hi = [Decimal("105")] * n
+        short_lo = [Decimal("95")] * (n - 1) + [Decimal("90")]
+        short_cl = [Decimal("98")] * (n - 1) + [Decimal("92")]
+
+        strat = _make_strategy(ml_weight=Decimal("0.0"))
+
+        # LONG breakout → signal
+        ctx_long = _make_signal_context(
+            _make_bars(long_hi, long_lo, long_cl),
+            regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+        )
+        s_long = await strat.generate_signals(ctx_long)
+        assert len(s_long) == 1
+        assert s_long[0].signal_type == SignalType.LONG
+
+        # Stale LONG after stop_loss (exited, no position) → suppressed
+        ctx_stale = _make_signal_context(
+            _make_bars(long_hi, long_lo, long_cl),
+            regime=RegimeLabel.TRENDING_UP, ml_confidence=0.0,
+            exposure_by_symbol={"BTCUSDT": Decimal("0")},
+            last_exit_reason_by_symbol={"BTCUSDT": "stop_loss"},
+        )
+        s_stale = await strat.generate_signals(ctx_stale)
+        assert len(s_stale) == 0
+
+        # Direction flip to SHORT → signal allowed (new breakout)
+        ctx_short = _make_signal_context(
+            _make_bars(short_hi, short_lo, short_cl),
+            regime=RegimeLabel.TRENDING_DOWN, ml_confidence=0.0,
+        )
+        s_short = await strat.generate_signals(ctx_short)
+        assert len(s_short) == 1
+        assert s_short[0].signal_type == SignalType.SHORT
