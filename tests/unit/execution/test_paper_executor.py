@@ -10,6 +10,7 @@ from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import OHLCV, StopLevels
 from execution.executors.paper import PaperExecutor
+from strategy.indicators import atr as canonical_atr
 from tests.factories import OHLCVFactory, TradingSignalFactory
 
 
@@ -24,9 +25,12 @@ class TestPaperExecutor:
         signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
         stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
-        # ATR-based: fill_price = close + ATR * multiplier
         close = bars[-1].close
-        atr = executor._compute_atr(bars)
+        high = [b.high for b in bars]
+        low = [b.low for b in bars]
+        close_ = [b.close for b in bars]
+        atr_values = canonical_atr(high, low, close_, 14)
+        atr = atr_values[-1]
         multiplier = N1V2Config().execution.backtest_slippage_atr_multiplier
         expected = close + atr * multiplier
         assert report.filled_price == expected
@@ -37,9 +41,12 @@ class TestPaperExecutor:
         signal = TradingSignalFactory.build(signal_type=SignalType.SHORT)
         stops = StopLevels(stop_loss=Decimal("51000"), take_profit=Decimal("49000"))
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
-        # ATR-based: fill_price = close - ATR * multiplier
         close = bars[-1].close
-        atr = executor._compute_atr(bars)
+        high = [b.high for b in bars]
+        low = [b.low for b in bars]
+        close_ = [b.close for b in bars]
+        atr_values = canonical_atr(high, low, close_, 14)
+        atr = atr_values[-1]
         multiplier = N1V2Config().execution.backtest_slippage_atr_multiplier
         expected = close - atr * multiplier
         assert report.filled_price == expected
@@ -50,7 +57,6 @@ class TestPaperExecutor:
         signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
         stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
-        # Fewer than 15 bars: fallback to fixed percentage model
         expected = signal.current_price * (Decimal("1") + N1V2Config().execution.paper_slippage_pct)
         assert report.filled_price == expected
 
@@ -65,7 +71,7 @@ class TestPaperExecutor:
         stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
         report = await executor.submit_order(signal, Decimal("1.0"), stops)
         import uuid
-        uuid.UUID(report.order_id)  # raises if invalid
+        uuid.UUID(report.order_id)
 
     async def test_mode_returns_paper(self, executor: PaperExecutor) -> None:
         assert executor.mode == TradingMode.PAPER

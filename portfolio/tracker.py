@@ -67,8 +67,7 @@ class PortfolioTracker:
         # Fix 2a — total fees paid accumulator (entry + exit)
         self._total_fees_paid: Decimal = Decimal("0")
 
-        # Per-symbol last exit reason for strategy gate consumption
-        self._last_exit_reason: dict[str, str] = {}
+
 
         self._lock = asyncio.Lock()
         self._recon_task: asyncio.Task[None] | None = None
@@ -257,7 +256,6 @@ class PortfolioTracker:
             # Fix 15a — clear trailing watermark so a future position on the same
             # symbol does not inherit a stale watermark from the closed position.
             self.clear_trailing_watermark(symbol)
-            self._last_exit_reason[symbol] = reason
 
             # Realized P&L = (fill_price - entry_price) * quantity for LONG, negated for SHORT
             if position.side is SignalType.LONG:
@@ -385,7 +383,6 @@ class PortfolioTracker:
             self._closed_trades = []
             self._trailing_watermarks = {}
             self._total_fees_paid = Decimal("0")
-            self._last_exit_reason = {}
             logger.info(
                 "portfolio_state_restored",
                 position_count=len(positions),
@@ -558,11 +555,7 @@ class PortfolioTracker:
                 timestamp=datetime.now(UTC),
             )
 
-            snapshot = AccountSnapshotBuilder.build(portfolio_snapshot)
-            return replace(
-                snapshot,
-                last_exit_reason_by_symbol=dict(self._last_exit_reason),
-            )
+            return AccountSnapshotBuilder.build(portfolio_snapshot)
 
     async def reconcile(self) -> None:
         """Reconcile tracked positions against the exchange.
