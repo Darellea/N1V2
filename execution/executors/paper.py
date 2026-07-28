@@ -26,6 +26,8 @@ from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, OHLCV, StopLevels
 
+from strategy.indicators import atr as canonical_atr
+
 from execution.interfaces import BaseExecutor
 
 logger = structlog.get_logger(__name__)
@@ -44,23 +46,6 @@ class PaperExecutor(BaseExecutor):
         """Set the current bar window used for ATR-based slippage computation."""
         self._bars = bars
 
-    @staticmethod
-    def _compute_atr(bars: list[OHLCV], period: int = 14) -> Decimal:
-        """Compute ATR(*period*) from the last ``period + 1`` bars."""
-        tail = bars[-(period + 1):]
-        tr_values: list[Decimal] = []
-        for i in range(1, period + 1):
-            prev_close = tail[i - 1].close
-            high = tail[i].high
-            low = tail[i].low
-            tr = max(
-                high - low,
-                abs(high - prev_close),
-                abs(low - prev_close),
-            )
-            tr_values.append(tr)
-        return sum(tr_values) / Decimal(str(period))
-
     async def submit_order(
         self,
         signal: TradingSignal,
@@ -71,7 +56,11 @@ class PaperExecutor(BaseExecutor):
 
         if len(bars) >= 15:
             close = bars[-1].close
-            atr = self._compute_atr(bars)
+            high = [b.high for b in bars]
+            low = [b.low for b in bars]
+            close_ = [b.close for b in bars]
+            atr_values = canonical_atr(high, low, close_, 14)
+            atr = atr_values[-1]
             slippage = atr * self._config.execution.backtest_slippage_atr_multiplier
             if signal.signal_type is SignalType.LONG:
                 fill_price = close + slippage

@@ -37,6 +37,8 @@ from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, OHLCV, StopLevels
 
+from strategy.indicators import atr as canonical_atr
+
 from execution.interfaces import BaseExecutor
 
 
@@ -83,30 +85,6 @@ class DefaultFillSimulator:
     def __init__(self, config: N1V2Config) -> None:
         self._config = config
 
-    @staticmethod
-    def _compute_atr(bars: list[OHLCV], period: int = 14) -> Decimal:
-        """Compute ATR(*period*) from the last ``period + 1`` bars."""
-        if len(bars) < period + 1:
-            raise ExecutionError(
-                f"Need at least {period + 1} bars for ATR({period}), got {len(bars)}",
-                retryable=False,
-            )
-
-        tail = bars[-(period + 1):]
-        tr_values: list[Decimal] = []
-        for i in range(1, period + 1):
-            prev_close = tail[i - 1].close
-            high = tail[i].high
-            low = tail[i].low
-            tr = max(
-                high - low,
-                abs(high - prev_close),
-                abs(low - prev_close),
-            )
-            tr_values.append(tr)
-
-        return sum(tr_values) / Decimal(str(period))
-
     def simulate(
         self,
         signal: TradingSignal,
@@ -121,7 +99,11 @@ class DefaultFillSimulator:
             )
 
         close = bars[-1].close
-        atr = self._compute_atr(bars)
+        high = [b.high for b in bars]
+        low = [b.low for b in bars]
+        close_ = [b.close for b in bars]
+        atr_values = canonical_atr(high, low, close_, 14)
+        atr = atr_values[-1]
         slippage = atr * self._config.execution.backtest_slippage_atr_multiplier
 
         if signal.signal_type is SignalType.LONG:

@@ -9,33 +9,28 @@ from infrastructure.exceptions import RiskCalculationError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import OHLCV, StopLevels
 
+from strategy.indicators import atr as canonical_atr
+
 logger = __import__("structlog").get_logger()
 
 
 def _compute_atr(bars: list[OHLCV], period: int = 14) -> Decimal:
-    """Compute Average True Range over a list of OHLCV bars using Decimal."""
+    """Delegate to canonical ATR from strategy/indicators."""
     if len(bars) < period + 1:
         raise RiskCalculationError(
             f"ATR requires at least {period + 1} bars, got {len(bars)}",
         )
-
-    true_ranges: list[Decimal] = []
-    for i in range(1, len(bars)):
-        high = bars[i].high
-        low = bars[i].low
-        prev_close = bars[i - 1].close
-        tr = max(
-            high - low,
-            abs(high - prev_close),
-            abs(low - prev_close),
-        )
-        true_ranges.append(tr)
-
-    # Seed with SMA of first `period` true ranges, then Wilder smoothing
-    atr = sum(true_ranges[:period]) / Decimal(str(period))
-    for tr in true_ranges[period:]:
-        atr = (atr * Decimal(str(period - 1)) + tr) / Decimal(str(period))
-    return atr
+    high = [b.high for b in bars]
+    low = [b.low for b in bars]
+    close_ = [b.close for b in bars]
+    values = canonical_atr(high, low, close_, period)
+    logger.warning(
+        "atr_migration_canonical",
+        bars_in=len(bars),
+        period=period,
+        last_value=str(values[-1]),
+    )
+    return values[-1]
 
 
 class BaseStopCalculator(ABC):
