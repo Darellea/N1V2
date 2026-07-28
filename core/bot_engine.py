@@ -1165,23 +1165,23 @@ class BotEngine:
                 logger.info("cycle_no_signals", symbol=symbol)
                 return
 
-            # 3. Combine and filter signals
-            combined = self._signal_combiner.combine(all_signals)
-            filtered = self._ml_confidence_filter.filter(combined)
+            # 3. Filter then combine signals (F-03: filter before combine)
+            filtered = self._ml_confidence_filter.filter(all_signals)
+            combined = self._signal_combiner.combine(filtered)
 
             # DIAG: count signals entering pipeline
             self._diag_signals_generated += len(all_signals)
-            self._diag_dropped_ml_confidence += len(all_signals) - len(filtered)
+            self._diag_dropped_ml_confidence += len(all_signals) - len(combined)
 
             logger.info(
                 "cycle_signals",
                 symbol=symbol,
                 signals_generated=len(all_signals),
-                signals_approved=len(filtered),
+                signals_approved=len(combined),
             )
 
             # 4. Process each approved signal
-            for signal in filtered:
+            for signal in combined:
                 if self._shutdown_event.is_set():
                     return
                 await self._process_signal(signal, bars)
