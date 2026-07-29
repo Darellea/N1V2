@@ -53,6 +53,7 @@ class PortfolioTracker:
 
         # R-multiple tracking for expectancy engine
         self._r_history: list[Decimal] = []
+        self._r_history_by_symbol: dict[str, list[Decimal]] = {}
         self._win_count: int = 0
         self._loss_count: int = 0
         self._total_win_r: Decimal = Decimal("0")
@@ -304,6 +305,7 @@ class PortfolioTracker:
                 else Decimal("0")
             )
             self._r_history.append(r_multiple)
+            self._r_history_by_symbol.setdefault(symbol, []).append(r_multiple)
             if r_multiple > Decimal("0"):
                 self._win_count += 1
                 self._total_win_r += r_multiple
@@ -376,6 +378,7 @@ class PortfolioTracker:
             self._peak_equity = cash
             self._last_reconciliation = datetime.now(UTC)
             self._r_history = []
+            self._r_history_by_symbol = {}
             self._win_count = 0
             self._loss_count = 0
             self._total_win_r = Decimal("0")
@@ -503,8 +506,13 @@ class PortfolioTracker:
         """
         self._trailing_watermarks.pop(symbol, None)
 
-    async def snapshot(self) -> AccountSnapshot:
-        """Build and return the current ``AccountSnapshot``."""
+    async def snapshot(self, symbol: str | None = None) -> AccountSnapshot:
+        """Build and return the current ``AccountSnapshot``.
+
+        If *symbol* is provided, win/loss stats are computed only from that
+        symbol's closed trades (per-symbol Kelly diagnostic).  Otherwise the
+        pooled cross-symbol stats are used.
+        """
         async with self._lock:
             positions = tuple(self._positions.values())
             total_unrealized = sum(p.unrealized_pnl for p in positions)
@@ -532,6 +540,35 @@ class PortfolioTracker:
                 exposure_by_symbol = {}
                 total_exposure_pct = Decimal("0")
 
+            # Per-symbol Kelly diagnostic — filter R-history to one symbol
+            if symbol is not None:
+                r_hist = self._r_history_by_symbol.get(symbol, [])
+                win_count = sum(1 for r in r_hist if r > Decimal("0"))
+                loss_count = len(r_hist) - win_count
+                total_win_r = sum(r for r in r_hist if r > Decimal("0"))
+                total_loss_r = sum(abs(r) for r in r_hist if r <= Decimal("0"))
+                avg_win = total_win_r / Decimal(win_count) if win_count > 0 else Decimal("0")
+                avg_loss = total_loss_r / Decimal(loss_count) if loss_count > 0 else Decimal("0")
+                total = win_count + loss_count
+                if total > 0:
+                    wr = Decimal(win_count) / Decimal(total)
+                    lr = Decimal(1) - wr
+                    expectancy = (wr * avg_win) - (lr * avg_loss)
+                else:
+                    expectancy = Decimal("0")
+            else:
+                win_count = self._win_count
+                loss_count = self._loss_count
+                avg_win = (
+                    self._total_win_r / Decimal(self._win_count)
+                    if self._win_count > 0 else Decimal("0")
+                )
+                avg_loss = (
+                    self._total_loss_r / Decimal(self._loss_count)
+                    if self._loss_count > 0 else Decimal("0")
+                )
+                expectancy = self._compute_expectancy()
+
             portfolio_snapshot = PortfolioSnapshot(
                 positions=positions,
                 equity=equity,
@@ -539,17 +576,11 @@ class PortfolioTracker:
                 total_unrealized_pnl=total_unrealized,
                 total_realized_pnl=self._realized_pnl,
                 open_position_count=len(positions),
-                win_count=self._win_count,
-                loss_count=self._loss_count,
-                avg_win=(
-                    self._total_win_r / Decimal(self._win_count)
-                    if self._win_count > 0 else Decimal("0")
-                ),
-                avg_loss=(
-                    self._total_loss_r / Decimal(self._loss_count)
-                    if self._loss_count > 0 else Decimal("0")
-                ),
-                expectancy=self._compute_expectancy(),
+                win_count=win_count,
+                loss_count=loss_count,
+                avg_win=avg_win,
+                avg_loss=avg_loss,
+                expectancy=expectancy,
                 exposure_by_symbol=exposure_by_symbol,
                 total_exposure_pct=total_exposure_pct,
                 timestamp=datetime.now(UTC),

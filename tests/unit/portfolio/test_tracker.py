@@ -1010,6 +1010,7 @@ class TestRestoreState:
         # _last_reconciliation should be "now" — check it's recent
         assert tracker._last_reconciliation > datetime(2025, 1, 1, tzinfo=UTC)
         assert tracker._r_history == []
+        assert tracker._r_history_by_symbol == {}
         assert tracker._win_count == 0
         assert tracker._loss_count == 0
         assert tracker._total_win_r == Decimal("0")
@@ -1029,3 +1030,90 @@ class TestRestoreState:
         # _recon_task and _running were never set — they remain None/False
         assert tracker._recon_task is None
         assert tracker._running is False
+
+
+class TestPerSymbolRHistory:
+    """Per-symbol R-history isolation for Kelly fraction (H-13)."""
+
+    async def test_r_history_by_symbol_tracks_per_symbol(self, tracker, stops):
+        """Closing trades on different symbols populates separate buckets."""
+        # BTC win
+        r1 = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        s1 = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r1, s1, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+
+        # ETH loss
+        r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+        s2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r2, s2, stops)
+        await tracker.close_position("ETH/USDT", Decimal("44000"), Decimal("5"), reason="stop_loss")
+
+        assert len(tracker._r_history_by_symbol["BTC/USDT"]) == 1
+        assert len(tracker._r_history_by_symbol["ETH/USDT"]) == 1
+        assert tracker._r_history_by_symbol["BTC/USDT"][0] > Decimal("0")
+        assert tracker._r_history_by_symbol["ETH/USDT"][0] < Decimal("0")
+
+    async def test_snapshot_with_symbol_filters_stats(self, tracker, stops):
+        """snapshot(symbol=X) returns stats computed only from X's trades."""
+        # BTC win
+        r1 = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        s1 = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r1, s1, stops)
+        await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+
+        # ETH loss
+        r2 = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+        s2 = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+        await tracker.open_position(r2, s2, stops)
+        await tracker.close_position("ETH/USDT", Decimal("44000"), Decimal("5"), reason="stop_loss")
+
+        # Pooled snapshot has both trades
+        pooled = await tracker.snapshot()
+        assert pooled.win_count == 1
+        assert pooled.loss_count == 1
+
+        # Per-symbol BTC snapshot has only the win
+        btc_snap = await tracker.snapshot(symbol="BTC/USDT")
+        assert btc_snap.win_count == 1
+        assert btc_snap.loss_count == 0
+        assert btc_snap.expectancy > Decimal("0")
+
+        # Per-symbol ETH snapshot has only the loss — expectancy negative
+        eth_snap = await tracker.snapshot(symbol="ETH/USDT")
+        assert eth_snap.win_count == 0
+        assert eth_snap.loss_count == 1
+        assert eth_snap.expectancy < Decimal("0")
+
+    async def test_unknown_symbol_returns_zero_stats(self, tracker):
+        """snapshot(symbol=unknown) returns zero win/loss counts."""
+        snap = await tracker.snapshot(symbol="NONEXISTENT")
+        assert snap.win_count == 0
+        assert snap.loss_count == 0
+        assert snap.expectancy == Decimal("0")
+
+    async def test_isolation_no_leakage_between_symbols(self, tracker, stops):
+        """One symbol's trades must not affect another symbol's Kelly stats."""
+        # Two symbols, same number of trades but different outcomes
+        for _ in range(3):
+            r = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+            s = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+            await tracker.open_position(r, s, stops)
+            await tracker.close_position("BTC/USDT", Decimal("55000"), Decimal("5"), reason="take_profit")
+
+        for _ in range(3):
+            r = ExecutionReportFactory.build(symbol="ETH/USDT", side="BUY")
+            s = TradingSignalFactory.build(symbol="ETH/USDT", signal_type=SignalType.LONG)
+            await tracker.open_position(r, s, stops)
+            await tracker.close_position("ETH/USDT", Decimal("44000"), Decimal("5"), reason="stop_loss")
+
+        btc = await tracker.snapshot(symbol="BTC/USDT")
+        eth = await tracker.snapshot(symbol="ETH/USDT")
+
+        assert btc.win_count == 3
+        assert btc.loss_count == 0
+        assert eth.win_count == 0
+        assert eth.loss_count == 3
+        # BTC expectancy must be positive, ETH expectancy negative (all losses)
+        assert btc.expectancy > Decimal("0")
+        assert eth.expectancy < Decimal("0")

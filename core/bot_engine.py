@@ -1232,10 +1232,12 @@ class BotEngine:
             enriched_metadata["take_profit_price"] = str(stops.take_profit)
             signal = replace(signal, metadata=enriched_metadata)
 
-            # 3. Size position
-            size = await self._risk_manager.size_position(signal, account, decision)
+            # 3. Size position — per-symbol R-history so one symbol's trades
+            #    don't infect every other symbol's Kelly fraction.
+            per_symbol_account = await self._portfolio_tracker.snapshot(signal.symbol)
+            size = await self._risk_manager.size_position(signal, per_symbol_account, decision)
             logger.info(
-                "DIAG_size_transform",
+                "size_transform",
                 stage="after_size_position_return",
                 size=str(size),
                 symbol=signal.symbol,
