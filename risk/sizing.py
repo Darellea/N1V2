@@ -113,11 +113,33 @@ class KellySizer(BasePositionSizer):
             )
         if signal.current_price <= Decimal("0"):
             return Decimal("0")
-        notional = position_fraction * self._config.portfolio.initial_cash
+
+        # Convert Kelly risk-fraction to units via stop_distance (risk-based),
+        # matching FixedFractionalSizer.  position_fraction is a fraction of
+        # bankroll to put at risk (derived from R-multiple stats), so it must
+        # flow through risk_amount / stop_distance — not notional / price.
+        risk_amount = position_fraction * self._config.portfolio.initial_cash
         # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
+
+        # stop_price sourced from signal metadata — same contract as FixedFractionalSizer
+        stop_price_str: str | None = signal.metadata.get("stop_price")
+        if stop_price_str is None:
+            raise RiskCalculationError(
+                "KellySizer requires signal.metadata['stop_price']",
+            )
+        stop_price = Decimal(str(stop_price_str))
+
+        risk_distance = abs(signal.current_price - stop_price)
+        if risk_distance <= Decimal("0"):
+            raise RiskCalculationError(
+                f"entry_price ({signal.current_price}) must != stop_price ({stop_price})",
+            )
+
+        units = risk_amount / risk_distance
+
+        # Cap notional value to decision.max_position_size × initial_cash
         notional_cap = (decision.max_position_size * self._config.portfolio.initial_cash) / signal.current_price
         # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
-        units = notional / signal.current_price
         return min(units, notional_cap)
 
 
@@ -143,7 +165,7 @@ class FixedFractionalSizer(BasePositionSizer):
         entry_price = signal.current_price
 
         # stop_price sourced from signal metadata — spec: "prices from signal"
-        stop_price_str: str | None = signal.metadata.get("stop_price")  # type: ignore[assignment]
+        stop_price_str: str | None = signal.metadata.get("stop_price")
         if stop_price_str is None:
             raise RiskCalculationError(
                 "FixedFractionalSizer requires signal.metadata['stop_price']",

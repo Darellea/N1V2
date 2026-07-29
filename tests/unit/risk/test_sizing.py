@@ -7,7 +7,6 @@ import pytest
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.exceptions import RiskCalculationError
-from infrastructure.signals import TradingSignal
 from infrastructure.types import AccountSnapshot, RiskDecision, MLPrediction
 from risk.sizing import KellySizer, FixedFractionalSizer, VolatilityAdjustedSizer
 from tests.factories import TradingSignalFactory
@@ -78,17 +77,16 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        # Corrected Kelly formula: f* = (W*W_avg - (1-W)*L_avg) / (W_avg*L_avg)
-        # W = 16/30 = 0.5333, A = avg_win = 2.0, B = avg_loss = 1.0
-        # raw_fraction = (W*A - (1-W)*B) / (A*B) = (0.5333*2 - 0.4667*1) / (2*1)
-        #              = (1.0667 - 0.4667) / 2 = 0.6 / 2 = 0.3
-        # half_kelly = 0.3 * 0.5 = 0.15 → capped = min(0.15, 0.5) = 0.15
-        # position_fraction = max(0.15, 0) = 0.15
-        # notional = 0.15 * 10000 = 1500
+        # Kelly: W = 16/30 = 0.5333, A = 2.0, B = 1.0
+        # raw = (0.5333*2 - 0.4667*1) / (2*1) = 0.6/2 = 0.3
+        # half_kelly = 0.15 → capped = min(0.15, 0.5) = 0.15
+        # position_fraction = 0.15
+        # risk_amount = 0.15 * 10000 = 1500
+        # stop_distance = 50000 - 49000 = 1000
+        # units = 1500 / 1000 = 1.5  (risk-based, via stop_distance)
         # notional_cap = 0.5 * 10000 / 50000 = 0.1
-        # units = 1500 / 50000 = 0.03
-        # result = min(0.03, 0.1) = 0.03
-        assert round(result, 10) == Decimal("0.03")
+        # result = min(1.5, 0.1) = 0.1
+        assert result == Decimal("0.1")
 
     async def test_kelly_delegates_to_fixed_fractional_below_bootstrap(self, sizer: KellySizer) -> None:
         """5 wins + 5 losses < 30 -> fixed fractional path."""
@@ -120,17 +118,91 @@ class TestKellySizer:
             expectancy=Decimal("0"),
         )
         result = await sizer.calculate(signal, acc, _decision())
-        # Corrected Kelly formula: f* = (W*W_avg - (1-W)*L_avg) / (W_avg*L_avg)
-        # W = 3/5 = 0.6, A = avg_win = 2.0, B = avg_loss = 1.0
-        # raw_fraction = (W*A - (1-W)*B) / (A*B) = (0.6*2 - 0.4*1) / (2*1)
-        #              = (1.2 - 0.4) / 2 = 0.8 / 2 = 0.4
-        # half_kelly = 0.4 * 0.5 = 0.2 → capped = min(0.2, 0.5) = 0.2
-        # position_fraction = max(0.2, 0) = 0.2
-        # notional = 0.2 * 10000 = 2000
+        # Kelly: W = 3/5 = 0.6, A = 2.0, B = 1.0
+        # raw = (0.6*2 - 0.4*1) / (2*1) = 0.8/2 = 0.4
+        # half_kelly = 0.2 → capped = min(0.2, 0.5) = 0.2
+        # position_fraction = 0.2
+        # risk_amount = 0.2 * 10000 = 2000
+        # stop_distance = 50000 - 49000 = 1000
+        # units = 2000 / 1000 = 2.0  (risk-based, via stop_distance)
         # notional_cap = 0.5 * 10000 / 50000 = 0.1
-        # units = 2000 / 50000 = 0.04
-        # result = min(0.04, 0.1) = 0.04
-        assert result == Decimal("0.04")
+        # result = min(2.0, 0.1) = 0.1
+        assert result == Decimal("0.1")
+
+    async def test_kelly_dimensional_fix_uses_stop_distance(self) -> None:
+        """Kelly risk-fraction converts to units via stop_distance (risk-based),
+        matching FixedFractionalSizer — not via price (notional-based).
+
+        Worked example: W=0.50, avg_win=1.5R, avg_loss=1.0R, 20 trades,
+        stop_distance = 5% of price, initial_cash=10000.
+        """
+        cfg = N1V2Config()
+        cfg.risk.kelly_bootstrap_trades = 20
+        sizer = KellySizer(cfg)
+        signal = TradingSignalFactory.build(metadata={"stop_price": "47500"})
+        acc = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"),
+            timestamp=_TS,
+            win_count=10, loss_count=10,
+            avg_win=Decimal("1.5"), avg_loss=Decimal("1.0"),
+            expectancy=Decimal("0"),
+        )
+        decision = RiskDecision(
+            approved=True, reason="ok",
+            max_position_size=Decimal("0.3"), risk_score=0.0,
+        )
+        result = await sizer.calculate(signal, acc, decision)
+
+        # Compute expected via corrected risk-based formula
+        win_rate = Decimal("10") / Decimal("20")
+        q = Decimal("1") - win_rate
+        raw = (win_rate * Decimal("1.5") - q * Decimal("1.0")) / (Decimal("1.5") * Decimal("1.0"))
+        half = raw * Decimal("0.5")
+        position_fraction = max(min(half, Decimal("0.3")), Decimal("0"))
+
+        risk_amount = position_fraction * Decimal("10000")
+        stop_distance = Decimal("50000") - Decimal("47500")
+        risk_based_units = risk_amount / stop_distance
+        notional_cap = (Decimal("0.3") * Decimal("10000")) / Decimal("50000")
+        expected_corrected = min(risk_based_units, notional_cap)
+
+        # Corrected: risk-based (via stop_distance) — capped at notional_cap
+        assert result == expected_corrected
+
+        # Prove old notional-based formula would give a different (wrong) answer
+        old_notional_units = (position_fraction * Decimal("10000")) / Decimal("50000")
+        expected_old = min(old_notional_units, notional_cap)
+        assert result != expected_old
+
+    async def test_kelly_negative_fraction_fallback_unaffected(self) -> None:
+        """Negative Kelly (35% WR, 1.5R/1R) falls back to FixedFractionalSizer.
+        This fallback path must be unaffected by the dimensional fix.
+        """
+        cfg = N1V2Config()
+        cfg.risk.kelly_bootstrap_trades = 20
+        sizer = KellySizer(cfg)
+        signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
+        acc = AccountSnapshot(
+            balance=Decimal("10000"), equity=Decimal("10000"),
+            used_margin=Decimal("0"), free_margin=Decimal("10000"),
+            timestamp=_TS,
+            win_count=7, loss_count=13,
+            avg_win=Decimal("1.5"), avg_loss=Decimal("1.0"),
+            expectancy=Decimal("0"),
+        )
+        result = await sizer.calculate(signal, acc, _decision())
+
+        # Kelly: raw = (0.35*1.5 - 0.65*1.0)/(1.5*1.0) = -0.0833
+        # half = -0.0417 → negative → fallback to FixedFractionalSizer
+        # FF: risk = 10000*0.02 = 200, stop_distance = 50000-49000 = 1000
+        # units = 200/1000 = 0.2, cap = 0.5*10000/50000 = 0.1
+        # result = min(0.2, 0.1) = 0.1
+        assert result == Decimal("0.1")
+
+        # Must match FixedFractionalSizer directly
+        ff_result = await FixedFractionalSizer(cfg).calculate(signal, acc, _decision())
+        assert result == ff_result
 
 
 class TestFixedFractionalSizer:
