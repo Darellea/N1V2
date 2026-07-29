@@ -48,6 +48,7 @@ from infrastructure.exceptions import (
     ExecutionError,
     MLError,
     N1V2Error,
+    PortfolioError,
     RiskCalculationError,
     StrategyError,
 )
@@ -768,10 +769,17 @@ class BotEngine:
                                 size=str(report.filled_quantity),
                                 bar_index=idx,
                             )
-                            await self._portfolio_tracker.open_position(
-                                report, pending_signal, pending_stops,
-                                entry_bar_index=idx,
-                            )
+                            try:
+                                await self._portfolio_tracker.open_position(
+                                    report, pending_signal, pending_stops,
+                                    entry_bar_index=idx,
+                                )
+                            except PortfolioError as exc:
+                                logger.warning(
+                                    "pending_order_skipped",
+                                    symbol=pending_signal.symbol,
+                                    error=str(exc),
+                                )
 
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
                     await self._evaluate_exits(bar)
