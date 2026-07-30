@@ -538,6 +538,85 @@ async def main() -> None:
             "loses to default" if (sel_c5 is not None and def_c5 is not None) else "inconclusive")
         print(f"  -> Donchian x {wname} 5-symbol: selected {tag5} on TEST\n")
 
+    # ------------------------------------------------------------------ #
+    # FINAL CHECK: 5-symbol TRAIN+TEST end-to-end (bear/70-30 only)
+    # The spot-check above used 2-symbol-SELECTED params on a 5-symbol TEST.
+    # This section selects params on 5-symbol TRAIN data, then tests on 5-symbol
+    # TEST — true end-to-end production-scope generalization.  Bear window only
+    # (bull already reversed; ATRBreakout settled).  Same seed-42 candidates.
+    # ------------------------------------------------------------------ #
+    BEAR_WINDOW = WINDOWS[0]  # ("bear_2022h2", start, end)
+    bear_name, bear_start, bear_end = BEAR_WINDOW
+    bear_train_end, _ = _split_train_test(bear_start, bear_end, TRAIN_FRACTION)
+
+    print("=" * 78)
+    print("FINAL CHECK: Donchian x bear 5-symbol TRAIN+TEST (end-to-end)")
+    print("=" * 78)
+    print(f"  TRAIN {bear_start.date()}->{bear_train_end.date()} (5 sym)  "
+          f"TEST {bear_train_end.date()}->{bear_end.date()} (5 sym)")
+
+    full5_runs: list[tuple[Decimal, dict[str, Any] | None, dict[str, Decimal | str]]] = []
+    for i, params in enumerate(candidates):
+        rep = await _run_backtest(
+            DONCHIAN_FQCN, bear_start, bear_train_end, params, symbols=FIVE_SYMBOLS,
+        )
+        s = _report_summary(rep)
+        if s["ok"]:
+            full5_runs.append((s["composite"], s, params))
+            print(f"    [{i + 1:2d}/{N_CANDIDATES}] {_fmt_params(params)} -> "
+                  f"tr={s['trades']:>3d} ret={_f(s['return_pct'], 7)}% "
+                  f"sh={_f(s['sharpe'], 6)} dd={_f(s['dd_pct'], 6)}% "
+                  f"comp={_f(s['composite'], 7)}")
+        else:
+            print(f"    [{i + 1:2d}/{N_CANDIDATES}] {_fmt_params(params)} -> NO REPORT")
+            full5_runs.append((Decimal("-Infinity"), None, params))
+
+    best5_comp, best5_sum, best5_params = max(full5_runs, key=lambda x: x[0])
+    print(f"\n  BEST on 5-sym TRAIN: {_fmt_params(best5_params)} -> "
+          f"comp={_f(best5_comp, 7)} (tr={best5_sum['trades']} "
+          f"ret={_f(best5_sum['return_pct'], 7)}% sh={_f(best5_sum['sharpe'], 6)} "
+          f"dd={_f(best5_sum['dd_pct'], 6)}%)")
+
+    # Compare to the 2-symbol-selected winner for bear
+    two_sym_winner = DONCHIAN_WINNERS["bear_2022h2"]
+    same = (best5_params == two_sym_winner)
+    print(f"  5-sym winner == 2-sym winner? {same}")
+    if not same:
+        print(f"    2-sym winner was: {_fmt_params(two_sym_winner)}")
+
+    # TEST phase at 5-symbol scope
+    rep_t5 = await _run_backtest(
+        DONCHIAN_FQCN, bear_train_end, bear_end, best5_params, symbols=FIVE_SYMBOLS,
+    )
+    test_sel5 = _report_summary(rep_t5)
+    rep_d5 = await _run_backtest(
+        DONCHIAN_FQCN, bear_train_end, bear_end, None, symbols=FIVE_SYMBOLS,
+    )
+    test_def5 = _report_summary(rep_d5)
+
+    if test_sel5["ok"]:
+        print(f"  TEST (5-sym-selected, 5 sym): tr={test_sel5['trades']:>3d} "
+              f"ret={_f(test_sel5['return_pct'], 7)}% sh={_f(test_sel5['sharpe'], 6)} "
+              f"dd={_f(test_sel5['dd_pct'], 6)}% comp={_f(test_sel5['composite'], 7)}")
+    else:
+        print("  TEST (5-sym-selected, 5 sym): NO REPORT")
+    if test_def5["ok"]:
+        print(f"  TEST (default, 5 sym)        : tr={test_def5['trades']:>3d} "
+              f"ret={_f(test_def5['return_pct'], 7)}% sh={_f(test_def5['sharpe'], 6)} "
+              f"dd={_f(test_def5['dd_pct'], 6)}% comp={_f(test_def5['composite'], 7)}")
+    else:
+        print("  TEST (default, 5 sym)        : NO REPORT")
+
+    sel5_c = test_sel5["composite"] if test_sel5["ok"] else None
+    def5_c = test_def5["composite"] if test_def5["ok"] else None
+    beats_e2e = sel5_c is not None and def5_c is not None and sel5_c > def5_c
+    margin_e2e = (sel5_c - def5_c) if (sel5_c is not None and def5_c is not None) else None
+    tag_e2e = "BEATS default" if beats_e2e else (
+        "loses to default" if (sel5_c is not None and def5_c is not None) else "inconclusive")
+    print(f"\n  -> END-TO-END 5-symbol: train-selected {tag_e2e} on TEST")
+    print(f"     margin = {_f(margin_e2e, 7)}  (prior 2-sym-selected-on-5-sym-TEST margin was +2.48)")
+    print(f"     train->test decay = {_f((sel5_c - best5_comp) if sel5_c is not None else None, 7)}\n")
+
     # Save results to JSON for independent reading when running detached.
     import json
     results_path = Path(__file__).resolve().parent / "probe_results.json"
