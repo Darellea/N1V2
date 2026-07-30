@@ -182,12 +182,20 @@ async def _run_backtest(
     start: datetime,
     end: datetime,
     params: dict[str, Decimal | str] | None = None,
+    symbols: list[str] | None = None,
 ) -> BacktestReport | None:
     """Run ONE single-strategy backtest over [start, end) with optional override.
 
     Reuses the proven _run_one.py pattern: fresh load_config() (production
     defaults) -> optional _apply_params (deep copy) -> single strategy -> dates
     -> BotFactory.create -> start -> last_report.  No config file is modified.
+
+    Parameters
+    ----------
+    symbols:
+        Override the trading symbol list.  If None, defaults to the 2-symbol
+        diagnostic scope (BTC, ETH).  Pass ``_SYMBOLS_5`` for the full
+        5-symbol production check.
     """
     config = load_config()
     if params is not None:
@@ -197,12 +205,13 @@ async def _run_backtest(
     config.backtest.start_date = start
     config.backtest.end_date = end
 
-    # Scope reduction for diagnostic feasibility: 2 symbols (BTC, ETH) instead
-    # of 5, cutting per-run ML-inference cost ~60%.  These are the 2 most liquid
-    # symbols and still test the param-generalization hypothesis.  Also suppress
-    # DEBUG logging so only warnings/errors reach stderr.
-    config.trading.symbols = ["BTC/USDT", "ETH/USDT"]
-    config.strategy.symbols = ["BTC/USDT", "ETH/USDT"]
+    # Symbol scope: full 5-symbol universe or 2-symbol diagnostic default.
+    _SYMBOLS_2 = ["BTC/USDT", "ETH/USDT"]
+    _SYMBOLS_5 = ["BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT"]
+    chosen = symbols if symbols is not None else _SYMBOLS_2
+    config.trading.symbols = chosen
+    config.strategy.symbols = chosen
+
     config.observability.log_level = "WARNING"
 
     factory = BotFactory()
@@ -401,6 +410,133 @@ async def main() -> None:
         print("  beat the default out-of-sample, or collapse from train to test.  The")
         print("  deeper issue is more likely signal quality than static parameters.")
         print("  -> Redirect toward signal-replacement work rather than a WFO rebuild.")
+
+    # ------------------------------------------------------------------ #
+    # Split sensitivity: Donchian on 50/50 and 85/15 splits
+    # ------------------------------------------------------------------ #
+    DONCHIAN_FQCN: str = "strategy.impls.donchian.DonchianStrategy"
+    ADDITIONAL_SPLITS: list[float] = [0.50, 0.85]
+
+    for wname, wstart, wend in WINDOWS:
+        for frac in ADDITIONAL_SPLITS:
+            train_end, _ = _split_train_test(wstart, wend, frac)
+            train_days = (train_end - wstart).days
+            test_days = (wend - train_end).days
+
+            print(f"\n--- Donchian x {wname} split={frac:.0%} ---")
+            print(f"  TRAIN {wstart.date()}->{train_end.date()} ({train_days}d)  "
+                  f"TEST {train_end.date()}->{wend.date()} ({test_days}d)")
+
+            split_runs: list[tuple[Decimal, dict[str, Any] | None, dict[str, Decimal | str]]] = []
+            for i, params in enumerate(candidates):
+                rep = await _run_backtest(DONCHIAN_FQCN, wstart, train_end, params)
+                s = _report_summary(rep)
+                if s["ok"]:
+                    split_runs.append((s["composite"], s, params))
+                    print(f"    [{i + 1:2d}/{N_CANDIDATES}] {_fmt_params(params)} -> "
+                          f"tr={s['trades']:>3d} ret={_f(s['return_pct'], 7)}% "
+                          f"sh={_f(s['sharpe'], 6)} dd={_f(s['dd_pct'], 6)}% "
+                          f"comp={_f(s['composite'], 7)}")
+                else:
+                    print(f"    [{i + 1:2d}/{N_CANDIDATES}] {_fmt_params(params)} -> NO REPORT")
+                    split_runs.append((Decimal("-Infinity"), None, params))
+
+            if not split_runs:
+                print("  No valid train results for this split.\n")
+                continue
+
+            best_comp, best_sum, best_params = max(split_runs, key=lambda x: x[0])
+            if best_comp == Decimal("-Infinity"):
+                print("  BEST on train: NONE (all failed) - skipping test.\n")
+                continue
+
+            print(f"  BEST on train: {_fmt_params(best_params)} -> comp={_f(best_comp, 7)} "
+                  f"(tr={best_sum['trades']} ret={_f(best_sum['return_pct'], 7)}% "
+                  f"sh={_f(best_sum['sharpe'], 6)} dd={_f(best_sum['dd_pct'], 6)}%)")
+
+            rep_t = await _run_backtest(DONCHIAN_FQCN, train_end, wend, best_params)
+            test_sel = _report_summary(rep_t)
+            rep_d = await _run_backtest(DONCHIAN_FQCN, train_end, wend, None)
+            test_def = _report_summary(rep_d)
+
+            sel_ok = test_sel and test_sel["ok"]
+            def_ok = test_def and test_def["ok"]
+            if sel_ok:
+                print(f"  TEST (train-selected): tr={test_sel['trades']:>3d} "
+                      f"ret={_f(test_sel['return_pct'], 7)}% sh={_f(test_sel['sharpe'], 6)} "
+                      f"dd={_f(test_sel['dd_pct'], 6)}% comp={_f(test_sel['composite'], 7)}")
+            else:
+                print("  TEST (train-selected): NO REPORT")
+            if def_ok:
+                print(f"  TEST (default)       : tr={test_def['trades']:>3d} "
+                      f"ret={_f(test_def['return_pct'], 7)}% sh={_f(test_def['sharpe'], 6)} "
+                      f"dd={_f(test_def['dd_pct'], 6)}% comp={_f(test_def['composite'], 7)}")
+            else:
+                print("  TEST (default)       : NO REPORT")
+
+            sel_c = test_sel["composite"] if sel_ok else None
+            def_c = test_def["composite"] if def_ok else None
+            beats = sel_c is not None and def_c is not None and sel_c > def_c
+            tag = "BEATS default" if beats else (
+                "loses to default" if (sel_c is not None and def_c is not None) else "inconclusive")
+            print(f"  -> Donchian x {wname} split={frac:.0%}: train-selected {tag} on TEST\n")
+
+# === FIVE_SYM_CHECK ===
+
+    # ------------------------------------------------------------------ #
+    # 5-symbol spot-check: Donchian winning params on full universe
+    # ------------------------------------------------------------------ #
+    FIVE_SYMBOLS: list[str] = [
+        "BTC/USDT", "ETH/USDT", "BNB/USDT", "ADA/USDT", "SOL/USDT",
+    ]
+    DONCHIAN_WINNERS: dict[str, dict[str, Decimal | str]] = {
+        "bear_2022h2": {
+            "risk.atr_multiplier": Decimal("2.5"),
+            "risk.max_position_size_pct": Decimal("0.15"),
+            "risk.max_total_exposure_pct": Decimal("0.60"),
+        },
+        "bull_2023h2_2024h1": {
+            "risk.atr_multiplier": Decimal("2.0"),
+            "risk.max_position_size_pct": Decimal("0.05"),
+            "risk.max_total_exposure_pct": Decimal("0.60"),
+        },
+    }
+
+    for wname, wstart, wend in WINDOWS:
+        train_end, _ = _split_train_test(wstart, wend, TRAIN_FRACTION)  # 70/30
+        test_start = train_end
+        print(f"\n--- Donchian x {wname} 5-symbol spot-check ---")
+        print(f"  TEST {test_start.date()}->{wend.date()} (full 5-symbol universe)")
+
+        rep_5w = await _run_backtest(
+            DONCHIAN_FQCN, test_start, wend,
+            DONCHIAN_WINNERS[wname], symbols=FIVE_SYMBOLS,
+        )
+        s5 = _report_summary(rep_5w)
+        if s5["ok"]:
+            print(f"  TEST (selected, 5 sym): tr={s5['trades']:>3d} "
+                  f"ret={_f(s5['return_pct'], 7)}% sh={_f(s5['sharpe'], 6)} "
+                  f"dd={_f(s5['dd_pct'], 6)}% comp={_f(s5['composite'], 7)}")
+        else:
+            print("  TEST (selected, 5 sym): NO REPORT")
+
+        rep_5d = await _run_backtest(
+            DONCHIAN_FQCN, test_start, wend, None, symbols=FIVE_SYMBOLS,
+        )
+        sd5 = _report_summary(rep_5d)
+        if sd5["ok"]:
+            print(f"  TEST (default, 5 sym) : tr={sd5['trades']:>3d} "
+                  f"ret={_f(sd5['return_pct'], 7)}% sh={_f(sd5['sharpe'], 6)} "
+                  f"dd={_f(sd5['dd_pct'], 6)}% comp={_f(sd5['composite'], 7)}")
+        else:
+            print("  TEST (default, 5 sym) : NO REPORT")
+
+        sel_c5 = s5["composite"] if s5["ok"] else None
+        def_c5 = sd5["composite"] if sd5["ok"] else None
+        beats5 = sel_c5 is not None and def_c5 is not None and sel_c5 > def_c5
+        tag5 = "BEATS default" if beats5 else (
+            "loses to default" if (sel_c5 is not None and def_c5 is not None) else "inconclusive")
+        print(f"  -> Donchian x {wname} 5-symbol: selected {tag5} on TEST\n")
 
     # Save results to JSON for independent reading when running detached.
     import json
