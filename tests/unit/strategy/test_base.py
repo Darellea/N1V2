@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.enums import Timeframe
+from infrastructure.enums import SignalType, Timeframe
 from infrastructure.events import EVENT_SIGNAL_GENERATED, Event
 from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
@@ -129,3 +129,36 @@ class TestBaseStrategy:
         evt = event_bus.published[0]
         assert evt.name == EVENT_SIGNAL_GENERATED
         assert evt.payload["strategy_id"] == "test-strategy"
+
+    def test_is_ml_contradicting_inert(self) -> None:
+        """Contradiction-veto is intentionally disabled and never suppresses.
+
+        ``MLPrediction.direction`` is set tautologically from the triggering
+        signal's own type in ``ml/serving/predictor.py`` (the signal filter is a
+        quality classifier, not a directional model), so direction can never
+        genuinely contradict a strategy signal. The gate stays inert pending a
+        real directional model.
+        """
+        result = BaseStrategy._is_ml_contradicting(
+            SignalType.LONG,
+            ml_direction=-1,
+            ml_confidence=Decimal("0.9"),
+            threshold=Decimal("0.40"),
+        )
+        assert result is False
+
+    def test_direction_aware_ml_confidence_long_keeps_pup(self) -> None:
+        """LONG confidence stays the model's P(up)."""
+        result = BaseStrategy._direction_aware_ml_confidence(
+            SignalType.LONG,
+            Decimal("0.8"),
+        )
+        assert result == Decimal("0.8")
+
+    def test_direction_aware_ml_confidence_short_uses_pdown(self) -> None:
+        """SHORT confidence is ``1 - P(up)`` (P(down))."""
+        result = BaseStrategy._direction_aware_ml_confidence(
+            SignalType.SHORT,
+            Decimal("0.8"),
+        )
+        assert result == Decimal("0.2")

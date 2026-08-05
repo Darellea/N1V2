@@ -449,7 +449,7 @@ class TestATRBreakoutSpecific:
 
     # --- 3 ---
     @pytest.mark.asyncio()
-    async def test_ml_contradiction_long_suppressed_by_short_ml(
+    async def test_ml_contradiction_no_longer_suppresses_long(
         self,
         strategy: ATRBreakoutStrategy,
         bullish_bars: tuple[OHLCV, ...],
@@ -461,11 +461,11 @@ class TestATRBreakoutSpecific:
             ml_confidence=0.8,
         )
         signals = await strategy.generate_signals(context)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     # --- 4 ---
     @pytest.mark.asyncio()
-    async def test_ml_contradiction_short_suppressed_by_long_ml(
+    async def test_ml_contradiction_no_longer_suppresses_short(
         self,
         strategy: ATRBreakoutStrategy,
         bearish_bars: tuple[OHLCV, ...],
@@ -477,7 +477,7 @@ class TestATRBreakoutSpecific:
             ml_confidence=0.8,
         )
         signals = await strategy.generate_signals(context)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     # --- 5 ---
     @pytest.mark.asyncio()

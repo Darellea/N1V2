@@ -392,10 +392,10 @@ class TestOBVStrategy:
         assert "obv_ema" in indicators
         assert "obv_spread" in indicators
 
-    # ---- 17. ML contradiction: LONG suppressed by bearish ML ---------------
+    # ---- 17. ML contradiction veto is inert: LONG not suppressed -----------
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_long_suppressed_by_short_ml(self) -> None:
+    async def test_ml_contradiction_no_longer_suppresses_long(self) -> None:
         strat = _make_strategy()
         bars = _bullish_bars()
         ml_pred = MLPrediction(
@@ -407,12 +407,12 @@ class TestOBVStrategy:
         )
         ctx = _make_context(bars, ml_pred)
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
-    # ---- 18. ML contradiction: SHORT suppressed by bullish ML --------------
+    # ---- 18. ML contradiction veto is inert: SHORT not suppressed ----------
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_short_suppressed_by_long_ml(self) -> None:
+    async def test_ml_contradiction_no_longer_suppresses_short(self) -> None:
         strat = _make_strategy()
         bars = _bearish_bars()
         ml_pred = MLPrediction(
@@ -424,7 +424,7 @@ class TestOBVStrategy:
         )
         ctx = _make_context(bars, ml_pred)
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     # ---- 19. Volatile regime rejected --------------------------------------
 

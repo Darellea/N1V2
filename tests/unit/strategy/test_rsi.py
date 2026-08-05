@@ -489,13 +489,12 @@ class TestRSIStrategy:
         assert "oversold" in indicators
         assert "overbought" in indicators
 
-    # -- ML contradiction ----------------------------------------------------
+    # -- ML contradiction veto is inert (no real directional model) ----------
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_long_suppressed_by_short_ml(self) -> None:
-        """Strategy-specific: LONG suppressed when ML says SHORT with high confidence."""
+    async def test_ml_contradiction_no_longer_suppresses_long(self) -> None:
+        """LONG signal no longer suppressed by bearish ML (veto intentionally inert)."""
         bars = _bullish_bars(40)
-        # Technical says LONG, but ML says SHORT with confidence > 0.7
         ml = MLPrediction(direction=-1, confidence=0.8, regime="ranging",
                           model_version="v1.0", feature_hash="abc123")
         ctx = _make_context(bars, ml_pred=ml)
@@ -503,13 +502,12 @@ class TestRSIStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_short_suppressed_by_long_ml(self) -> None:
-        """Strategy-specific: SHORT suppressed when ML says LONG with high confidence."""
+    async def test_ml_contradiction_no_longer_suppresses_short(self) -> None:
+        """SHORT signal no longer suppressed by bullish ML (veto intentionally inert)."""
         bars = _bearish_bars(40)
-        # Technical says SHORT, but ML says LONG with confidence > 0.7
         ml = MLPrediction(direction=1, confidence=0.8, regime="ranging",
                           model_version="v1.0", feature_hash="abc123")
         ctx = _make_context(bars, ml_pred=ml)
@@ -517,7 +515,7 @@ class TestRSIStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     # -- Config specific -----------------------------------------------------
 

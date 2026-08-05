@@ -136,12 +136,34 @@ class BaseStrategy(ABC):
         ml_confidence: Decimal,
         threshold: Decimal,
     ) -> bool:
-        """Return True if ML prediction contradicts signal_type above threshold."""
-        if signal_type == SignalType.LONG and ml_direction == -1 and ml_confidence > threshold:
-            return True
-        if signal_type == SignalType.SHORT and ml_direction == 1 and ml_confidence > threshold:
-            return True
+        """Return True if ML prediction contradicts signal_type above threshold.
+
+        Intentionally inert. ``MLPrediction.direction`` is not a real prediction:
+        the signal filter is a quality classifier (it scores P(up) only), and
+        ``ml/serving/predictor.py`` derives direction from the *triggering* signal's
+        type rather than from a model. In the engine that triggering signal is a
+        NEUTRAL dummy (``core/bot_engine.py``), which pins direction to -1 and makes
+        the LONG branch below fire whenever the model scores P(up) > threshold —
+        a fake veto on noise, not model intent. Disabled pending a real directional
+        model; when one exists, derive direction from the model and re-enable.
+        """
         return False
+
+    @staticmethod
+    def _direction_aware_ml_confidence(
+        signal_type: SignalType,
+        ml_confidence: Decimal,
+    ) -> Decimal:
+        """Map the model's P(up) to the direction-appropriate confidence.
+
+        The signal filter scores P(up) only (see ``ml/models/signal_filter.py``).
+        For a SHORT signal the directional confidence is ``1 - P(up)`` (P(down));
+        for LONG it is unchanged. Defined once here so every strategy impl shares
+        the same mapping instead of re-deriving it in 8 places.
+        """
+        if signal_type == SignalType.SHORT:
+            return Decimal("1") - ml_confidence
+        return ml_confidence
 
     async def _mark_validated(self) -> None:
         """Called internally (or by the framework) after validation succeeds."""

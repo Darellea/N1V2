@@ -110,7 +110,10 @@ class EMACrossStrategy(BaseStrategy):
 
             # -- ML prediction helpers ---------------------------------------
             ml_pred_dict = context.ml_prediction.to_dict()
-            ml_confidence = Decimal(str(context.ml_prediction.confidence))
+            ml_confidence = self._direction_aware_ml_confidence(
+                signal_type,
+                Decimal(str(context.ml_prediction.confidence)),
+            )
             ml_direction = context.ml_prediction.direction
 
             # -- ML direction contradiction ----------------------------------

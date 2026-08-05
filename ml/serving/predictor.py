@@ -112,7 +112,14 @@ class MLPredictor:
                 retryable=False,
             ) from exc
 
-        # 5. Direction always matches signal type — the signal filter is a quality classifier, not directional
+        # 5. Direction is NOT a model prediction. The signal filter is a quality
+        #    classifier (it scores P(up) only), so direction is derived from the
+        #    *triggering* signal's type, not from any model. In the engine the
+        #    triggering signal is a NEUTRAL dummy (core/bot_engine.py), which pins
+        #    direction to -1 — this would make the LONG branch of the contradiction
+        #    veto fire spuriously on model confidence alone. That veto
+        #    (BaseStrategy._is_ml_contradicting) is intentionally disabled pending
+        #    a real directional model — see that method.
         direction = 1 if signal.signal_type == SignalType.LONG else -1
 
         prediction = MLPrediction(

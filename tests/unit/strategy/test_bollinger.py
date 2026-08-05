@@ -484,8 +484,8 @@ class TestBollingerStrategy:
         assert "band_width" in ind
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_long_suppressed_by_short_ml(self) -> None:
-        """LONG signal suppressed when ML direction is -1 with high confidence."""
+    async def test_ml_contradiction_no_longer_suppresses_long(self) -> None:
+        """LONG signal not suppressed by bearish ML (veto intentionally inert)."""
         bars = _bullish_bars()
         ml = MLPrediction(
             direction=-1, confidence=0.8, regime="ranging",
@@ -496,11 +496,11 @@ class TestBollingerStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_short_suppressed_by_long_ml(self) -> None:
-        """SHORT signal suppressed when ML direction is 1 with high confidence."""
+    async def test_ml_contradiction_no_longer_suppresses_short(self) -> None:
+        """SHORT signal not suppressed by bullish ML (veto intentionally inert)."""
         bars = _bearish_bars()
         ml = MLPrediction(
             direction=1, confidence=0.8, regime="ranging",
@@ -511,7 +511,7 @@ class TestBollingerStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     @pytest.mark.asyncio
     async def test_wide_bands_returns_hold(self) -> None:

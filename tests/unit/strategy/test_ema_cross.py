@@ -465,13 +465,12 @@ class TestEMACrossStrategy:
         assert "ema_slow" in indicators
         assert "spread_pct" in indicators
 
-    # -- ML contradiction ----------------------------------------------------
+    # -- ML contradiction veto is inert (no real directional model) ----------
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_long_suppressed_by_short_ml(self) -> None:
-        """Strategy-specific: LONG suppressed when ML says SHORT with high confidence."""
+    async def test_ml_contradiction_no_longer_suppresses_long(self) -> None:
+        """LONG signal no longer suppressed by bearish ML (veto intentionally inert)."""
         bars = _bullish_bars(30)
-        # Technical says LONG, but ML says SHORT with confidence > 0.7
         ml = MLPrediction(direction=-1, confidence=0.8, regime="trending_up",
                           model_version="v1.0", feature_hash="abc123")
         ctx = _make_context(bars, ml_pred=ml)
@@ -479,13 +478,12 @@ class TestEMACrossStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     @pytest.mark.asyncio
-    async def test_ml_contradiction_short_suppressed_by_long_ml(self) -> None:
-        """Strategy-specific: SHORT suppressed when ML says LONG with high confidence."""
+    async def test_ml_contradiction_no_longer_suppresses_short(self) -> None:
+        """SHORT signal no longer suppressed by bullish ML (veto intentionally inert)."""
         bars = _bearish_bars(30)
-        # Technical says SHORT, but ML says LONG with confidence > 0.7
         ml = MLPrediction(direction=1, confidence=0.8, regime="trending_up",
                           model_version="v1.0", feature_hash="abc123")
         ctx = _make_context(bars, ml_pred=ml)
@@ -493,7 +491,7 @@ class TestEMACrossStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     # -- Signal strength boundaries ------------------------------------------
 
@@ -517,11 +515,15 @@ class TestEMACrossStrategy:
         if signals:
             assert isinstance(signals[0].strength, SignalStrength)
 
-    # -- Zero price bar warning ----------------------------------------------
+    # -- Zero price bar / contradictory ML -------------------------------------
 
     @pytest.mark.asyncio
-    async def test_zero_close_price_returns_empty(self) -> None:
-        """Strategy-specific: zero close price returns [] (division guard)."""
+    async def test_sharp_drop_signal_not_suppressed_by_bullish_ml(self) -> None:
+        """A sharp-downtrend SHORT signal is not suppressed by contradictory ML.
+
+        The contradiction-veto is intentionally inert (no real directional model),
+        so the SHORT signal survives even though ML says LONG at 0.75.
+        """
         n = 30
         closes = [Decimal("100")] * (n - 1) + [Decimal("11")]  # last bar ~ 0 (must keep low=close-10 > 0)
         bars = _build_bars(closes)
@@ -532,7 +534,7 @@ class TestEMACrossStrategy:
         await strat.validate_config()
 
         signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
+        assert len(signals) == 1
 
     # -- generate_signals never raises ---------------------------------------
 
