@@ -410,14 +410,15 @@ class DatasetBuilder:
     ) -> tuple[np.ndarray, int]:
         """Derive signal quality labels from forward return analysis.
 
-        Two conditions are required for a positive label (logical AND):
+        Three conditions are required for a positive label (logical AND):
 
             1. Strong forward return: ``(close[i+5] - close[i]) / close[i] > 0.008``
             2. Directional consistency: intermediate bars must not reverse > 50% of the move
                (``close[i+2] > close[i]) == (close[i+5] > close[i]``) AND
                (``close[i+3] > close[i]) == (close[i+5] > close[i]``)
-
-        Volume confirmation (condition 3) has been removed — see C-1.1.
+            3. Volume confirmation: ``volume[i]`` exceeds the 20-bar trailing
+               average volume (only when a volume series is supplied; skipped
+               otherwise).
 
         The last 5 rows are dropped (no forward return available).
 
