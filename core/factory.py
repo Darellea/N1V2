@@ -21,6 +21,7 @@ from execution.exchange.rate_limiter import RateLimiter
 from execution.executors.backtest import BacktestExecutor, DefaultFillSimulator
 from execution.executors.live import LiveExecutor
 from execution.executors.paper import PaperExecutor
+from execution.idempotency import IdempotencyRegistry
 
 from ml.features.engineer import FeatureEngineer
 from ml.models.regime import RegimeClassifier
@@ -108,13 +109,15 @@ class BotFactory:
         # 4. Exchange client
         # BinanceClient for PAPER (testnet), BybitClient for LIVE.
         # config points to Binance testnet (https://testnet.binance.vision).
+        idempotency = IdempotencyRegistry(config.execution.idempotency_ttl_seconds)
+        self._container.register("idempotency", lambda: idempotency)
         exchange_client: BaseExchangeClient | None = None
         if mode == TradingMode.LIVE:
-            exchange_client = BybitClient(config, rate_limiter)
+            exchange_client = BybitClient(config, rate_limiter, idempotency)
             self._container.register("exchange_client", lambda: exchange_client)  # type: ignore[arg-type]
             logger.info("wired", component="BybitClient", mode=mode.value)
         elif mode == TradingMode.PAPER:
-            exchange_client = BinanceClient(config, rate_limiter)
+            exchange_client = BinanceClient(config, rate_limiter, idempotency)
             self._container.register("exchange_client", lambda: exchange_client)  # type: ignore[arg-type]
             logger.info("wired", component="BinanceClient", mode=mode.value)
 

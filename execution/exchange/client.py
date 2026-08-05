@@ -24,6 +24,7 @@ from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, StopLevels
 
 from execution.exchange.rate_limiter import RateLimiter
+from execution.idempotency import IdempotencyRegistry
 
 logger = structlog.get_logger(__name__)
 
@@ -35,9 +36,15 @@ class BaseExchangeClient(ABC):
     to avoid blocking the event loop.
     """
 
-    def __init__(self, config: N1V2Config, rate_limiter: RateLimiter) -> None:
+    def __init__(
+        self,
+        config: N1V2Config,
+        rate_limiter: RateLimiter,
+        idempotency: IdempotencyRegistry | None = None,
+    ) -> None:
         self._config = config
         self._rate_limiter = rate_limiter
+        self._idempotency = idempotency
 
     @abstractmethod
     async def submit_order(
@@ -175,8 +182,13 @@ async def _poll_orders(
 class BybitClient(BaseExchangeClient, _CcxtClientMixin):
     """Bybit exchange client backed by ``ccxt.bybit``."""
 
-    def __init__(self, config: N1V2Config, rate_limiter: RateLimiter) -> None:
-        super().__init__(config, rate_limiter)
+    def __init__(
+        self,
+        config: N1V2Config,
+        rate_limiter: RateLimiter,
+        idempotency: IdempotencyRegistry | None = None,
+    ) -> None:
+        super().__init__(config, rate_limiter, idempotency)
         self._exchange: ccxt.Exchange = self._init_exchange("bybit")
         self._poll_task: asyncio.Task[None] | None = None
         self._tracked_orders: dict[str, ExecutionReport] = {}
@@ -188,6 +200,9 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
         size: Decimal,
         stops: StopLevels,
     ) -> ExecutionReport:
+        key = signal.idempotency_key
+        if self._idempotency is not None:
+            await self._idempotency.acquire(key)
         await self._rate_limiter.acquire_order()
 
         symbol = signal.symbol
@@ -195,7 +210,9 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
         order_type = "market"
 
         # Inject stop-loss and take-profit params when valid — LIVE broker-side OCO
-        params: dict[str, float] = {}
+        params: dict[str, str | float] = {
+            "clientOrderId": key,
+        }
         if stops.stop_loss > Decimal("0") and stops.take_profit > Decimal("0"):
             params["stopLoss"] = float(stops.stop_loss)
             params["takeProfit"] = float(stops.take_profit)
@@ -206,15 +223,24 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
                 take_profit=str(stops.take_profit),
             )
 
-        ccxt_order = await self._call(
-            "create_order",
-            symbol,
-            order_type,
-            side,
-            # ccxt requires float at API boundary — Decimal maintained internally
-            float(size),
-            params if params else None,
-        )
+        try:
+            ccxt_order = await self._call(
+                "create_order",
+                symbol,
+                order_type,
+                side,
+                # ccxt requires float at API boundary — Decimal maintained internally
+                float(size),
+                params,
+            )
+        except ExecutionError:
+            # Unconfirmed submission (network timeout / rate limit / rejected
+            # params).  Release the key so a retry of the same logical order can
+            # proceed.  Exchange-side idempotency via clientOrderId prevents a
+            # duplicate position even if the exchange already accepted it.
+            if self._idempotency is not None:
+                await self._idempotency.release(key)
+            raise
 
         order_id: str = str(ccxt_order.get("id", ""))
         filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
@@ -330,8 +356,13 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
 class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
     """Binance exchange client backed by ``ccxt.binance``."""
 
-    def __init__(self, config: N1V2Config, rate_limiter: RateLimiter) -> None:
-        super().__init__(config, rate_limiter)
+    def __init__(
+        self,
+        config: N1V2Config,
+        rate_limiter: RateLimiter,
+        idempotency: IdempotencyRegistry | None = None,
+    ) -> None:
+        super().__init__(config, rate_limiter, idempotency)
         self._exchange: ccxt.Exchange = self._init_exchange("binance")
         self._poll_task: asyncio.Task[None] | None = None
         self._tracked_orders: dict[str, ExecutionReport] = {}
@@ -343,6 +374,9 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
         size: Decimal,
         stops: StopLevels,
     ) -> ExecutionReport:
+        key = signal.idempotency_key
+        if self._idempotency is not None:
+            await self._idempotency.acquire(key)
         await self._rate_limiter.acquire_order()
 
         symbol = signal.symbol
@@ -350,7 +384,9 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
         order_type = "market"
 
         # Inject stop-loss and take-profit params when valid — LIVE broker-side OCO
-        params: dict[str, float] = {}
+        params: dict[str, str | float] = {
+            "newClientOrderId": key,
+        }
         if stops.stop_loss > Decimal("0") and stops.take_profit > Decimal("0"):
             params["stopLossPrice"] = float(stops.stop_loss)
             params["takeProfitPrice"] = float(stops.take_profit)
@@ -361,15 +397,24 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
                 take_profit=str(stops.take_profit),
             )
 
-        ccxt_order = await self._call(
-            "create_order",
-            symbol,
-            order_type,
-            side,
-            # ccxt requires float at API boundary — Decimal maintained internally
-            float(size),
-            params if params else None,
-        )
+        try:
+            ccxt_order = await self._call(
+                "create_order",
+                symbol,
+                order_type,
+                side,
+                # ccxt requires float at API boundary — Decimal maintained internally
+                float(size),
+                params,
+            )
+        except ExecutionError:
+            # Unconfirmed submission (network timeout / rate limit / rejected
+            # params).  Release the key so a retry of the same logical order can
+            # proceed.  Exchange-side idempotency via newClientOrderId prevents a
+            # duplicate position even if the exchange already accepted it.
+            if self._idempotency is not None:
+                await self._idempotency.release(key)
+            raise
 
         order_id: str = str(ccxt_order.get("id", ""))
         filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))

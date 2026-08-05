@@ -171,6 +171,18 @@ class OrderError(ExecutionError):
     retryable: bool = True
 
 
+class DuplicateOrderError(OrderError):
+    """An idempotency-key collision rejected a duplicate order submission.
+
+    Raised by ``IdempotencyRegistry.acquire`` when a ``submit_order`` call
+    carries an idempotency key that is already registered and unexpired.
+    Deliberately non-retryable — a duplicate must never be re-submitted.
+    """
+
+    error_code: ErrorCode = ErrorCode.EXECUTION_IDEMPOTENCY_ERROR
+    retryable: bool = False
+
+
 class FillError(ExecutionError):
     """Order fill reconciliation or unexpected fill state."""
 

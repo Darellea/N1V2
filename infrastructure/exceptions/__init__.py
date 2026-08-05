@@ -11,6 +11,7 @@ from infrastructure.exceptions.concrete import (
     DataFetchError,
     DataParseError,
     DataStaleError,
+    DuplicateOrderError,
     EventError,
     ExecutionError,
     FillError,
@@ -62,6 +63,7 @@ __all__ = [
     "RiskCalculationError",
     # execution
     "OrderError",
+    "DuplicateOrderError",
     "FillError",
     "RateLimitError",
     # infrastructure

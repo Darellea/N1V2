@@ -141,6 +141,7 @@ DEFAULT_EXECUTION_MAKER_FEE_PCT: Decimal = Decimal("0.0002")
 DEFAULT_EXECUTION_PAPER_INITIAL_BALANCE: Decimal = Decimal("500000.00")
 DEFAULT_EXECUTION_PAPER_SLIPPAGE_PCT: Decimal = Decimal("0.0005")
 DEFAULT_EXECUTION_FILL_TIMEOUT_SECONDS: int = 30
+DEFAULT_EXECUTION_IDEMPOTENCY_TTL_SECONDS: int = 300
 
 # ---------------------------------------------------------------------------
 # Signal Replacement

@@ -8,11 +8,12 @@ import pytest
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, TradingMode
-from infrastructure.exceptions import ExecutionError
+from infrastructure.exceptions import DuplicateOrderError, ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, StopLevels
 from execution.exchange.client import BybitClient, BinanceClient
 from execution.exchange.rate_limiter import RateLimiter
+from execution.idempotency import IdempotencyRegistry
 from tests.factories import TradingSignalFactory
 
 
@@ -79,6 +80,37 @@ class TestBybitClient:
         assert client._poll_task is not None
         client._poll_task.cancel()
 
+    async def test_duplicate_idempotency_key_rejected(self) -> None:
+        registry = IdempotencyRegistry(ttl_seconds=300)
+        guarded = BybitClient(N1V2Config(), RateLimiter(N1V2Config()), registry)
+        signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(guarded, "_call", new=AsyncMock(return_value=_mock_ccxt_order())):
+            await guarded.submit_order(signal, Decimal("1.0"), stops)
+            with pytest.raises(DuplicateOrderError):
+                await guarded.submit_order(signal, Decimal("1.0"), stops)
+        assert await registry.active_count() == 1
+
+    async def test_retryable_error_releases_key_for_retry(self) -> None:
+        registry = IdempotencyRegistry(ttl_seconds=300)
+        guarded = BybitClient(N1V2Config(), RateLimiter(N1V2Config()), registry)
+        signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(
+            guarded,
+            "_call",
+            new=AsyncMock(side_effect=ExecutionError("net", retryable=True)),
+        ):
+            with pytest.raises(ExecutionError):
+                await guarded.submit_order(signal, Decimal("1.0"), stops)
+        assert await registry.contains(signal.idempotency_key) is False
+        # A retry of the same logical order now succeeds — exactly one accepted.
+        with patch.object(guarded, "_call", new=AsyncMock(return_value=_mock_ccxt_order())) as mock_call:
+            await guarded.submit_order(signal, Decimal("1.0"), stops)
+        assert mock_call.await_count == 1
+        assert await registry.contains(signal.idempotency_key) is True
+        assert await registry.active_count() == 1
+
 
 class TestBinanceClient:
     @pytest.fixture
@@ -124,3 +156,33 @@ class TestBinanceClient:
         await client.subscribe_order_updates(callback)
         assert client._poll_task is not None
         client._poll_task.cancel()
+
+    async def test_duplicate_idempotency_key_rejected(self) -> None:
+        registry = IdempotencyRegistry(ttl_seconds=300)
+        guarded = BinanceClient(N1V2Config(), RateLimiter(N1V2Config()), registry)
+        signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(guarded, "_call", new=AsyncMock(return_value=_mock_ccxt_order())):
+            await guarded.submit_order(signal, Decimal("1.0"), stops)
+            with pytest.raises(DuplicateOrderError):
+                await guarded.submit_order(signal, Decimal("1.0"), stops)
+        assert await registry.active_count() == 1
+
+    async def test_retryable_error_releases_key_for_retry(self) -> None:
+        registry = IdempotencyRegistry(ttl_seconds=300)
+        guarded = BinanceClient(N1V2Config(), RateLimiter(N1V2Config()), registry)
+        signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(
+            guarded,
+            "_call",
+            new=AsyncMock(side_effect=ExecutionError("net", retryable=True)),
+        ):
+            with pytest.raises(ExecutionError):
+                await guarded.submit_order(signal, Decimal("1.0"), stops)
+        assert await registry.contains(signal.idempotency_key) is False
+        with patch.object(guarded, "_call", new=AsyncMock(return_value=_mock_ccxt_order())) as mock_call:
+            await guarded.submit_order(signal, Decimal("1.0"), stops)
+        assert mock_call.await_count == 1
+        assert await registry.contains(signal.idempotency_key) is True
+        assert await registry.active_count() == 1

@@ -26,6 +26,13 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     "N1V2_TRADING_TIMEFRAME": ("trading", "timeframe"),
     "N1V2_TRADING_MAX_OPEN_POSITIONS": ("trading", "max_open_positions"),
     # ------------------------------------------------------------------
+    # Execution
+    # ------------------------------------------------------------------
+    "N1V2_EXECUTION_IDEMPOTENCY_TTL_SECONDS": (
+        "execution",
+        "idempotency_ttl_seconds",
+    ),
+    # ------------------------------------------------------------------
     # Risk
     # ------------------------------------------------------------------
     "N1V2_RISK_MAX_DRAWDOWN_PCT": ("risk", "max_drawdown_pct"),
