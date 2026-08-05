@@ -35,19 +35,23 @@ class TestCrossAsset:
         out = compute_cross_asset_features(_make_symbols())
         sym = "ETH/USDT"
         assert list(out[sym].columns) == CROSS_ASSET_FEATURE_NAMES
-        assert len(CROSS_ASSET_FEATURE_NAMES) in (5, 6, 7, 8)  # modest feature count
+        assert len(CROSS_ASSET_FEATURE_NAMES) == 4  # 2 near-zero features dropped
 
     def test_bounded_btc_momentum_finite(self) -> None:
         out = compute_cross_asset_features(_make_symbols())
         mom = out["ETH/USDT"]["cross_btc_momentum_20"].dropna()
         assert np.all(np.isfinite(mom))
 
-    def test_btc_rows_are_neutral_reference(self) -> None:
+    def test_btc_rows_no_longer_identity(self) -> None:
+        """Rework: BTC now compares against the leave-one-out alt basket, so its
+        cross-asset features are genuinely time-varying, not identity placeholders."""
         out = compute_cross_asset_features(_make_symbols())
         btc = out[BTC_SYMBOL].dropna()
-        assert np.allclose(btc["cross_corr_20"], 0.0, atol=1e-9)
-        assert np.allclose(btc["cross_return_spread_4"], 0.0, atol=1e-9)
-        assert np.allclose(btc["cross_vol_ratio_20"], 1.0, atol=1e-9)
+        assert len(btc) > 100
+        for col in CROSS_ASSET_FEATURE_NAMES:
+            assert btc[col].nunique() > 1, f"{col} is degenerate for BTC"
+        assert not np.allclose(btc["cross_corr_20"], 0.0, atol=1e-6)
+        assert not np.allclose(btc["cross_vol_ratio_20"], 1.0, atol=1e-6)
 
     def test_vol_ratio_positive_when_defined(self) -> None:
         out = compute_cross_asset_features(_make_symbols())
