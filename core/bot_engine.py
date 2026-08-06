@@ -55,7 +55,7 @@ from infrastructure.exceptions import (
 )
 from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, ExecutionReport, OHLCV
+from infrastructure.types import AccountSnapshot, ExecutionReport, OHLCV, StopLevels
 
 from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
@@ -104,6 +104,13 @@ _POLL_FAILURE_THRESHOLD: int = 3
 # Paper trading state persistence
 _PAPER_STATE_DIR = Path(__file__).parent.parent / "state"
 _PAPER_STATE_FILE = _PAPER_STATE_DIR / "paper_state.json"
+
+# Order submission retry — bounded backoff applied only to retryable
+# ``ExecutionError``s (C-04).  Every attempt reuses the same idempotency
+# key, so the client's ``IdempotencyRegistry`` rejects a retry that already
+# reached the exchange (``DuplicateOrderError``, non-retryable) instead of
+# double-filling.
+_ORDER_SUBMIT_RETRY_DELAYS_SECONDS: tuple[float, ...] = (1.0, 2.0, 4.0)
 
 # ---------------------------------------------------------------------------
 # Domain event names for the trading loop
@@ -1210,6 +1217,42 @@ class BotEngine:
         finally:
             clear_contextvars()
 
+    async def _submit_order_with_retry(
+        self,
+        signal: TradingSignal,
+        size: Decimal,
+        stops: StopLevels,
+    ) -> ExecutionReport:
+        """Submit an order with bounded retries on transient failures (C-04).
+
+        Only ``ExecutionError``s flagged ``retryable=True`` are retried with
+        backoff.  All attempts carry the same idempotency key, so a retry
+        after a network timeout that actually reached the exchange is
+        rejected by the registry (``DuplicateOrderError`` is non-retryable)
+        rather than double-filled.  Exhausting retries re-raises the last
+        error for the caller's generic handler.
+        """
+        delays: list[float] = [0.0, *_ORDER_SUBMIT_RETRY_DELAYS_SECONDS]
+        last_exc: ExecutionError | None = None
+        for attempt, delay in enumerate(delays):
+            if delay > 0.0:
+                logger.warning(
+                    "order_submit_retry",
+                    signal_id=signal.idempotency_key,
+                    attempt=attempt,
+                    delay_seconds=delay,
+                )
+                await asyncio.sleep(delay)
+            try:
+                return await self._executor.submit_order(signal, size, stops)
+            except ExecutionError as exc:
+                if not exc.retryable:
+                    raise
+                last_exc = exc
+                continue
+        assert last_exc is not None
+        raise last_exc
+
     async def _process_signal(
         self,
         signal: TradingSignal,
@@ -1330,8 +1373,8 @@ class BotEngine:
                     )
                     return
 
-            # 3b. Submit order
-            report = await self._executor.submit_order(signal, size, stops)
+            # 3b. Submit order (C-04) — bounded retry on retryable failures
+            report = await self._submit_order_with_retry(signal, size, stops)
 
             # 4. Track position in portfolio (skip pending orders — filled via process_pending)
             if report.status != "PENDING":

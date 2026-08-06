@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,7 +12,7 @@ from core.bot_engine import BotEngine, EVENT_BOT_SHUTDOWN, EVENT_BOT_SHUTDOWN_RE
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, SignalStrength, Timeframe, TradingMode
 from infrastructure.events import Event, EVENT_ORDER_FILLED
-from infrastructure.exceptions import ExecutionError
+from infrastructure.exceptions import DuplicateOrderError, ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import OHLCV, MLPrediction, ExecutionReport, StopLevels
 from tests.conftest import FakeEventBus
@@ -538,3 +539,103 @@ class TestLateFillReconciliation(TestBotEngine):
         ))
 
         tracker.open_position.assert_not_awaited()
+
+
+class _RetryExecutor:
+    """Stub executor replaying a scripted list of submit outcomes (C-04)."""
+
+    def __init__(self, effects: list[object]) -> None:
+        self._effects = list(effects)
+        self.call_count = 0
+
+    async def submit_order(
+        self,
+        signal: TradingSignal,
+        size: Decimal,
+        stops: StopLevels,
+    ) -> ExecutionReport:
+        self.call_count += 1
+        effect = self._effects.pop(0)
+        if isinstance(effect, Exception):
+            raise effect
+        return effect  # type: ignore[return-value]
+
+
+class TestSubmitOrderRetry(TestBotEngine):
+    @pytest.fixture()
+    def fast_sleep(self) -> Iterator[None]:
+        with patch("asyncio.sleep", new=AsyncMock()):
+            yield
+
+    def _signal_and_stops(self) -> tuple[TradingSignal, Decimal, StopLevels]:
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        return signal, Decimal("1.0"), stops
+
+    async def test_retries_retryable_errors(
+        self, config: N1V2Config, event_bus: FakeEventBus, fast_sleep: None
+    ) -> None:
+        signal, size, stops = self._signal_and_stops()
+        report = ExecutionReport(
+            order_id="test-1",
+            signal_idempotency_key=signal.idempotency_key,
+            symbol=signal.symbol,
+            side="BUY",
+            filled_quantity=Decimal("1.0"),
+            filled_price=Decimal("50100"),
+            fee=Decimal("10"),
+            timestamp=datetime.now(timezone.utc),
+            mode=TradingMode.LIVE,
+        )
+        executor = _RetryExecutor([
+            ExecutionError("timeout", retryable=True),
+            ExecutionError("rate limit", retryable=True),
+            report,
+        ])
+        engine = self._make_engine(config, event_bus, executor=executor)
+
+        result = await engine._submit_order_with_retry(signal, size, stops)
+
+        assert result is report
+        assert executor.call_count == 3
+
+    async def test_non_retryable_error_skips_retries(
+        self, config: N1V2Config, event_bus: FakeEventBus
+    ) -> None:
+        signal, size, stops = self._signal_and_stops()
+        executor = _RetryExecutor([ExecutionError("rejected", retryable=False)])
+        engine = self._make_engine(config, event_bus, executor=executor)
+
+        with pytest.raises(ExecutionError):
+            await engine._submit_order_with_retry(signal, size, stops)
+
+        assert executor.call_count == 1
+
+    async def test_duplicate_rejected_stops_retry_chain(
+        self, config: N1V2Config, event_bus: FakeEventBus, fast_sleep: None
+    ) -> None:
+        signal, size, stops = self._signal_and_stops()
+        executor = _RetryExecutor([
+            ExecutionError("timeout", retryable=True),
+            DuplicateOrderError("already accepted"),
+        ])
+        engine = self._make_engine(config, event_bus, executor=executor)
+
+        with pytest.raises(DuplicateOrderError):
+            await engine._submit_order_with_retry(signal, size, stops)
+
+        # One retry happened; the duplicate was rejected and NOT retried —
+        # exactly one order was accepted via the idempotency registry.
+        assert executor.call_count == 2
+
+    async def test_exhausts_all_retries(
+        self, config: N1V2Config, event_bus: FakeEventBus, fast_sleep: None
+    ) -> None:
+        signal, size, stops = self._signal_and_stops()
+        executor = _RetryExecutor([ExecutionError("timeout", retryable=True)] * 4)
+        engine = self._make_engine(config, event_bus, executor=executor)
+
+        with pytest.raises(ExecutionError):
+            await engine._submit_order_with_retry(signal, size, stops)
+
+        assert executor.call_count == 4
