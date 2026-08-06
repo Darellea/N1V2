@@ -63,3 +63,19 @@ class RegimeLabel(StrEnum):
     RANGING = "ranging"             # Sideways, mean-reverting price action
     VOLATILE = "volatile"           # High variance, directional or chop
     UNKNOWN = "unknown"             # Cold-start fallback; reduce size but do not suppress
+
+
+class OrderStatus(StrEnum):
+    """Lifecycle state of a tracked order (authoritative order manager).
+
+    Normal flow: CREATED -> SUBMITTED -> PARTIALLY_FILLED -> FILLED -> CLOSED.
+    ``CANCELLED`` and ``REJECTED`` are terminal states that bypass the fill path.
+    """
+
+    CREATED = "created"                # Record registered but not yet on the exchange
+    SUBMITTED = "submitted"            # Accepted by the exchange, still working
+    PARTIALLY_FILLED = "partially_filled"  # Partially filled, still open
+    FILLED = "filled"                  # Fully filled
+    CLOSED = "closed"                  # Position closed (terminal)
+    CANCELLED = "cancelled"            # Canceled before full fill (terminal)
+    REJECTED = "rejected"              # Rejected by the exchange (terminal)

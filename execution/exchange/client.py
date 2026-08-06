@@ -1,11 +1,11 @@
-from __future__ import annotations
-
 """Exchange client hierarchy for order submission, polling, and OHLCV fetching.
 
 ``BaseExchangeClient`` is the abstract contract.  ``BybitClient`` and
 ``BinanceClient`` are concrete ``ccxt``-based implementations that wrap all
 blocking calls in ``asyncio.to_thread()``.
 """
+
+from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
@@ -25,6 +25,7 @@ from infrastructure.types import ExecutionReport, StopLevels
 
 from execution.exchange.rate_limiter import RateLimiter
 from execution.idempotency import IdempotencyRegistry
+from execution.order_manager import OrderManager
 
 logger = structlog.get_logger(__name__)
 
@@ -45,6 +46,12 @@ class BaseExchangeClient(ABC):
         self._config = config
         self._rate_limiter = rate_limiter
         self._idempotency = idempotency
+        self._order_manager = OrderManager()
+
+    @property
+    def order_manager(self) -> OrderManager:
+        """Authoritative lifecycle registry for all orders managed by this client."""
+        return self._order_manager
 
     @abstractmethod
     async def submit_order(
@@ -154,23 +161,26 @@ class _CcxtClientMixin:
 
 
 async def _poll_orders(
-    tracked: dict[str, ExecutionReport],
+    manager: OrderManager,
     fetch_fn: Callable[[str, str], Awaitable[ExecutionReport]],
     callback: Callable[[ExecutionReport], Awaitable[None]],
-    last_status: dict[str, str],
     interval: float,
 ) -> None:
-    """Poll all tracked orders and invoke *callback* only on status change."""
+    """Poll all open orders and invoke *callback* only on lifecycle change.
+
+    The order manager is the authoritative source of "what's open" — the dict
+    that each client used to keep in parallel is replaced by ``manager``.
+    """
     while True:
-        for oid in list(tracked.keys()):
+        open_orders = await manager.open_orders()
+        for record in open_orders:
             try:
-                report = await fetch_fn(oid, tracked[oid].symbol)
-                prev = last_status.get(oid)
-                if report.status != prev:
-                    last_status[oid] = report.status
+                report = await fetch_fn(record.order_id, record.symbol)
+                updated = await manager.transition(record.order_id, report.status)
+                if updated is not None:
                     await callback(report)
             except Exception:
-                logger.warning("poll_fetch_failed", order_id=oid)
+                logger.warning("poll_fetch_failed", order_id=record.order_id)
         await asyncio.sleep(interval)
 
 
@@ -191,8 +201,6 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
         super().__init__(config, rate_limiter, idempotency)
         self._exchange: ccxt.Exchange = self._init_exchange("bybit")
         self._poll_task: asyncio.Task[None] | None = None
-        self._tracked_orders: dict[str, ExecutionReport] = {}
-        self._last_order_status: dict[str, str] = {}
 
     async def submit_order(
         self,
@@ -244,7 +252,6 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
 
         order_id: str = str(ccxt_order.get("id", ""))
         filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
-        filled_cost = Decimal(str(ccxt_order.get("cost", 0) or 0))
         filled_qty = Decimal(str(ccxt_order.get("filled", 0) or 0))
         fee_info = ccxt_order.get("fee", {}) or {}
         fee = Decimal(str(fee_info.get("cost", 0) or 0))
@@ -275,7 +282,13 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             fee=str(fee),
         )
 
-        self._tracked_orders[order_id] = report
+        await self._order_manager.create(
+            order_id, key, symbol, report.side, size,
+        )
+        await self._order_manager.mark_submitted(order_id)
+        raw_status = str(ccxt_order.get("status") or "")
+        if raw_status:
+            await self._order_manager.transition(order_id, raw_status)
         return report
 
     async def cancel_order(self, order_id: str, symbol: str) -> bool:
@@ -309,6 +322,7 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             fee=fee,
             timestamp=ts,
             mode=TradingMode.LIVE,
+            status=str(ccxt_order.get("status") or ""),
         )
 
     async def fetch_ohlcv(
@@ -339,10 +353,9 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
         interval = float(self._config.execution.ws_poll_interval_seconds)
         self._poll_task = asyncio.create_task(
             _poll_orders(
-                self._tracked_orders,
+                self._order_manager,
                 self.fetch_order,
                 callback,
-                self._last_order_status,
                 interval,
             )
         )
@@ -365,8 +378,6 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
         super().__init__(config, rate_limiter, idempotency)
         self._exchange: ccxt.Exchange = self._init_exchange("binance")
         self._poll_task: asyncio.Task[None] | None = None
-        self._tracked_orders: dict[str, ExecutionReport] = {}
-        self._last_order_status: dict[str, str] = {}
 
     async def submit_order(
         self,
@@ -418,7 +429,6 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
 
         order_id: str = str(ccxt_order.get("id", ""))
         filled_price = Decimal(str(ccxt_order.get("price", 0) or 0))
-        filled_cost = Decimal(str(ccxt_order.get("cost", 0) or 0))
         filled_qty = Decimal(str(ccxt_order.get("filled", 0) or 0))
         fee_info = ccxt_order.get("fee", {}) or {}
         fee = Decimal(str(fee_info.get("cost", 0) or 0))
@@ -449,7 +459,13 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             fee=str(fee),
         )
 
-        self._tracked_orders[order_id] = report
+        await self._order_manager.create(
+            order_id, key, symbol, report.side, size,
+        )
+        await self._order_manager.mark_submitted(order_id)
+        raw_status = str(ccxt_order.get("status") or "")
+        if raw_status:
+            await self._order_manager.transition(order_id, raw_status)
         return report
 
     async def cancel_order(self, order_id: str, symbol: str) -> bool:
@@ -483,6 +499,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             fee=fee,
             timestamp=ts,
             mode=TradingMode.LIVE,
+            status=str(ccxt_order.get("status") or ""),
         )
 
     async def fetch_ohlcv(
@@ -513,10 +530,9 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
         interval = float(self._config.execution.ws_poll_interval_seconds)
         self._poll_task = asyncio.create_task(
             _poll_orders(
-                self._tracked_orders,
+                self._order_manager,
                 self.fetch_order,
                 callback,
-                self._last_order_status,
                 interval,
             )
         )

@@ -111,6 +111,18 @@ class TestBybitClient:
         assert await registry.contains(signal.idempotency_key) is True
         assert await registry.active_count() == 1
 
+    async def test_submit_order_records_in_order_manager(self) -> None:
+        client = BybitClient(N1V2Config(), RateLimiter(N1V2Config()))
+        signal = TradingSignalFactory.build(signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(client, "_call", new=AsyncMock(return_value=_mock_ccxt_order())):
+            report = await client.submit_order(signal, Decimal("1.0"), stops)
+        record = await client.order_manager.get(report.order_id)
+        assert record is not None
+        assert record.idempotency_key == signal.idempotency_key
+        # mock ccxt status "closed" maps to terminal FILLED -> not open.
+        assert record.is_open is False
+
 
 class TestBinanceClient:
     @pytest.fixture
