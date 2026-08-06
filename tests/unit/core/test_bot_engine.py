@@ -10,12 +10,12 @@ import pytest
 from core.bot_engine import BotEngine, EVENT_BOT_SHUTDOWN, EVENT_BOT_SHUTDOWN_REQUESTED, _POLL_FAILURE_THRESHOLD
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, SignalStrength, Timeframe, TradingMode
-from infrastructure.events import Event
+from infrastructure.events import Event, EVENT_ORDER_FILLED
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import OHLCV, MLPrediction
+from infrastructure.types import OHLCV, MLPrediction, ExecutionReport, StopLevels
 from tests.conftest import FakeEventBus
-from tests.factories import OHLCVFactory
+from tests.factories import OHLCVFactory, TradingSignalFactory
 
 
 class TestBotEngine:
@@ -422,3 +422,119 @@ class TestBotEngine:
         assert isinstance(engine._ml_confidence_filter, MagicMock)
         assert isinstance(engine._ml_predictor, AsyncMock)
         assert isinstance(engine._watchdog, AsyncMock)
+
+
+class _StubExecutor:
+    """Minimal executor exposing process_pending for reconciliation tests."""
+
+    def __init__(self, pending: list[tuple[ExecutionReport, TradingSignal, StopLevels]] | None = None) -> None:
+        self._pending = list(pending or [])
+
+    async def process_pending(
+        self,
+        bars: list[OHLCV],
+        symbol: str,
+        entry_bar_index: int | None = None,
+    ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels]]:
+        return [p for p in self._pending if p[1].symbol == symbol]
+
+
+class TestLateFillReconciliation(TestBotEngine):
+    async def test_late_fill_opens_position_exactly_once(
+        self, config: N1V2Config, event_bus: FakeEventBus
+    ) -> None:
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        report = ExecutionReport(
+            order_id="test-1",
+            signal_idempotency_key=signal.idempotency_key,
+            symbol=signal.symbol,
+            side="BUY",
+            filled_quantity=Decimal("1.0"),
+            filled_price=Decimal("50100"),
+            fee=Decimal("10"),
+            timestamp=datetime.now(timezone.utc),
+            mode=TradingMode.LIVE,
+            status="FILLED",
+        )
+        executor = _StubExecutor([(report, signal, stops)])
+        tracker = AsyncMock()
+        tracker.get_open_positions.return_value = {}
+        engine = self._make_engine(
+            config, event_bus, executor=executor, portfolio_tracker=tracker
+        )
+
+        event = Event(
+            name=EVENT_ORDER_FILLED,
+            payload=report,
+            timestamp=datetime.now(timezone.utc),
+            correlation_id=signal.idempotency_key,
+        )
+        await engine._on_order_filled(event)
+
+        tracker.open_position.assert_awaited_once_with(
+            report, signal, stops, entry_bar_index=0
+        )
+
+    async def test_late_fill_skips_when_position_already_open(
+        self, config: N1V2Config, event_bus: FakeEventBus
+    ) -> None:
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        report = ExecutionReport(
+            order_id="test-1",
+            signal_idempotency_key=signal.idempotency_key,
+            symbol=signal.symbol,
+            side="BUY",
+            filled_quantity=Decimal("1.0"),
+            filled_price=Decimal("50100"),
+            fee=Decimal("10"),
+            timestamp=datetime.now(timezone.utc),
+            mode=TradingMode.LIVE,
+            status="FILLED",
+        )
+        executor = _StubExecutor([(report, signal, stops)])
+        tracker = AsyncMock()
+        tracker.get_open_positions.return_value = {signal.symbol: object()}
+        engine = self._make_engine(
+            config, event_bus, executor=executor, portfolio_tracker=tracker
+        )
+
+        await engine._on_order_filled(Event(
+            name=EVENT_ORDER_FILLED,
+            payload=report,
+            timestamp=datetime.now(timezone.utc),
+            correlation_id=signal.idempotency_key,
+        ))
+
+        tracker.open_position.assert_not_awaited()
+
+    async def test_late_fill_noop_without_process_pending(
+        self, config: N1V2Config, event_bus: FakeEventBus
+    ) -> None:
+        report = ExecutionReport(
+            order_id="test-1",
+            signal_idempotency_key="key-1",
+            symbol="BTC/USDT",
+            side="BUY",
+            filled_quantity=Decimal("1.0"),
+            filled_price=Decimal("50100"),
+            fee=Decimal("10"),
+            timestamp=datetime.now(timezone.utc),
+            mode=TradingMode.LIVE,
+            status="FILLED",
+        )
+        tracker = AsyncMock()
+        tracker.get_open_positions.return_value = {}
+        engine = self._make_engine(
+            config, event_bus, executor=AsyncMock(), portfolio_tracker=tracker
+        )
+
+        await engine._on_order_filled(Event(
+            name=EVENT_ORDER_FILLED,
+            payload=report,
+            timestamp=datetime.now(timezone.utc),
+            correlation_id="key-1",
+        ))
+
+        tracker.open_position.assert_not_awaited()

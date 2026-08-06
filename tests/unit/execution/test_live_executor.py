@@ -1,114 +1,207 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import cast
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
+from infrastructure.events import EVENT_ORDER_FILLED, Event, EventBus
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import ExecutionReport, StopLevels
 from execution.executors.live import LiveExecutor
 from execution.exchange.client import BaseExchangeClient
+from execution.order_manager import OrderManager
 from tests.factories import TradingSignalFactory
 
 
 _TS = datetime(2024, 1, 1, tzinfo=timezone.utc)
 
 
+def _make_report(
+    signal: TradingSignal,
+    *,
+    status: str = "FILLED",
+    filled_quantity: Decimal | None = None,
+) -> ExecutionReport:
+    return ExecutionReport(
+        order_id="test-1",
+        signal_idempotency_key=signal.idempotency_key,
+        symbol=signal.symbol,
+        side="BUY",
+        filled_quantity=filled_quantity if filled_quantity is not None else Decimal("1.0"),
+        filled_price=Decimal("50100"),
+        fee=Decimal("10"),
+        timestamp=_TS,
+        mode=TradingMode.LIVE,
+        status=status,
+    )
+
+
 class MockClient(BaseExchangeClient):
     def __init__(self) -> None:
-        self._submit_order = AsyncMock(return_value=ExecutionReport(
-            order_id="test-1",
-            signal_idempotency_key="key-1",
-            symbol="BTC/USDT",
-            side="BUY",
-            filled_quantity=Decimal("1.0"),
-            filled_price=Decimal("50100"),
-            fee=Decimal("10"),
-            timestamp=_TS,
-            mode=TradingMode.LIVE,
-        ))
-        self._subscribe_order_updates = AsyncMock()
-        self._cancel_order = AsyncMock(return_value=True)
-        self._fetch_order = AsyncMock()
-        self._fetch_ohlcv = AsyncMock(return_value=[])
+        self._submit_order: AsyncMock = AsyncMock()
+        self._subscribe_order_updates: AsyncMock = AsyncMock()
+        self._cancel_order: AsyncMock = AsyncMock(return_value=True)
+        self._fetch_order: AsyncMock = AsyncMock()
+        self._fetch_ohlcv: AsyncMock = AsyncMock(return_value=[])
+        self._order_manager = OrderManager()
 
     async def submit_order(self, signal: TradingSignal, size: Decimal, stops: StopLevels) -> ExecutionReport:
-        return await self._submit_order(signal, size, stops)
+        result = await self._submit_order(signal, size, stops)
+        assert isinstance(result, ExecutionReport)
+        return result
 
     async def cancel_order(self, order_id: str, symbol: str) -> bool:
-        return await self._cancel_order(order_id, symbol)
+        result = await self._cancel_order(order_id, symbol)
+        assert isinstance(result, bool)
+        return result
 
     async def fetch_order(self, order_id: str, symbol: str) -> ExecutionReport:
-        return await self._fetch_order(order_id, symbol)
+        result = await self._fetch_order(order_id, symbol)
+        assert isinstance(result, ExecutionReport)
+        return result
 
-    async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[dict]:
-        return await self._fetch_ohlcv(symbol, timeframe, limit)
+    async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[dict[str, object]]:
+        result = await self._fetch_ohlcv(symbol, timeframe, limit)
+        return cast("list[dict[str, object]]", result)
 
-    async def subscribe_order_updates(self, callback: object) -> None:
+    async def subscribe_order_updates(self, callback: Callable[[ExecutionReport], Awaitable[None]]) -> None:
         await self._subscribe_order_updates(callback)
 
 
-class MockEventBus:
+class RecordingBus(EventBus):
     def __init__(self) -> None:
-        self.published: list = []
+        super().__init__()
+        self.published: list[Event] = []
 
-    async def publish(self, event: object) -> None:
+    async def publish(self, event: Event) -> None:
         self.published.append(event)
+        await super().publish(event)
 
-    def subscribe(self, name: str, handler: object) -> None:
-        pass
 
-    def clear(self) -> None:
-        self.published.clear()
+def _make_executor(fill_timeout: int = 0) -> tuple[LiveExecutor, RecordingBus]:
+    cfg = N1V2Config()
+    cfg.execution.fill_timeout_seconds = fill_timeout
+    bus = RecordingBus()
+    return LiveExecutor(MockClient(), cfg, bus), bus
 
 
 class TestLiveExecutor:
-    @pytest.fixture
-    def executor(self) -> LiveExecutor:
-        client = MockClient()
-        event_bus = MockEventBus()
-        return LiveExecutor(client, N1V2Config(), event_bus)  # type: ignore[arg-type]
-
-    async def test_submit_order_calls_client(self, executor: LiveExecutor) -> None:
+    async def test_submit_order_confirmed_returns_filled_and_publishes(self) -> None:
+        executor, bus = _make_executor(fill_timeout=5)
         signal = TradingSignalFactory.build()
         stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
-        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=ExecutionReport(
-            order_id="test-1", signal_idempotency_key="key-1", symbol="BTC/USDT",
-            side="BUY", filled_quantity=Decimal("1.0"), filled_price=Decimal("50100"),
-            fee=Decimal("10"), timestamp=_TS, mode=TradingMode.LIVE,
-        ))) as mock_submit:
+        report = _make_report(signal)
+
+        async def _subscribe_that_fills(callback: Callable[[ExecutionReport], Awaitable[None]]) -> None:
+            await callback(report)
+
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=report)), \
+                patch.object(executor._client, "subscribe_order_updates", new=_subscribe_that_fills):
+            result = await executor.submit_order(signal, Decimal("1.0"), stops)
+
+        assert result.status == "FILLED"
+        assert len(bus.published) == 1
+        assert bus.published[0].name == EVENT_ORDER_FILLED
+        assert signal.idempotency_key not in executor._pending
+
+    async def test_submit_order_calls_subscribe_order_updates_once(self) -> None:
+        executor, _ = _make_executor()
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        sub_mock = AsyncMock()
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=_make_report(signal))), \
+                patch.object(executor._client, "subscribe_order_updates", new=sub_mock):
             await executor.submit_order(signal, Decimal("1.0"), stops)
-            mock_submit.assert_awaited_once()
-
-    async def test_submit_order_calls_subscribe_order_updates(self, executor: LiveExecutor) -> None:
-        signal = TradingSignalFactory.build()
-        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
-        with patch.object(executor._client, "subscribe_order_updates", new=AsyncMock()) as mock_sub:
-            executor._fill_event.set()  # prevent timeout
             await executor.submit_order(signal, Decimal("1.0"), stops)
-            mock_sub.assert_awaited_once()
+        sub_mock.assert_awaited_once()
 
-    async def test_submit_order_timeout_returns_pending(self, executor: LiveExecutor) -> None:
+    async def test_submit_order_timeout_returns_pending_and_keeps_entry(self) -> None:
+        executor, bus = _make_executor(fill_timeout=0)
         signal = TradingSignalFactory.build()
         stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
-        report = await executor.submit_order(signal, Decimal("1.0"), stops)
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=_make_report(signal))):
+            report = await executor.submit_order(signal, Decimal("1.0"), stops)
         assert report.status == "PENDING"
+        assert signal.idempotency_key in executor._pending
+        assert bus.published == []
 
-    async def test_cancel_order_delegates_to_client(self, executor: LiveExecutor) -> None:
+    async def test_slow_fill_publishes_event_and_process_pending_surfaces_it(self) -> None:
+        executor, bus = _make_executor(fill_timeout=0)
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=_make_report(signal))):
+            pending_report = await executor.submit_order(signal, Decimal("1.0"), stops)
+        assert pending_report.status == "PENDING"
+
+        await executor._on_fill(_make_report(signal, filled_quantity=Decimal("1.0")))
+
+        assert len(bus.published) == 1
+        assert bus.published[0].name == EVENT_ORDER_FILLED
+
+        drained = await executor.process_pending([], signal.symbol)
+        assert len(drained) == 1
+        drained_report, drained_signal, drained_stops = drained[0]
+        assert drained_report.filled_quantity == Decimal("1.0")
+        assert drained_signal is signal
+        assert drained_stops is stops
+        assert signal.idempotency_key not in executor._pending
+
+    async def test_concurrent_submissions_tracked_independently(self) -> None:
+        executor, bus = _make_executor(fill_timeout=0)
+        sig_a = TradingSignalFactory.build(symbol="BTC/USDT")
+        sig_b = TradingSignalFactory.build(symbol="ETH/USDT")
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+
+        with patch.object(executor._client, "submit_order", new=AsyncMock(side_effect=lambda s, sz, st: _make_report(s))):
+            r1 = await executor.submit_order(sig_a, Decimal("1.0"), stops)
+            r2 = await executor.submit_order(sig_b, Decimal("2.0"), stops)
+
+        assert r1.status == "PENDING"
+        assert r2.status == "PENDING"
+        assert set(executor._pending) == {sig_a.idempotency_key, sig_b.idempotency_key}
+
+        await executor._on_fill(_make_report(sig_a))
+        assert len(bus.published) == 1
+        assert sig_a.idempotency_key in executor._pending
+        assert sig_b.idempotency_key in executor._pending
+
+        drained = await executor.process_pending([], "BTC/USDT")
+        assert len(drained) == 1
+        assert sig_a.idempotency_key not in executor._pending
+        assert sig_b.idempotency_key in executor._pending
+
+    async def test_on_fill_maps_raw_exchange_statuses(self) -> None:
+        executor, bus = _make_executor(fill_timeout=0)
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=_make_report(signal))):
+            await executor.submit_order(signal, Decimal("1.0"), stops)
+
+        await executor._on_fill(_make_report(signal, status="open"))
+        assert bus.published == []
+
+        await executor._on_fill(_make_report(signal, status="closed"))
+        assert len(bus.published) == 1
+
+    async def test_cancel_order_delegates_to_client(self) -> None:
+        executor, _ = _make_executor()
         with patch.object(executor._client, "cancel_order", new=AsyncMock(return_value=True)):
             result = await executor.cancel_order("test-1", "BTC/USDT")
             assert result is True
 
-    async def test_cancel_order_raises_on_failure(self, executor: LiveExecutor) -> None:
+    async def test_cancel_order_raises_on_failure(self) -> None:
+        executor, _ = _make_executor()
         with patch.object(executor._client, "cancel_order", new=AsyncMock(side_effect=ExecutionError("fail", retryable=True))):
             with pytest.raises(ExecutionError) as excinfo:
                 await executor.cancel_order("test-1", "BTC/USDT")
             assert excinfo.value.retryable is True
 
-    async def test_mode_returns_live(self, executor: LiveExecutor) -> None:
-        assert executor.mode == TradingMode.LIVE
+    async def test_mode_returns_live(self) -> None:
+        assert _make_executor()[0].mode == TradingMode.LIVE

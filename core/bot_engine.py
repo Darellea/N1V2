@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 NOTE: The following domain events must exist in ``infrastructure/events.py``:
     - ``NewBarEvent``
@@ -12,6 +10,8 @@ event-name constants from :mod:`events` (or uses string literals for
 subscription).  The ``BotEngine`` subscribes to ``BotShutdownRequested``
 on its own event bus to trigger a graceful stop.
 """
+
+from __future__ import annotations
 
 import asyncio
 import json
@@ -39,6 +39,7 @@ from infrastructure.events import (
     BotShutdown,
     Event,
     EventBus,
+    EVENT_ORDER_FILLED,
     EVENT_POSITION_CLOSED,
     PositionClosed,
 )
@@ -54,7 +55,7 @@ from infrastructure.exceptions import (
 )
 from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, OHLCV
+from infrastructure.types import AccountSnapshot, ExecutionReport, OHLCV
 
 from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
@@ -245,6 +246,13 @@ class BotEngine:
                 EVENT_POSITION_CLOSED,
                 self._on_position_closed,
             )
+
+        # Reconcile late fills (H-10) — LiveExecutor publishes this only when
+        # a fill arrives after submit_order already returned PENDING.
+        await self._event_bus.subscribe(
+            EVENT_ORDER_FILLED,
+            self._on_order_filled,
+        )
 
         # Register signal handlers for graceful termination
         loop = asyncio.get_running_loop()
@@ -1577,6 +1585,42 @@ class BotEngine:
             await cb.record_win(payload.account, current_time=self._current_bar_timestamp)
         else:
             await cb.record_loss(abs(payload.realized_pnl), payload.account, current_time=self._current_bar_timestamp)
+
+    async def _on_order_filled(self, event: Event) -> None:
+        """Reconcile a late fill into an open position (H-10).
+
+        ``LiveExecutor`` publishes ``EVENT_ORDER_FILLED`` when a fill arrives
+        after ``submit_order`` already returned ``PENDING``.  Drain the
+        executor's pending fill and open the position.  On the synchronous
+        path the position is already opened directly in ``_process_signal``,
+        so the already-open guard makes the open happen exactly once.
+        """
+        if not hasattr(self._executor, "process_pending"):
+            return
+        report: ExecutionReport = event.payload
+        pending = await self._executor.process_pending([], report.symbol)
+        for fill_report, signal, stops in pending:
+            open_positions = await self._portfolio_tracker.get_open_positions()
+            if fill_report.symbol in open_positions:
+                continue
+            try:
+                await self._portfolio_tracker.open_position(
+                    fill_report,
+                    signal,
+                    stops,
+                    entry_bar_index=0,
+                )
+                logger.info(
+                    "late_fill_position_opened",
+                    symbol=fill_report.symbol,
+                    signal_id=signal.idempotency_key,
+                )
+            except PortfolioError as exc:
+                logger.warning(
+                    "late_fill_position_skipped",
+                    symbol=fill_report.symbol,
+                    error=str(exc),
+                )
 
     async def _on_shutdown_requested(self, event: Event) -> None:
         """Handle ``BotShutdownRequested`` event from the watchdog."""
