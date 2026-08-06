@@ -196,6 +196,77 @@ class TestLiveExecutor:
         await executor._on_fill(_make_report(signal, status="closed"))
         assert len(bus.published) == 1
 
+    async def test_instant_fill_from_create_response_confirmed_and_cleaned(self) -> None:
+        """A terminal create response (market orders) must be confirmed
+        immediately with full fill data — never a synthetic PENDING — and
+        must not leak a pending entry."""
+        executor, bus = _make_executor(fill_timeout=5)
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        create_report = _make_report(signal, status="")  # client leaves status unset on create
+        om = executor._client.order_manager
+        await om.create("test-1", signal.idempotency_key, signal.symbol, "BUY", Decimal("1.0"))
+        await om.mark_submitted("test-1")
+        await om.transition("test-1", "closed")  # terminal -> manager records FILLED
+
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=create_report)), \
+                patch.object(executor._client, "subscribe_order_updates", new=AsyncMock()):
+            result = await executor.submit_order(signal, Decimal("1.0"), stops)
+
+        assert result.status == "FILLED"
+        assert result.filled_quantity == Decimal("1.0")
+        assert len(bus.published) == 1
+        assert bus.published[0].name == EVENT_ORDER_FILLED
+        assert signal.idempotency_key not in executor._pending
+
+    async def test_poll_discovered_fill_returns_real_fill_data(self) -> None:
+        """A fill discovered by the poll loop must return the poll's fill data,
+        not the create-response stub (filled_quantity=0) — regression for the
+        slow-fill data-corruption defect."""
+        executor, bus = _make_executor(fill_timeout=5)
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        create_report = _make_report(signal, filled_quantity=Decimal("0"))
+        fill_report = _make_report(signal, status="closed", filled_quantity=Decimal("1.0"))
+
+        async def _subscribe_that_fills(callback: Callable[[ExecutionReport], Awaitable[None]]) -> None:
+            await callback(fill_report)
+
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=create_report)), \
+                patch.object(executor._client, "subscribe_order_updates", new=_subscribe_that_fills):
+            result = await executor.submit_order(signal, Decimal("1.0"), stops)
+
+        assert result.status == "FILLED"
+        assert result.filled_quantity == Decimal("1.0"), (
+            "submit_order must surface the polled fill data, got "
+            f"filled_quantity={result.filled_quantity}"
+        )
+        assert result.filled_price == Decimal("50100")
+        assert len(bus.published) == 1
+        assert signal.idempotency_key not in executor._pending
+
+    async def test_instant_fill_concurrent_on_fill_cannot_double_publish(self) -> None:
+        """After an instant fill is consumed, a stray poll callback for the
+        same terminal order must not re-publish or double-process."""
+        executor, bus = _make_executor(fill_timeout=5)
+        signal = TradingSignalFactory.build()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        om = executor._client.order_manager
+        await om.create("test-1", signal.idempotency_key, signal.symbol, "BUY", Decimal("1.0"))
+        await om.mark_submitted("test-1")
+        await om.transition("test-1", "closed")
+
+        with patch.object(executor._client, "submit_order", new=AsyncMock(return_value=_make_report(signal, status=""))), \
+                patch.object(executor._client, "subscribe_order_updates", new=AsyncMock()):
+            result = await executor.submit_order(signal, Decimal("1.0"), stops)
+
+        assert result.status == "FILLED"
+        assert len(bus.published) == 1
+
+        await executor._on_fill(_make_report(signal, status="closed", filled_quantity=Decimal("1.0")))
+        assert len(bus.published) == 1, "consumed entry must suppress a duplicate fill callback"
+        assert signal.idempotency_key not in executor._pending
+
     async def test_cancel_order_delegates_to_client(self) -> None:
         executor, _ = _make_executor()
         with patch.object(executor._client, "cancel_order", new=AsyncMock(return_value=True)):

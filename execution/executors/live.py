@@ -10,13 +10,19 @@ key, so concurrent submissions cannot clobber each other's fill state
 reconciled — ``_on_fill`` publishes ``EVENT_ORDER_FILLED`` and
 ``process_pending`` surfaces the fill so ``BotEngine`` can open the
 position instead of orphaning it.
+
+Fill data is attached in ONE place — ``_mark_filled`` — used by both the
+instant case (create response already terminal, confirmed synchronously
+without waiting) and the poll-discovered case.  ``submit_order``'s single
+completion path consumes the entry, publishes once, and returns the real
+fill data regardless of which route discovered it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -78,6 +84,16 @@ class LiveExecutor(BaseExecutor):
             await self._client.subscribe_order_updates(self._on_fill)
             self._subscribed = True
 
+        # Instant fill — market orders usually return a terminal create
+        # response.  The order manager already recorded FILLED from that
+        # response, so the poll loop can never rediscover it (terminal orders
+        # are excluded from open_orders, so _on_fill never fires) and waiting
+        # would time out into a synthetic PENDING, losing the fill.  Confirm
+        # it immediately through the shared _mark_filled helper instead.
+        record = await self._client.order_manager.get(report.order_id)
+        if record is not None and record.status is OrderStatus.FILLED:
+            await self._mark_filled(entry, report)
+
         timeout = self._config.execution.fill_timeout_seconds
         start = time.monotonic()
 
@@ -106,13 +122,18 @@ class LiveExecutor(BaseExecutor):
                     mode=TradingMode.LIVE,
                     status="PENDING",
                 )
-            # The fill landed as the timeout fired — treat as confirmed, not orphaned.
-            report = entry.filled_report
+            # The fill landed as the timeout fired — fall through to the single
+            # completion path, which prefers the real fill data.
 
-        # Consume the entry before signalling — a concurrent _on_fill that
-        # fires after this point must not double-publish.
-        self._pending.pop(signal.idempotency_key, None)
+        # Single completion path for EVERY fill-discovery route (instant,
+        # poll-discovered, timeout-edge): the returned report and the emitted
+        # event carry the REAL fill data attached by _mark_filled, and the
+        # pending entry is consumed exactly once.  Consuming before signalling
+        # means a concurrent _on_fill after this point finds no entry and
+        # cannot double-publish.
         entry.waiting = False
+        self._pending.pop(signal.idempotency_key, None)
+        report = entry.filled_report or report
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
         logger.info(
@@ -123,17 +144,41 @@ class LiveExecutor(BaseExecutor):
             elapsed_ms=elapsed_ms,
         )
 
-        # Emit domain event
+        await self._publish_fill(report, signal.idempotency_key)
+        return report
+
+    async def _mark_filled(
+        self,
+        entry: _PendingEntry,
+        report: ExecutionReport,
+    ) -> ExecutionReport:
+        """Attach a discovered fill to *entry* — the single shared fill-data
+        path used by BOTH the instant (create response already terminal) and
+        poll-discovered cases.  Normalises the status to canonical ``"FILLED"``
+        (poll reports carry raw ccxt statuses like ``"closed"``) so every
+        consumer sees the same shape.  Any future completion path must route
+        through here, not attach fill data on its own.
+        """
+        if report.status != "FILLED":
+            report = replace(report, status="FILLED")
+        entry.filled_report = report
+        entry.fill_event.set()
+        return report
+
+    async def _publish_fill(
+        self,
+        report: ExecutionReport,
+        correlation_key: str,
+    ) -> None:
+        """Emit ``EVENT_ORDER_FILLED`` (shared by both completion paths)."""
         await self._event_bus.publish(
             Event(
                 name=EVENT_ORDER_FILLED,
                 payload=report,
                 timestamp=datetime.now(UTC),
-                correlation_id=signal.idempotency_key,
+                correlation_id=correlation_key,
             )
         )
-
-        return report
 
     async def cancel_order(self, order_id: str, symbol: str) -> bool:
         try:
@@ -217,17 +262,9 @@ class LiveExecutor(BaseExecutor):
             if entry is None:
                 return
 
-        entry.filled_report = report
-        entry.fill_event.set()
+        filled = await self._mark_filled(entry, report)
         if not entry.waiting:
-            await self._event_bus.publish(
-                Event(
-                    name=EVENT_ORDER_FILLED,
-                    payload=report,
-                    timestamp=datetime.now(UTC),
-                    correlation_id=entry.signal.idempotency_key,
-                )
-            )
+            await self._publish_fill(filled, entry.signal.idempotency_key)
 
     @property
     def mode(self) -> TradingMode:
