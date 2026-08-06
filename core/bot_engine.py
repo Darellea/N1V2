@@ -1537,10 +1537,12 @@ class BotEngine:
 
         logger.info("bot_shutdown_starting")
 
-        # Cancel pending orders
-        if hasattr(self._executor, "cancel_order"):
+        # Cancel pending orders (H-05) — LiveExecutor sweeps its exchange
+        # client's open orders; per-order failures never abort shutdown.
+        if hasattr(self._executor, "cancel_open_orders"):
             try:
-                pass  # No tracked orders to cancel at this level
+                cancelled = await self._executor.cancel_open_orders()
+                logger.info("pending_orders_cancelled", count=cancelled)
             except Exception:
                 logger.exception("cancel_pending_orders_error")
 

@@ -144,6 +144,36 @@ class LiveExecutor(BaseExecutor):
                 retryable=True,
             )
 
+    async def cancel_open_orders(self) -> int:
+        """Cancel every open order tracked by the exchange client (H-05).
+
+        Called during graceful shutdown so no live orders are left on the
+        exchange after the bot stops.  Per-order failures are logged but do
+        not abort the shutdown sweep.  Returns the number cancelled.
+        """
+        open_orders = await self._client.order_manager.open_orders()
+        cancelled = 0
+        for record in open_orders:
+            try:
+                ok = await self.cancel_order(record.order_id, record.symbol)
+            except ExecutionError:
+                logger.warning(
+                    "order_cancel_failed",
+                    order_id=record.order_id,
+                    symbol=record.symbol,
+                )
+                continue
+            if ok:
+                await self._client.order_manager.cancel(record.order_id)
+                cancelled += 1
+            logger.info(
+                "order_cancel_result",
+                order_id=record.order_id,
+                symbol=record.symbol,
+                cancelled=ok,
+            )
+        return cancelled
+
     async def process_pending(
         self,
         bars: list[OHLCV],

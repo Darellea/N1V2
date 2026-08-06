@@ -92,6 +92,12 @@ def _make_executor(fill_timeout: int = 0) -> tuple[LiveExecutor, RecordingBus]:
     return LiveExecutor(MockClient(), cfg, bus), bus
 
 
+def _make_cancelable() -> tuple[LiveExecutor, MockClient]:
+    cfg = N1V2Config()
+    client = MockClient()
+    return LiveExecutor(client, cfg, RecordingBus()), client
+
+
 class TestLiveExecutor:
     async def test_submit_order_confirmed_returns_filled_and_publishes(self) -> None:
         executor, bus = _make_executor(fill_timeout=5)
@@ -202,6 +208,44 @@ class TestLiveExecutor:
             with pytest.raises(ExecutionError) as excinfo:
                 await executor.cancel_order("test-1", "BTC/USDT")
             assert excinfo.value.retryable is True
+
+    async def test_cancel_open_orders_with_none(self) -> None:
+        executor, _ = _make_cancelable()
+        cancelled = await executor.cancel_open_orders()
+        assert cancelled == 0
+
+    async def test_cancel_open_orders_with_multiple(self) -> None:
+        executor, client = _make_cancelable()
+        await client.order_manager.create("o1", "k1", "BTC/USDT", "BUY", Decimal("1.0"))
+        await client.order_manager.create("o2", "k2", "ETH/USDT", "SELL", Decimal("2.0"))
+        await client.order_manager.mark_submitted("o1")
+        await client.order_manager.mark_submitted("o2")
+
+        with patch.object(client, "cancel_order", new=AsyncMock(return_value=True)) as mock_cancel:
+            cancelled = await executor.cancel_open_orders()
+
+        assert cancelled == 2
+        assert mock_cancel.await_count == 2
+        assert {call.args[0] for call in mock_cancel.await_args_list} == {"o1", "o2"}
+        assert await client.order_manager.open_orders() == []
+
+    async def test_cancel_open_orders_tolerates_failures(self) -> None:
+        executor, client = _make_cancelable()
+        await client.order_manager.create("o1", "k1", "BTC/USDT", "BUY", Decimal("1.0"))
+        await client.order_manager.create("o2", "k2", "ETH/USDT", "SELL", Decimal("2.0"))
+        await client.order_manager.mark_submitted("o1")
+        await client.order_manager.mark_submitted("o2")
+
+        async def _flaky(order_id: str, symbol: str) -> bool:
+            if order_id == "o1":
+                raise ExecutionError("network", retryable=True)
+            return True
+
+        with patch.object(client, "cancel_order", new=AsyncMock(side_effect=_flaky)):
+            cancelled = await executor.cancel_open_orders()
+
+        assert cancelled == 1
+        assert {record.order_id for record in await client.order_manager.open_orders()} == {"o1"}
 
     async def test_mode_returns_live(self) -> None:
         assert _make_executor()[0].mode == TradingMode.LIVE
