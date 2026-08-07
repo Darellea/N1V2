@@ -149,20 +149,11 @@ class BotFactory:
         logger.info("wired", component="MLPredictor", mode=mode.value)
 
         # 6. Load ML models (cold-start if files absent)
+        #    NOTE: Regime detection is now a direct rule (ml/models/regime.py):
+        #    the regime_classifier.joblib artifact is no longer loaded for the
+        #    serving path — only the signal_filter model is.
         model_dir = config.ml.model_dir
-        classifier_path = model_dir / "regime_classifier.joblib"
         signal_filter_path = model_dir / "signal_filter.joblib"
-
-        if classifier_path.exists():
-            await regime_classifier.load_model(classifier_path)
-            logger.info("model_loaded", model="regime_classifier", path=str(classifier_path))
-        else:
-            logger.warning(
-                "model_not_found",
-                model="regime_classifier",
-                path=str(classifier_path),
-                message="Continuing with cold-start (UNKNOWN regime)",
-            )
 
         if signal_filter_path.exists():
             await signal_filter.load_model(signal_filter_path)

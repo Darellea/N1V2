@@ -13,7 +13,7 @@ from infrastructure.enums import RegimeLabel, SignalType, SignalStrength, Timefr
 from infrastructure.signals import TradingSignal
 from infrastructure.types import MLPrediction
 from ml.features.engineer import FeatureEngineer
-from ml.models.regime import RegimeClassifier
+from ml.models.regime import RULE_MODEL_VERSION, RegimeClassifier
 from ml.models.signal_filter import SignalFilterModel
 from ml.serving.cache import PredictionCache
 from ml.serving.predictor import MLPredictor
@@ -41,13 +41,8 @@ class TestMLPredictor:
     def regime_classifier(
         self, engineer: FeatureEngineer, config: N1V2Config
     ) -> RegimeClassifier:
-        rc = RegimeClassifier(engineer, config)
-        mock_model = MagicMock()
-        mock_model.predict.return_value = __import__("numpy").array([1])
-        mock_artifact = {"model": mock_model, "model_version": "v3.0"}
-        with patch("joblib.load", return_value=mock_artifact):
-            asyncio.run(rc.load_model(Path("/fake/model.joblib")))
-        return rc
+        # Rule-based regime detector: no model artifact is loaded.
+        return RegimeClassifier(engineer, config)
 
     @pytest.fixture
     def signal_filter(self, config: N1V2Config) -> SignalFilterModel:
@@ -150,7 +145,7 @@ class TestMLPredictor:
             predictor._regime_classifier.detect.return_value = RegimeLabel.TRENDING_UP
             predictor._signal_filter.filter.return_value = 0.8
             result = await predictor.predict(bars, self._signal())
-            assert result.model_version == "v3.0"
+            assert result.model_version == RULE_MODEL_VERSION
 
     async def test_cache_checked_before_model_call_ap12(self, predictor: MLPredictor, prediction_cache: PredictionCache) -> None:
         bars = OHLCVFactory.build_sequence(n=50)

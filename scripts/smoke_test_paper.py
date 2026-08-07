@@ -919,15 +919,10 @@ async def test_8_ml_inference(config: Any, bars: list[OHLCV]) -> None:
         regime_clf = RegimeClassifier(engineer, config)
         signal_filter = SignalFilterModel(config)
 
-        # Try loading production models
+        # Regime detection is rule-based (ml/models/regime.py); only the
+        # signal_filter model may be loaded from disk.
         model_dir = config.ml.model_dir
-        clf_path = model_dir / "regime_classifier.joblib"
         sf_path = model_dir / "signal_filter.joblib"
-        if clf_path.exists():
-            try:
-                await regime_clf.load_model(clf_path)
-            except Exception as exc:  # noqa: BLE001 — cold-start fallback
-                print(f"[WARN] regime model load failed: {exc}")
         if sf_path.exists():
             try:
                 await signal_filter.load_model(sf_path)
