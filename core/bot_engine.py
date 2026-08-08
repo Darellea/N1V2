@@ -25,7 +25,6 @@ from typing import Any
 
 from collections import deque, defaultdict
 
-import ccxt  # type: ignore[import-untyped]
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
@@ -191,7 +190,6 @@ class BotEngine:
         # drawdown excursion.  Reset to False when drawdown falls back below
         # the warn threshold so a new warning can fire on the next excursion.
         self._drawdown_warn_emitted: bool = False
-        self._public_bar_client: Any | None = None
         self._warmup_complete: bool = False
         self._last_processed_bar_ts: dict[str, datetime] = {}
 
@@ -510,10 +508,6 @@ class BotEngine:
         In PAPER mode, persists portfolio state to disk after each bar so that
         open positions survive a process restart.
         """
-        # Initialize public bar-fetching client if not already set
-        if self._public_bar_client is None:
-            self._public_bar_client = ccxt.binance({"enableRateLimit": True})
-
         # Restore persisted state on startup (paper mode only)
         await self._load_paper_state()
 
@@ -953,11 +947,14 @@ class BotEngine:
                         )
                         await asyncio.sleep(delay)
                     try:
-                        ccxt_raw = await asyncio.to_thread(self._public_bar_client.fetch_ohlcv, symbol, timeframe, None, 200)
-                        raw_bars = [
-                            {"timestamp": c[0], "open": c[1], "high": c[2], "low": c[3], "close": c[4], "volume": c[5]}
-                            for c in ccxt_raw
-                        ]
+                        # Fetch OHLCV through the SAME exchange client that order
+                        # execution uses (Bybit in LIVE, Binance in PAPER), so the
+                        # price feed always matches the execution venue instead of
+                        # being hardcoded to a public Binance client.  fetch_ohlcv
+                        # is already async and offloads the blocking ccxt call to a
+                        # thread internally, and raises ExecutionError (retryable
+                        # classified) which the retry logic below handles.
+                        raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 200)
                         last_exc_str = ""
                         break
                     except asyncio.CancelledError:

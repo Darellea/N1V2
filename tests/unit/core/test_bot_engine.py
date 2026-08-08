@@ -181,15 +181,15 @@ class TestBotEngine:
         config.execution.ws_poll_interval_seconds = 0
         config.trading.symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
 
+        client = MagicMock()
+        client.fetch_ohlcv = AsyncMock(return_value=[
+            {"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0},
+        ])
         engine = self._make_engine(
             config, event_bus,
-            exchange_client=MagicMock(),
+            exchange_client=client,
             live_feed=AsyncMock(),
         )
-        engine._public_bar_client = MagicMock()
-        engine._public_bar_client.fetch_ohlcv.return_value = [
-            [1_000_000.0, 1.0, 2.0, 1.0, 1.5, 100.0],
-        ]
 
         # ETH/USDT publish raises; BTC and SOL publish succeed
         published: list[str] = []
@@ -230,20 +230,19 @@ class TestBotEngine:
         config.execution.ws_poll_interval_seconds = 0
         config.trading.symbols = ["BTC/USDT"]
 
-        engine = self._make_engine(
-            config, event_bus,
-            exchange_client=MagicMock(),
-            live_feed=AsyncMock(),
-        )
-        engine._public_bar_client = MagicMock()
-
+        client = MagicMock()
         call_count: int = 0
-        def _fetch_side_effect(symbol, timeframe, since, limit):
+        async def _fetch_side_effect(symbol: str, timeframe: object, limit: int) -> object:
             nonlocal call_count
             call_count += 1
             raise ExecutionError("exchange timeout", retryable=True)
 
-        engine._public_bar_client.fetch_ohlcv.side_effect = _fetch_side_effect
+        client.fetch_ohlcv = AsyncMock(side_effect=_fetch_side_effect)
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=client,
+            live_feed=AsyncMock(),
+        )
         engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
         assert not engine._is_disconnected
 
@@ -271,15 +270,15 @@ class TestBotEngine:
     ) -> None:
         """After _POLL_FAILURE_THRESHOLD consecutive bar poll failures, _is_disconnected latches True."""
         config.execution.ws_poll_interval_seconds = 0
+        client = MagicMock()
+        client.fetch_ohlcv = AsyncMock(return_value=[
+            {"timestamp": 0.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0},
+        ])
         engine = self._make_engine(
             config, event_bus,
-            exchange_client=MagicMock(),
+            exchange_client=client,
             live_feed=MagicMock(),
         )
-        engine._public_bar_client = MagicMock()
-        engine._public_bar_client.fetch_ohlcv.return_value = [
-            [0.0, 1.0, 2.0, 1.0, 1.5, 100.0],
-        ]
         engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
         assert not engine._is_disconnected
 
@@ -305,19 +304,18 @@ class TestBotEngine:
         config.execution.ws_poll_interval_seconds = 0
         config.trading.symbols = ["ETH/USDT", "BTC/USDT"]
 
-        engine = self._make_engine(
-            config, event_bus,
-            exchange_client=MagicMock(),
-            live_feed=AsyncMock(),
-        )
-        engine._public_bar_client = MagicMock()
-
-        def _fetch_side_effect(symbol: str, timeframe: object, since: object, limit: object) -> object:
+        client = MagicMock()
+        async def _fetch_side_effect(symbol: str, timeframe: object, limit: int) -> object:
             if symbol == "ETH/USDT":
                 raise ExecutionError("exchange timeout", retryable=True)
-            return [[1_000_000.0, 1.0, 2.0, 1.0, 1.5, 100.0]]
+            return [{"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0}]
 
-        engine._public_bar_client.fetch_ohlcv.side_effect = _fetch_side_effect
+        client.fetch_ohlcv = AsyncMock(side_effect=_fetch_side_effect)
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=client,
+            live_feed=AsyncMock(),
+        )
         engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
 
         published: list[str] = []
@@ -365,22 +363,21 @@ class TestBotEngine:
         config.execution.ws_poll_interval_seconds = 0
         config.trading.symbols = ["ETH/USDT", "BTC/USDT", "SOL/USDT"]
 
-        engine = self._make_engine(
-            config, event_bus,
-            exchange_client=MagicMock(),
-            live_feed=AsyncMock(),
-        )
-        engine._public_bar_client = MagicMock()
-
+        client = MagicMock()
         fetch_calls: list[str] = []
 
-        def _fetch_side_effect(symbol: str, timeframe: object, since: object, limit: object) -> object:
+        async def _fetch_side_effect(symbol: str, timeframe: object, limit: int) -> object:
             fetch_calls.append(symbol)
             if symbol == "ETH/USDT":
                 raise ExecutionError("bad request", retryable=False)
-            return [[1_000_000.0, 1.0, 2.0, 1.0, 1.5, 100.0]]
+            return [{"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0}]
 
-        engine._public_bar_client.fetch_ohlcv.side_effect = _fetch_side_effect
+        client.fetch_ohlcv = AsyncMock(side_effect=_fetch_side_effect)
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=client,
+            live_feed=AsyncMock(),
+        )
 
         published: list[str] = []
         orig_publish = event_bus.publish
@@ -423,6 +420,122 @@ class TestBotEngine:
         assert isinstance(engine._ml_confidence_filter, MagicMock)
         assert isinstance(engine._ml_predictor, AsyncMock)
         assert isinstance(engine._watchdog, AsyncMock)
+
+    async def test_bar_polling_uses_configured_exchange_client(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """Regression: bar polling must fetch through the SAME exchange client
+        that order execution uses, never a separately-hardcoded public client.
+        The old ``_public_bar_client`` (hardcoded ``ccxt.binance``) is gone, and
+        the configured client's ``fetch_ohlcv`` is what gets invoked."""
+        config.execution.ws_poll_interval_seconds = 0
+        config.trading.symbols = ["BTC/USDT"]
+
+        client = MagicMock()
+        client.fetch_ohlcv = AsyncMock(return_value=[
+            {"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0},
+        ])
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=client,
+            live_feed=AsyncMock(),
+        )
+
+        # The hardcoded public-client bypass must no longer exist.
+        assert not hasattr(engine, "_public_bar_client")
+
+        await self._run_single_poll(engine)
+
+        client.fetch_ohlcv.assert_awaited_with(
+            "BTC/USDT", config.trading.timeframe, 200,
+        )
+
+    async def test_bar_polling_targets_bybit_in_live_mode(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """In LIVE mode the bar-polling feed comes from the Bybit client — the
+        same venue wired for order execution — never a Binance fallback."""
+        from execution.exchange.client import BybitClient
+
+        config.trading.mode = TradingMode.LIVE
+        config.trading.symbols = ["BTC/USDT"]
+        config.execution.ws_poll_interval_seconds = 0
+
+        bybit = self._build_venue_client(config, BybitClient)
+        fetch_mock = AsyncMock(return_value=[
+            {"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0},
+        ])
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=bybit,
+            live_feed=AsyncMock(),
+        )
+
+        with patch.object(bybit, "fetch_ohlcv", new=fetch_mock):
+            await self._run_single_poll(engine)
+
+        fetch_mock.assert_awaited_with(
+            "BTC/USDT", config.trading.timeframe, 200,
+        )
+        # Proves the injected client is a real Bybit-configured client.
+        assert isinstance(bybit, BybitClient)
+
+    async def test_bar_polling_targets_binance_in_paper_mode(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """In PAPER mode the bar-polling feed comes from the Binance client —
+        the same venue wired for order execution."""
+        from execution.exchange.client import BinanceClient
+
+        config.trading.mode = TradingMode.PAPER
+        config.trading.symbols = ["BTC/USDT"]
+        config.execution.ws_poll_interval_seconds = 0
+
+        binance = self._build_venue_client(config, BinanceClient)
+        fetch_mock = AsyncMock(return_value=[
+            {"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0},
+        ])
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=binance,
+            live_feed=AsyncMock(),
+        )
+
+        with patch.object(binance, "fetch_ohlcv", new=fetch_mock):
+            await self._run_single_poll(engine)
+
+        fetch_mock.assert_awaited_with(
+            "BTC/USDT", config.trading.timeframe, 200,
+        )
+        assert isinstance(binance, BinanceClient)
+
+    def _build_venue_client(
+        self,
+        config: N1V2Config,
+        client_cls: type,
+    ) -> object:  # noqa: ANN401 — concrete base type not needed in test helper
+        """Build a real exchange client (Bybit/Binance) without touching any
+        network: ``_init_exchange`` (the only ccxt-touching path) is stubbed."""
+        from execution.exchange.rate_limiter import RateLimiter
+        from execution.idempotency import IdempotencyRegistry
+
+        rate_limiter = RateLimiter(config)
+        idempotency = IdempotencyRegistry(config.execution.idempotency_ttl_seconds)
+        with patch.object(client_cls, "_init_exchange", return_value=MagicMock()):
+            return client_cls(config, rate_limiter, idempotency)
+
+    async def _run_single_poll(self, engine: BotEngine) -> None:
+        """Run one bar-polling cycle then stop, silencing benign teardown."""
+        task = asyncio.create_task(engine._bar_polling_loop())
+        await asyncio.sleep(0.1)
+        engine._shutdown_event.set()
+        await asyncio.sleep(0.1)
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, RuntimeError):
+                pass
 
 
 class _StubExecutor:
