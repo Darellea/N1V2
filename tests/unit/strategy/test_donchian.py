@@ -10,7 +10,6 @@ import pytest
 from infrastructure.config.models import DonchianConfig, N1V2Config, StrategyConfig
 from infrastructure.enums import RegimeLabel, SignalStrength, SignalType, Timeframe
 from infrastructure.exceptions import StrategyError
-from infrastructure.signals import TradingSignal
 from infrastructure.types import MLPrediction, OHLCV, AccountSnapshot, SignalContext
 from strategy.impls.donchian import DonchianStrategy
 
@@ -223,14 +222,17 @@ class TestMandatoryCases:
 
     # --- 6 ---
     @pytest.mark.asyncio()
-    async def test_hold_when_regime_rejected(
+    async def test_signal_generated_in_ranging_regime(
         self,
         strategy: DonchianStrategy,
         bullish_bars: tuple[OHLCV, ...],
     ) -> None:
+        """The RANGING hard veto was removed: a breakout signal that was
+        previously suppressed in a RANGING regime is now emitted."""
         context = _make_signal_context(bullish_bars, regime=RegimeLabel.RANGING)
         signals = await strategy.generate_signals(context)
-        assert len(signals) == 0
+        assert len(signals) == 1
+        assert signals[0].signal_type == SignalType.LONG
 
     # --- 7 ---
     @pytest.mark.asyncio()
@@ -441,14 +443,15 @@ class TestDonchianSpecific:
 
     # --- 5 ---
     @pytest.mark.asyncio()
-    async def test_ranging_regime_rejected_for_breakout_strategy(
+    async def test_ranging_regime_generates_breakout_signal(
         self,
         strategy: DonchianStrategy,
         bullish_bars: tuple[OHLCV, ...],
     ) -> None:
         context = _make_signal_context(bullish_bars, regime=RegimeLabel.RANGING)
         signals = await strategy.generate_signals(context)
-        assert len(signals) == 0
+        assert len(signals) == 1
+        assert signals[0].signal_type == SignalType.LONG
 
     # --- 6 ---
     @pytest.mark.asyncio()

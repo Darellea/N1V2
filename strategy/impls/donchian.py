@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import structlog
-from structlog.contextvars import bind_contextvars, unbind_contextvars
 
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import RegimeLabel, SignalStrength, SignalType
@@ -70,13 +69,14 @@ class DonchianStrategy(BaseStrategy):
             if len(context.bars) < self._period + 1:
                 return []
 
-            # -- regime check (before indicator computation) -----------------
+            # -- regime check (confidence weighting only — no hard veto) ------
+            # The RANGING hard veto was removed (3-window measurement: bypass
+            # beats active on primary +12.61% vs -4.54% and bear-2022H2 +17.82%
+            # vs +2.53%; Q1-2026 neutral). UNKNOWN still applies a 0.5 confidence
+            # penalty; regime is otherwise unused for suppression.
             regime = context.regime
             regime_penalty = Decimal("1.0")
             symbol = context.bars[0].symbol
-            if regime == RegimeLabel.RANGING:
-                self._logger.debug("donchian_trace", action="REGIME_RANGING", symbol=symbol, bar_ts=context.bars[-1].timestamp.isoformat())
-                return []
             if regime == RegimeLabel.UNKNOWN:
                 regime_penalty = Decimal("0.5")
 
