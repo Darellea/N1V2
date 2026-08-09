@@ -191,6 +191,23 @@ class ParquetDataLoader(IHistoricalDataProvider):
         return bars
 
 
+def resolve_parquet_path(
+    data_root: Path,
+    symbol: str,
+    timeframe: Timeframe,
+) -> Path | None:
+    """Resolve the parquet file that ``ParquetDataLoader`` would load.
+
+    Public wrapper around the private lookup so other components (e.g. the
+    backtest data manifest) can hash/inspect the exact same file.
+    """
+    symbol_dir = _SYMBOL_PATH_MAP.get(symbol)
+    tf_str = _TIMEFRAME_DIR_MAP.get(timeframe)
+    if symbol_dir is None or tf_str is None:
+        return None
+    return _find_parquet(data_root, symbol_dir, tf_str)
+
+
 def _find_parquet(
     data_root: Path,
     symbol_dir: str,

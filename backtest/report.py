@@ -15,6 +15,7 @@ from infrastructure.exceptions import BacktestError
 
 from portfolio.tracker import PortfolioTracker
 
+from backtest.data_manifest import write_data_manifest
 from backtest.simulator import BacktestResult
 
 logger = structlog.get_logger(__name__)
@@ -496,6 +497,14 @@ class BacktestReportGenerator:
         # HTML — inline CSS only
         html = self._build_html(result, report)
         await asyncio_to_thread_write(html_path, html)
+
+        # Data-versioning manifest — ties this run to its exact data snapshot
+        await write_data_manifest(
+            self._config,
+            result,
+            self._report_dir,
+            timestamp,
+        )
 
         logger.info(
             "backtest_report_written",
