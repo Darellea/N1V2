@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from core.bot_engine import BotEngine, EVENT_BOT_SHUTDOWN, EVENT_BOT_SHUTDOWN_REQUESTED, _POLL_FAILURE_THRESHOLD
+from core.bot_engine import (
+    BotEngine,
+    EVENT_BOT_SHUTDOWN,
+    EVENT_BOT_SHUTDOWN_REQUESTED,
+    _POLL_FAILURE_THRESHOLD,
+    install_signal_handlers,
+)
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, SignalStrength, Timeframe, TradingMode
 from infrastructure.events import Event, EVENT_ORDER_FILLED
@@ -78,6 +86,63 @@ class TestBotEngine:
         assert not engine._shutdown_event.is_set()
         await engine.stop()
         assert engine._shutdown_event.is_set()
+
+    async def test_windows_signal_fallback_schedules_shutdown(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """H-07: fallback installs a stdlib handler that schedules engine shutdown.
+
+        Simulates Windows by mocking ``loop.add_signal_handler`` to raise
+        ``NotImplementedError`` and capturing the ``signal.signal`` callback.
+        Invoking that callback must bridge into the running event loop and
+        actually trigger engine shutdown.
+        """
+        engine = self._make_engine(config, event_bus)
+        loop = asyncio.get_running_loop()
+        registered: list[tuple[signal.Signals, Callable[[int, object], None]]] = []
+
+        def _capture_signal(
+            signum: signal.Signals, handler: Callable[[int, object], None],
+        ) -> None:
+            registered.append((signum, handler))
+
+        with (
+            patch.object(
+                loop,
+                "add_signal_handler",
+                side_effect=NotImplementedError("no signal support on this platform"),
+            ),
+            patch("core.bot_engine.signal.signal", side_effect=_capture_signal),
+        ):
+            install_signal_handlers(loop, engine._signal_handler)
+
+        # The fallback registered a stdlib handler for SIGTERM and SIGINT.
+        assert len(registered) == 2
+        sig, stdlib_handler = registered[0]
+        assert sig is signal.SIGTERM
+
+        # Simulate the OS delivering SIGTERM through the stdlib callback.
+        stdlib_handler(sig, None)
+        # Give the bridged task a few loop turns to run engine.stop().
+        for _ in range(10):
+            if engine._shutdown_event.is_set():
+                break
+            await asyncio.sleep(0)
+        assert engine._shutdown_event.is_set()
+
+    async def test_posix_signal_path_never_uses_signal_signal(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """H-07: Linux path unchanged — add_signal_handler only, no fallback."""
+        engine = self._make_engine(config, event_bus)
+        loop = asyncio.get_running_loop()
+        with (
+            patch.object(loop, "add_signal_handler") as mock_add,
+            patch("core.bot_engine.signal.signal") as mock_signal,
+        ):
+            install_signal_handlers(loop, engine._signal_handler)
+        assert mock_add.call_count == 2
+        mock_signal.assert_not_called()
 
     async def test_stop_emits_bot_shutdown_event(
         self, config: N1V2Config, event_bus: FakeEventBus

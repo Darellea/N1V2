@@ -23,7 +23,6 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
 
 import argparse
 import asyncio
-import signal
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,6 +36,7 @@ from infrastructure.events import EventBus
 from infrastructure.observability.health import get_health_registry
 
 from api.server import create_app, run_server
+from core.bot_engine import install_signal_handlers
 from core.factory import BotFactory
 from notifier.discord import DiscordWebhookNotifier
 from notifier.dispatcher import NotificationDispatcher
@@ -323,11 +323,7 @@ async def main() -> None:
         await dispatcher.stop()
 
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(sig, lambda: asyncio.create_task(_shutdown()))
-        except (NotImplementedError, ValueError):
-            pass
+    install_signal_handlers(loop, lambda sig: _shutdown())
 
     bot_task = asyncio.create_task(bot_engine.start())
     server_task = asyncio.create_task(run_server(app, config))

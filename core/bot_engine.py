@@ -21,7 +21,7 @@ from dataclasses import asdict, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Coroutine
 
 from collections import deque, defaultdict
 
@@ -137,6 +137,58 @@ def _read_json(path: Path) -> dict[str, Any]:
     """Read and return parsed JSON from *path*."""
     with open(path, "r", encoding="utf-8") as fh:
         return json.load(fh)  # type: ignore[no-any-return]
+
+
+def install_signal_handlers(
+    loop: asyncio.AbstractEventLoop,
+    handler: Callable[[signal.Signals], Coroutine[Any, Any, None]],
+) -> None:
+    """Register SIGTERM/SIGINT shutdown handlers with a Windows-safe fallback.
+
+    On POSIX this uses ``loop.add_signal_handler``, so Linux behavior is
+    unchanged and the fallback path is never reached.  On Windows
+    ``loop.add_signal_handler`` raises ``NotImplementedError``; we fall back
+    to ``signal.signal`` with a synchronous callback that bridges the OS
+    signal handoff back into the running event loop via
+    ``loop.call_soon_threadsafe`` — running the exact same async shutdown
+    coroutine on the loop thread.
+    """
+
+    def _schedule(sig: signal.Signals) -> None:
+        asyncio.create_task(handler(sig))
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            # add_signal_handler invokes the callback with the *args it was given
+            loop.add_signal_handler(sig, _schedule, sig)
+        except NotImplementedError:
+            # Windows: add_signal_handler is not implemented. Bridge the
+            # stdlib signal.signal callback into the event loop.
+
+            def _sync_shutdown(
+                _signum: int,
+                _frame: object,
+                *,
+                s: signal.Signals = sig,
+            ) -> None:
+                loop.call_soon_threadsafe(_schedule, s)
+
+            try:
+                signal.signal(sig, _sync_shutdown)
+            except (NotImplementedError, ValueError):
+                # Signal delivery not supported on this platform — log and
+                # continue; KeyboardInterrupt (Ctrl+C) remains the backstop.
+                logger.warning(
+                    "signal_handler_fallback_unavailable",
+                    signal=sig.name,
+                )
+        except ValueError:
+            # add_signal_handler raised ValueError (loop not running in the
+            # main thread); signal.signal would hit the same limitation.
+            logger.warning(
+                "signal_handler_unavailable",
+                signal=sig.name,
+            )
 
 
 class BotEngine:
@@ -259,14 +311,9 @@ class BotEngine:
             self._on_order_filled,
         )
 
-        # Register signal handlers for graceful termination
+        # Register signal handlers for graceful termination (POSIX + Windows)
         loop = asyncio.get_running_loop()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            try:
-                loop.add_signal_handler(sig, lambda s=sig: asyncio.create_task(self._signal_handler(s)))
-            except (NotImplementedError, ValueError):
-                # Windows: add_signal_handler not supported
-                pass
+        install_signal_handlers(loop, self._signal_handler)
 
         # Start watchdog monitoring
         await self._watchdog.start()
