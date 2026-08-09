@@ -69,7 +69,7 @@ class _FakeExchange:
         self.cancel_fail_for: set[str] = set()
 
     def _ccxt_order(self, order_id: str, client_order_id: str, status: str) -> dict[str, object]:
-        filled = 1.0 if status in ("closed", "filled") else 0.0
+        filled = 0.19 if status in ("closed", "filled") else 0.0
         return {
             "id": order_id,
             "clientOrderId": client_order_id,
@@ -151,7 +151,7 @@ def _build_rig(**fx_kwargs: Any) -> _Rig:
     cfg.exchange.base_url = "https://test.exchange"
     cfg.execution.fill_timeout_seconds = 2
     cfg.execution.ws_poll_interval_seconds = 1
-    cfg.portfolio.initial_cash = Decimal("1000000")
+    cfg.portfolio.initial_cash = Decimal("10000")
 
     bus = EventBus()
     idempotency = IdempotencyRegistry(cfg.execution.idempotency_ttl_seconds)
@@ -172,7 +172,7 @@ def _build_rig(**fx_kwargs: Any) -> _Rig:
         max_position_size=Decimal("2"),
         risk_score=0.5,
     )
-    risk.size_position.return_value = Decimal("1.0")
+    risk.size_position.return_value = Decimal("0.19")
 
     engine = BotEngine(
         mode=TradingMode.LIVE,
@@ -243,7 +243,7 @@ class TestRetryComposition:
         """A retryable ccxt failure is retried; the retry reaches the exchange."""
         rig.fx.fail_create_count = 1  # first create_order raises NetworkError
 
-        await rig.engine._submit_order_with_retry(_signal(), Decimal("1.0"), _stops())
+        await rig.engine._submit_order_with_retry(_signal(), Decimal("0.19"), _stops())
 
         assert rig.fx.create_order_calls == 2
         assert len(rig.fx.accepted) == 1
@@ -255,13 +255,13 @@ class TestRetryComposition:
         rig.fx.fail_create_count = 1
         rig.fx.poll_status = "closed"  # fill discovered by the poll loop
 
-        report = await rig.engine._submit_order_with_retry(_signal(), Decimal("1.0"), _stops())
+        report = await rig.engine._submit_order_with_retry(_signal(), Decimal("0.19"), _stops())
 
         assert report.status == "FILLED", (
             "retry succeeded but submit_order did not confirm the fill; "
             f"got status={report.status!r} qty={report.filled_quantity}"
         )
-        assert report.filled_quantity == Decimal("1.0"), (
+        assert report.filled_quantity == Decimal("0.19"), (
             "fill report must carry the actual filled quantity from the poll "
             f"discovery, got {report.filled_quantity}"
         )
@@ -280,7 +280,7 @@ class TestLostResponse:
         signal = _signal()
 
         with pytest.raises(ExecutionError):
-            await rig.engine._submit_order_with_retry(signal, Decimal("1.0"), _stops())
+            await rig.engine._submit_order_with_retry(signal, Decimal("0.19"), _stops())
 
         # Exactly one order reached the exchange — never two.
         assert rig.fx.create_order_calls == 2, (
@@ -312,7 +312,7 @@ class TestSlowFillReconciliation:
             "position was not opened despite the order being filled — "
             "the H-10 reconciliation did not reach the portfolio tracker"
         )
-        assert position.quantity == Decimal("1.0"), (
+        assert position.quantity == Decimal("0.19"), (
             "position must be opened with the actual filled quantity, "
             f"got {position.quantity}"
         )
@@ -335,7 +335,7 @@ class TestInstantFillReconciliation:
         rig.fx.create_status = "closed"
         signal = _signal()
 
-        report = await rig.engine._submit_order_with_retry(signal, Decimal("1.0"), _stops())
+        report = await rig.engine._submit_order_with_retry(signal, Decimal("0.19"), _stops())
 
         assert report.status == "FILLED", (
             "an instantly-filled order reported PENDING — it will never be "
@@ -351,7 +351,7 @@ class TestInstantFillReconciliation:
 class TestShutdownCancellation:
     async def _open_order(self, rig: _Rig, symbol: str) -> str:
         signal = TradingSignalFactory.build(symbol=symbol)
-        pending = await rig.executor.submit_order(signal, Decimal("1.0"), _stops())
+        pending = await rig.executor.submit_order(signal, Decimal("0.19"), _stops())
         assert pending.status == "PENDING"
         return pending.order_id
 
