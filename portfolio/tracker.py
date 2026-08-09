@@ -592,7 +592,8 @@ class PortfolioTracker:
         """Reconcile tracked positions against the exchange.
 
         If ``client`` is ``None``, returns immediately.
-        Fetches open positions from the exchange via ``asyncio.to_thread()``,
+        Fetches open positions from the exchange via
+        ``client.fetch_positions()`` (async, rate-limited),
         compares against ``_positions``, logs discrepancies.
         Does **not** auto-correct — logs only and emits
         ``PortfolioReconciliationWarning`` event on mismatch.
@@ -602,9 +603,9 @@ class PortfolioTracker:
 
         async with self._lock:
             try:
-                # Fetch positions from exchange (blocking call via to_thread)
+                # Fetch positions from the exchange client (async, rate-limited)
                 exchange_positions: dict[str, dict[str, Any]] = (
-                    await asyncio.to_thread(self._fetch_exchange_positions)
+                    await self._fetch_exchange_positions()
                 )
 
                 for symbol, tracked_pos in list(self._positions.items()):
@@ -715,16 +716,17 @@ class PortfolioTracker:
             await asyncio.sleep(interval)
             await self.reconcile()
 
-    def _fetch_exchange_positions(self) -> dict[str, dict[str, Any]]:  # noqa: ANN401
-        """Synchronous call to fetch positions from the exchange client.
+    async def _fetch_exchange_positions(self) -> dict[str, dict[str, Any]]:  # noqa: ANN401
+        """Fetch positions from the exchange client via its async ``fetch_positions``.
 
         Returns a dict keyed by symbol with position data.
         """
         # Exchange position payloads are untyped dict responses from external API — Any is unavoidable
         if not hasattr(self._client, "fetch_positions"):
             return {}
-        # The exchange client's fetch_positions is a blocking ccxt call
-        raw = self._client.fetch_positions()  # type: ignore[union-attr]
+        # The exchange client's fetch_positions is the async ccxt wrapper
+        # (rate-limited, retry-classified via ExecutionError).
+        raw = await self._client.fetch_positions()  # type: ignore[union-attr]
         result: dict[str, dict[str, Any]] = {}
         for item in raw:
             sym: str = item.get("symbol", "")

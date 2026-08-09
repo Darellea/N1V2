@@ -84,6 +84,15 @@ class BaseExchangeClient(ABC):
         """Fetch raw OHLCV data.  The caller is responsible for typing the result."""
 
     @abstractmethod
+    async def fetch_positions(self) -> list[dict[str, Any]]:
+        """Fetch open positions for portfolio reconciliation.
+
+        Returned dicts carry ``symbol`` plus a normalized ``size`` — the
+        base-currency position quantity as a string — which is the exact shape
+        consumed by ``PortfolioTracker.reconcile()``.
+        """
+
+    @abstractmethod
     async def subscribe_order_updates(
         self,
         callback: Callable[[ExecutionReport], Awaitable[None]],
@@ -346,6 +355,19 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             })
         return result  # noqa: ANN401 — raw OHLCV dicts; caller types them
 
+    async def fetch_positions(self) -> list[dict[str, Any]]:
+        await self._rate_limiter.acquire_read()
+        raw = await self._call("fetch_positions")
+
+        result: list[dict[str, Any]] = []
+        for item in raw:
+            symbol: str = str(item.get("symbol", ""))
+            contracts = Decimal(str(item.get("contracts", 0) or 0))
+            contract_size = Decimal(str(item.get("contractSize", 1) or 1))
+            size = (contracts * contract_size).normalize()
+            result.append({"symbol": symbol, "size": str(size)})
+        return result
+
     async def subscribe_order_updates(
         self,
         callback: Callable[[ExecutionReport], Awaitable[None]],
@@ -521,6 +543,19 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
                 "close": candle[4],
                 "volume": candle[5],
             })
+        return result
+
+    async def fetch_positions(self) -> list[dict[str, Any]]:
+        await self._rate_limiter.acquire_read()
+        raw = await self._call("fetch_positions")
+
+        result: list[dict[str, Any]] = []
+        for item in raw:
+            symbol: str = str(item.get("symbol", ""))
+            contracts = Decimal(str(item.get("contracts", 0) or 0))
+            contract_size = Decimal(str(item.get("contractSize", 1) or 1))
+            size = (contracts * contract_size).normalize()
+            result.append({"symbol": symbol, "size": str(size)})
         return result
 
     async def subscribe_order_updates(

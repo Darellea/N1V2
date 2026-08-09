@@ -74,6 +74,24 @@ class TestBybitClient:
                 await client.fetch_ohlcv("BTC/USDT", "1h", 10)
                 mock_acquire.assert_awaited_once()
 
+    async def test_fetch_positions_uses_acquire_read_and_call(self, client: BybitClient) -> None:
+        raw_positions = [
+            {"symbol": "BTC/USDT", "contracts": 0.01, "contractSize": 1.0},
+            {"symbol": "ETH/USDT", "contracts": 2.5, "contractSize": 0.001},
+            {"symbol": "SOL/USDT", "contracts": 3},
+        ]
+        with patch.object(client, "_call", new=AsyncMock(return_value=raw_positions)) as mock_call:
+            with patch.object(client._rate_limiter, "acquire_read", new=AsyncMock()) as mock_acquire:
+                positions = await client.fetch_positions()
+        mock_call.assert_awaited_once_with("fetch_positions")
+        mock_acquire.assert_awaited_once()
+        # H-06 reconcile shape: symbol + normalized base-currency size (string)
+        assert positions == [
+            {"symbol": "BTC/USDT", "size": "0.01"},
+            {"symbol": "ETH/USDT", "size": "0.0025"},
+            {"symbol": "SOL/USDT", "size": "3"},
+        ]
+
     async def test_subscribe_order_updates_starts_polling(self, client: BybitClient) -> None:
         callback = AsyncMock()
         await client.subscribe_order_updates(callback)
@@ -162,6 +180,24 @@ class TestBinanceClient:
             with patch.object(client._rate_limiter, "acquire_read", new=AsyncMock()) as mock_acquire:
                 await client.fetch_ohlcv("BTC/USDT", "1h", 10)
                 mock_acquire.assert_awaited_once()
+
+    async def test_fetch_positions_uses_acquire_read_and_call(self, client: BinanceClient) -> None:
+        raw_positions = [
+            {"symbol": "BTC/USDT", "contracts": 0.01, "contractSize": 1.0},
+            {"symbol": "ETH/USDT", "contracts": 2.5, "contractSize": 0.001},
+            {"symbol": "SOL/USDT", "contracts": 3},
+        ]
+        with patch.object(client, "_call", new=AsyncMock(return_value=raw_positions)) as mock_call:
+            with patch.object(client._rate_limiter, "acquire_read", new=AsyncMock()) as mock_acquire:
+                positions = await client.fetch_positions()
+        mock_call.assert_awaited_once_with("fetch_positions")
+        mock_acquire.assert_awaited_once()
+        # H-06 reconcile shape: symbol + normalized base-currency size (string)
+        assert positions == [
+            {"symbol": "BTC/USDT", "size": "0.01"},
+            {"symbol": "ETH/USDT", "size": "0.0025"},
+            {"symbol": "SOL/USDT", "size": "3"},
+        ]
 
     async def test_subscribe_order_updates_starts_polling(self, client: BinanceClient) -> None:
         callback = AsyncMock()

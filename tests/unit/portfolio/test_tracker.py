@@ -34,7 +34,7 @@ def tracker_with_client(event_bus, config):
     cfg = copy.deepcopy(config)
     cfg.portfolio.initial_cash = Decimal("10000")
     client = MagicMock()
-    client.fetch_positions.return_value = []
+    client.fetch_positions = AsyncMock(return_value=[])
     event_bus.subscribe = AsyncMock()
     event_bus.unsubscribe = MagicMock()
     return PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
@@ -112,7 +112,7 @@ class TestPortfolioTracker:
         cfg = copy.deepcopy(config)
         cfg.portfolio.initial_cash = Decimal("10000")
         client = MagicMock()
-        client.fetch_positions.return_value = []
+        client.fetch_positions = AsyncMock(return_value=[])
         tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
 
         report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
@@ -124,6 +124,56 @@ class TestPortfolioTracker:
 
         warnings = [e for e in event_bus.published if e.name == EVENT_PORTFOLIO_RECONCILIATION_WARNING]
         assert len(warnings) == 1
+        assert warnings[0].payload.symbol == "BTC/USDT"
+        assert warnings[0].payload.expected_qty == Decimal("0.01")
+        assert warnings[0].payload.actual_qty == Decimal("0")
+
+    async def test_reconcile_emits_warning_on_exchange_quantity_mismatch(self, config, event_bus):
+        """H-06: exchange reports a different size than the tracker — warning emitted."""
+        from decimal import Decimal
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        client = MagicMock()
+        client.fetch_positions = AsyncMock(return_value=[
+            {"symbol": "BTC/USDT", "size": "0.005"},
+        ])
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
+
+        report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("45000"), take_profit=Decimal("55000"))
+        await tracker.open_position(report, signal, stops)
+
+        await tracker.reconcile()
+
+        warnings = [e for e in event_bus.published if e.name == EVENT_PORTFOLIO_RECONCILIATION_WARNING]
+        assert len(warnings) == 1
+        assert warnings[0].payload.symbol == "BTC/USDT"
+        assert warnings[0].payload.expected_qty == Decimal("0.01")
+        assert warnings[0].payload.actual_qty == Decimal("0.005")
+
+    async def test_reconcile_no_warning_when_exchange_matches(self, config, event_bus):
+        """H-06: tracker and exchange agree — no false-positive warning."""
+        from decimal import Decimal
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg.portfolio.initial_cash = Decimal("10000")
+        client = MagicMock()
+        client.fetch_positions = AsyncMock(return_value=[
+            {"symbol": "BTC/USDT", "size": "0.01"},
+        ])
+        tracker = PortfolioTracker(config=cfg, event_bus=event_bus, client=client)
+
+        report = ExecutionReportFactory.build(symbol="BTC/USDT", side="BUY")
+        signal = TradingSignalFactory.build(symbol="BTC/USDT", signal_type=SignalType.LONG)
+        stops = StopLevels(stop_loss=Decimal("45000"), take_profit=Decimal("55000"))
+        await tracker.open_position(report, signal, stops)
+
+        await tracker.reconcile()
+
+        warnings = [e for e in event_bus.published if e.name == EVENT_PORTFOLIO_RECONCILIATION_WARNING]
+        assert len(warnings) == 0
 
     async def test_start_starts_reconciliation_loop(self, tracker):
         await tracker.start()

@@ -50,6 +50,7 @@ class MockClient(BaseExchangeClient):
         self._cancel_order: AsyncMock = AsyncMock(return_value=True)
         self._fetch_order: AsyncMock = AsyncMock()
         self._fetch_ohlcv: AsyncMock = AsyncMock(return_value=[])
+        self._fetch_positions: AsyncMock = AsyncMock(return_value=[])
         self._order_manager = OrderManager()
 
     async def submit_order(self, signal: TradingSignal, size: Decimal, stops: StopLevels) -> ExecutionReport:
@@ -69,6 +70,10 @@ class MockClient(BaseExchangeClient):
 
     async def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int) -> list[dict[str, object]]:
         result = await self._fetch_ohlcv(symbol, timeframe, limit)
+        return cast("list[dict[str, object]]", result)
+
+    async def fetch_positions(self) -> list[dict[str, object]]:
+        result = await self._fetch_positions()
         return cast("list[dict[str, object]]", result)
 
     async def subscribe_order_updates(self, callback: Callable[[ExecutionReport], Awaitable[None]]) -> None:
