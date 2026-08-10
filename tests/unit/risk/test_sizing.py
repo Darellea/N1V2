@@ -104,9 +104,10 @@ class TestKellySizer:
         assert result == Decimal("0.1")
 
     async def test_kelly_bootstrap_threshold_configurable(self) -> None:
-        """Set bootstrap_trades=5, provide 5 trades -> live path used."""
+        """Set transition window to [4, 5], provide 5 trades -> live path used."""
         cfg = N1V2Config()
-        cfg.risk.kelly_bootstrap_trades = 5
+        cfg.risk.kelly_transition_start = 4
+        cfg.risk.kelly_transition_end = 5
         sizer = KellySizer(cfg)
         signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
         acc = AccountSnapshot(
@@ -137,7 +138,8 @@ class TestKellySizer:
         stop_distance = 5% of price, initial_cash=10000.
         """
         cfg = N1V2Config()
-        cfg.risk.kelly_bootstrap_trades = 20
+        cfg.risk.kelly_transition_start = 19
+        cfg.risk.kelly_transition_end = 20
         sizer = KellySizer(cfg)
         signal = TradingSignalFactory.build(metadata={"stop_price": "47500"})
         acc = AccountSnapshot(
@@ -180,7 +182,8 @@ class TestKellySizer:
         This fallback path must be unaffected by the dimensional fix.
         """
         cfg = N1V2Config()
-        cfg.risk.kelly_bootstrap_trades = 20
+        cfg.risk.kelly_transition_start = 19
+        cfg.risk.kelly_transition_end = 20
         sizer = KellySizer(cfg)
         signal = TradingSignalFactory.build(metadata={"stop_price": "49000"})
         acc = AccountSnapshot(
@@ -203,6 +206,69 @@ class TestKellySizer:
         # Must match FixedFractionalSizer directly
         ff_result = await FixedFractionalSizer(cfg).calculate(signal, acc, _decision())
         assert result == ff_result
+
+    async def test_kelly_transition_blend_monotonic_no_discontinuity(self) -> None:
+        """Linear blend over the transition window is monotonic and continuous.
+
+        Sequence: one 1.0R loss followed by 2.0R wins -> win rate (and hence
+        the Kelly size) rises monotonically with trade count.  With transition
+        window [5, 10] the size must:
+          - equal FixedFractional at/ below the window (N=4, N=5),
+          - equal pure Kelly at the window end (N=10),
+          - be monotonic non-decreasing across the whole ramp,
+          - have no single step larger than 2x the average ramp slope (the old
+            hard switch produced a single step >= 4x the slope).
+        """
+        cfg = N1V2Config()
+        cfg.risk.kelly_transition_start = 5
+        cfg.risk.kelly_transition_end = 10
+        sizer = KellySizer(cfg)
+        signal = TradingSignalFactory.build(metadata={"stop_price": "10000"})
+        decision = RiskDecision(
+            approved=True, reason="ok",
+            max_position_size=Decimal("1.0"), risk_score=0.0,
+        )
+
+        def account_at(n: int) -> AccountSnapshot:
+            return AccountSnapshot(
+                balance=Decimal("10000"), equity=Decimal("10000"),
+                used_margin=Decimal("0"), free_margin=Decimal("10000"),
+                timestamp=_TS,
+                win_count=n - 1, loss_count=1,
+                avg_win=Decimal("2.0"), avg_loss=Decimal("1.0"),
+                expectancy=Decimal("0"),
+            )
+
+        def kelly_units(n: int) -> Decimal:
+            # Mirrors the pure half-Kelly path: entry 50000, stop 10000,
+            # distance 40000, notional cap = max_position_size * cash / entry.
+            win_rate = Decimal(n - 1) / Decimal(n)
+            raw = (win_rate * Decimal("2.0") - (Decimal("1") - win_rate) * Decimal("1.0")) / Decimal("2.0")
+            half = raw * Decimal("0.5")
+            fraction = max(min(half, decision.max_position_size), Decimal("0"))
+            units = (fraction * Decimal("10000")) / Decimal("40000")
+            notional_cap = (decision.max_position_size * Decimal("10000")) / Decimal("50000")
+            return min(units, notional_cap)
+
+        fixed = await FixedFractionalSizer(cfg).calculate(signal, account_at(4), decision)
+        assert fixed == Decimal("0.005")  # 200 risk / 40000 distance
+
+        sizes = {
+            n: await sizer.calculate(signal, account_at(n), decision)
+            for n in range(4, 11)
+        }
+
+        # Pure fixed below / at window start; pure Kelly at window end
+        assert sizes[4] == fixed
+        assert sizes[5] == fixed
+        assert sizes[10] == kelly_units(10)
+
+        # Monotonic non-decreasing across the whole ramp
+        assert all(sizes[n] <= sizes[n + 1] for n in range(4, 10))
+
+        # No cliff: every single step stays below 2x the average ramp slope
+        step_bound = Decimal("2") * (kelly_units(10) - fixed) / Decimal("5")
+        assert all(sizes[n + 1] - sizes[n] <= step_bound for n in range(5, 10))
 
 
 class TestFixedFractionalSizer:

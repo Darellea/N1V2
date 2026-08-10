@@ -32,10 +32,11 @@ class KellySizer(BasePositionSizer):
     """Half-Kelly position sizer.
 
     Uses live account statistics (R-multiples from closed trades) once
-    the bootstrap threshold is reached.  Below that threshold, delegates
-    to ``FixedFractionalSizer`` for conservative fixed-fraction sizing.
-
-    The bootstrap threshold is controlled by ``risk.kelly_bootstrap_trades``.
+    enough trades have been observed.  Size is a linear blend between
+    ``FixedFractionalSizer`` and pure half-Kelly across the transition
+    window: below ``risk.kelly_transition_start`` trades it is pure
+    FixedFractional, at/above ``risk.kelly_transition_end`` it is pure
+    Kelly, and linearly interpolated between the two.
 
     Kelly formula (variable win/loss sizes)::
 
@@ -53,16 +54,45 @@ class KellySizer(BasePositionSizer):
         account: AccountSnapshot,
         decision: RiskDecision,
     ) -> Decimal:
-        bootstrap_threshold = self._config.risk.kelly_bootstrap_trades
+        total = account.win_count + account.loss_count
+        transition_start = self._config.risk.kelly_transition_start
+        transition_end = self._config.risk.kelly_transition_end
 
-        if account.win_count + account.loss_count < bootstrap_threshold:
-            # Cold start — delegate to FixedFractionalSizer
-            # Trades at conservative fixed % until edge is measured
-            return await FixedFractionalSizer(self._config).calculate(
-                signal, account, decision,
+        if total <= transition_start:
+            weight = Decimal("0")
+        elif total >= transition_end:
+            weight = Decimal("1")
+        else:
+            weight = Decimal(total - transition_start) / Decimal(
+                transition_end - transition_start,
             )
 
-        # Live path — use real R-multiple history
+        fixed_size = await FixedFractionalSizer(self._config).calculate(
+            signal, account, decision,
+        )
+        if weight == Decimal("0"):
+            return fixed_size
+
+        kelly_size = await self._kelly_size(signal, account, decision)
+        if kelly_size is None:
+            # A Kelly fallback guard (zero averages / negative fraction)
+            # triggered during the window — degrade this bar to pure
+            # FixedFractional.
+            return fixed_size
+        if weight == Decimal("1"):
+            return kelly_size
+        return fixed_size * (Decimal("1") - weight) + kelly_size * weight
+
+    async def _kelly_size(
+        self,
+        signal: TradingSignal,
+        account: AccountSnapshot,
+        decision: RiskDecision,
+    ) -> Decimal | None:
+        """Pure half-Kelly size, or ``None`` when a fallback guard triggers.
+
+        Only called with ``win_count + loss_count >= kelly_transition_start``.
+        """
         total = account.win_count + account.loss_count
         win_rate = Decimal(account.win_count) / Decimal(total)
         avg_win = account.avg_win    # mean positive R
@@ -76,9 +106,7 @@ class KellySizer(BasePositionSizer):
                 loss_count=account.loss_count,
                 avg_win=str(avg_win),
             )
-            return await FixedFractionalSizer(self._config).calculate(
-                signal, account, decision,
-            )
+            return None
         if avg_loss == Decimal("0"):
             logger.warning(
                 "kelly_zero_avgloss_fallback",
@@ -86,9 +114,7 @@ class KellySizer(BasePositionSizer):
                 loss_count=account.loss_count,
                 avg_loss=str(avg_loss),
             )
-            return await FixedFractionalSizer(self._config).calculate(
-                signal, account, decision,
-            )
+            return None
 
         q = Decimal("1") - win_rate
         # Kelly: f = W/A - (1-W)/B where A=avg_win, B=avg_loss
@@ -108,9 +134,7 @@ class KellySizer(BasePositionSizer):
                 raw_fraction=str(raw_fraction),
                 half_kelly=str(half_kelly),
             )
-            return await FixedFractionalSizer(self._config).calculate(
-                signal, account, decision,
-            )
+            return None
         if signal.current_price <= Decimal("0"):
             return Decimal("0")
 

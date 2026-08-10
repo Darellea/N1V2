@@ -44,7 +44,7 @@ Three implementations, selected via `config.risk.sizing_algorithm`:
 
 | Sizer | Algorithm | Details |
 |-------|-----------|---------|
-| **KellySizer** (default) | Half-Kelly | Uses live R-multiple stats after bootstrap threshold (`kelly_bootstrap_trades`). Falls back to FixedFractional below threshold. Formula: `f* = (W/A - Q/B) * 0.5` |
+| **KellySizer** (default) | Half-Kelly | Linear blend FixedFractional → Half-Kelly across `kelly_transition_start`→`kelly_transition_end` trades (pure FixedFractional below, pure Kelly at/after). Any Kelly guard (zero averages / negative fraction) degrades to FixedFractional. Formula: `f* = (W/A - Q/B) * 0.5` |
 | **FixedFractionalSizer** | Fixed fraction | `size = (equity * risk_per_trade_pct * size_multiplier) / (entry - stop)` |
 | **VolatilityAdjustedSizer** | Target volatility | Base from FixedFractional, scaled by `target_vol / realized_vol`, clamped to [0.5, 2.0]. Optional regime scaling. |
 

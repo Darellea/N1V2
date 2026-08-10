@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from infrastructure.config.defaults import (
     DEFAULT_API_API_KEY,
@@ -92,7 +92,8 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_REWARD_RISK_RATIO,
     DEFAULT_RISK_RISK_PER_TRADE_PCT,
     DEFAULT_RISK_TARGET_VOLATILITY,
-    DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES,
+    DEFAULT_RISK_KELLY_TRANSITION_START,
+    DEFAULT_RISK_KELLY_TRANSITION_END,
     DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT,
     DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT,
     DEFAULT_RISK_MIN_REWARD_RISK_RATIO,
@@ -152,7 +153,8 @@ class RiskConfig(BaseModel):
     max_daily_loss_usdt: Decimal = DEFAULT_RISK_MAX_DAILY_LOSS_USDT
     min_ml_confidence: Decimal = DEFAULT_RISK_MIN_ML_CONFIDENCE
     ml_contradiction_threshold: Decimal = DEFAULT_RISK_ML_CONTRADICTION_THRESHOLD
-    kelly_bootstrap_trades: int = DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES
+    kelly_transition_start: int = DEFAULT_RISK_KELLY_TRANSITION_START
+    kelly_transition_end: int = DEFAULT_RISK_KELLY_TRANSITION_END
     max_symbol_exposure_pct: Decimal = DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT
     max_total_exposure_pct: Decimal = DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT
     min_reward_risk_ratio: Decimal = DEFAULT_RISK_MIN_REWARD_RISK_RATIO
@@ -173,6 +175,15 @@ class RiskConfig(BaseModel):
                 f"min_reward_risk_ratio must be > 0, got {v}",
             )
         return v
+
+    @model_validator(mode="after")
+    def _kelly_transition_window_must_be_ordered(self) -> RiskConfig:
+        if self.kelly_transition_end <= self.kelly_transition_start:
+            raise ValueError(
+                "kelly_transition_end must be > kelly_transition_start, got "
+                f"start={self.kelly_transition_start}, end={self.kelly_transition_end}",
+            )
+        return self
 
 
 class MLConfig(BaseModel):

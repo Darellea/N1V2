@@ -45,7 +45,8 @@ DEFAULT_RISK_FIXED_STOP_PCT: Decimal = Decimal("0.02")
 DEFAULT_RISK_MAX_DAILY_LOSS_USDT: Decimal = Decimal("1000.00")
 DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.0")  # aligned with validated production config — see session handoff; 0.6 would create a dead zone with ml_contradiction_threshold=0.40 if config/default.json is ever absent
 DEFAULT_RISK_ML_CONTRADICTION_THRESHOLD: Decimal = Decimal("0.40")
-DEFAULT_RISK_KELLY_BOOTSTRAP_TRADES: int = 30
+DEFAULT_RISK_KELLY_TRANSITION_START: int = 15
+DEFAULT_RISK_KELLY_TRANSITION_END: int = 25
 DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT: Decimal = Decimal("0.20")
 DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT: Decimal = Decimal("0.80")
 DEFAULT_RISK_MIN_REWARD_RISK_RATIO: Decimal = Decimal("1.5")

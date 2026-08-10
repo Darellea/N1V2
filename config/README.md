@@ -25,7 +25,8 @@ JSON configuration files for the N1V2 trading framework. Loaded by `infrastructu
 | `risk.ml_contradiction_threshold` | Decimal | `"0.40"` | Confidence above which ML contradiction suppresses signal |
 | `risk.atr_multiplier` | Decimal | `4.0` | ATR multiplier for stop distance |
 | `risk.min_ml_confidence` | Decimal | `0.0` | Minimum ML confidence to keep signal (currently no-op) |
-| `risk.kelly_bootstrap_trades` | int | `20` | Trades before Kelly uses live stats |
+| `risk.kelly_transition_start` | int | `15` | Trades below which Kelly sizing is pure FixedFractional |
+| `risk.kelly_transition_end` | int | `25` | Trades at/after which Kelly sizing is at full weight |
 
 ### Backtest
 
