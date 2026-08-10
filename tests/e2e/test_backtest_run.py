@@ -51,12 +51,12 @@ class TestBacktestRun:
                 "start_date": "2024-01-01T00:00:00Z",
                 "end_date": "2024-01-02T00:00:00Z",
                 "initial_capital": "100000",
-                "report_dir": str(tmp_path),
+                "reports_dir": str(tmp_path),
             },
             risk={
                 "min_ml_confidence": "0.0",
                 "max_drawdown_pct": "10.0",
-                "max_consecutive_losses": 10,
+                "circuit_breaker_loss_streak": 10,
                 "max_daily_loss": "10000",
             },
             strategy={

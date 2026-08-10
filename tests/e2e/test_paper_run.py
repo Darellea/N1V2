@@ -54,7 +54,7 @@ class TestPaperRun:
             risk={
                 "min_ml_confidence": "0.0",
                 "max_drawdown_pct": "10.0",
-                "max_consecutive_losses": 10,
+                "circuit_breaker_loss_streak": 10,
                 "max_daily_loss_usdt": "10000",
             },
             api={"api_key": "test-api-key"},

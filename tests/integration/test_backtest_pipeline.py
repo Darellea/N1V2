@@ -200,7 +200,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         )
 
         # Point report dir to tmp_path
-        config.backtest.report_dir = str(tmp_path)
+        config.backtest.reports_dir = str(tmp_path)
 
         tracker = AsyncMock(spec=["get_r_history", "get_total_fees_paid", "get_closed_trades"])
         tracker.get_r_history.return_value = [
@@ -282,7 +282,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         # Point report dir to tmp_path
         from pathlib import Path as P
         report_dir = P(__file__).parent / "_test_reports"
-        config.backtest.report_dir = str(report_dir)
+        config.backtest.reports_dir = str(report_dir)
 
         tracker = AsyncMock(spec=["get_r_history", "get_total_fees_paid", "get_closed_trades"])
         tracker.get_r_history.return_value = [

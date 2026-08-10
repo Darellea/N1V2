@@ -52,7 +52,7 @@ class TestCircuitBreaker:
 
     async def test_loss_streak_exceeded(self, cb: CircuitBreaker) -> None:
         cfg = N1V2Config()
-        for _ in range(cfg.risk.max_consecutive_losses):
+        for _ in range(cfg.risk.circuit_breaker_loss_streak):
             await cb.record_loss(Decimal("100"), _account())
         result = await cb.check(_account())
         assert result.tripped is True
@@ -73,7 +73,7 @@ class TestCircuitBreaker:
         await cb.record_loss(Decimal("100"), _account())
         await cb.record_win(_account())
         cfg = N1V2Config()
-        for _ in range(cfg.risk.max_consecutive_losses - 1):
+        for _ in range(cfg.risk.circuit_breaker_loss_streak - 1):
             await cb.record_loss(Decimal("100"), _account())
         result = await cb.check(_account())
         assert result.tripped is False
@@ -176,7 +176,7 @@ class TestCircuitBreaker:
 
     async def test_loss_streak_trip_returns_zero_multiplier(self, cb: CircuitBreaker) -> None:
         cfg = N1V2Config()
-        for _ in range(cfg.risk.max_consecutive_losses):
+        for _ in range(cfg.risk.circuit_breaker_loss_streak):
             await cb.record_loss(Decimal("100"), _account())
         result = await cb.check(_account())
         assert result.tripped is True

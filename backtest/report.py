@@ -126,7 +126,7 @@ class BacktestReportGenerator:
 
     def __init__(self, config: N1V2Config, tracker: PortfolioTracker) -> None:
         self._config = config
-        self._report_dir = Path(config.backtest.report_dir)
+        self._report_dir = Path(config.backtest.reports_dir)
         self._report_dir.mkdir(parents=True, exist_ok=True)
         self._tracker = tracker
 

@@ -24,7 +24,6 @@ from infrastructure.config.defaults import (
     DEFAULT_BACKTEST_END_DATE,
     DEFAULT_BACKTEST_INITIAL_CAPITAL,
     DEFAULT_BACKTEST_DATA_PATH,
-    DEFAULT_BACKTEST_REPORT_DIR,
     DEFAULT_BACKTEST_REPORTS_DIR,
     DEFAULT_BACKTEST_SLIPPAGE_PCT,
     DEFAULT_BACKTEST_START_DATE,
@@ -143,7 +142,6 @@ class RiskConfig(BaseModel):
 
     max_drawdown_pct: Decimal = DEFAULT_RISK_MAX_DRAWDOWN_PCT
     max_position_size_pct: Decimal = DEFAULT_RISK_MAX_POSITION_SIZE_PCT
-    max_consecutive_losses: int = DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK
     circuit_breaker_loss_streak: int = DEFAULT_RISK_CIRCUIT_BREAKER_LOSS_STREAK
     circuit_breaker_drawdown_pct: Decimal = DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT
     risk_per_trade_pct: Decimal = DEFAULT_RISK_RISK_PER_TRADE_PCT
@@ -207,7 +205,6 @@ class BacktestConfig(BaseModel):
     end_date: datetime | None = DEFAULT_BACKTEST_END_DATE
     initial_capital: Decimal = DEFAULT_BACKTEST_INITIAL_CAPITAL
     slippage_pct: Decimal = DEFAULT_BACKTEST_SLIPPAGE_PCT
-    report_dir: str = DEFAULT_BACKTEST_REPORT_DIR
     data_path: str = DEFAULT_BACKTEST_DATA_PATH
     reports_dir: str = DEFAULT_BACKTEST_REPORTS_DIR
 

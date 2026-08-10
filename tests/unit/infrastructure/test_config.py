@@ -2,6 +2,8 @@ from __future__ import annotations
 import pytest
 from decimal import Decimal
 
+from pydantic import ValidationError
+
 from infrastructure.config.env_var_schema import _coerce_env_value
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
@@ -146,3 +148,13 @@ class TestN1V2Config:
         result = _coerce_env_value("42")
         assert isinstance(result, int)
         assert result == 42
+
+    def test_retired_risk_field_max_consecutive_losses_rejected(self) -> None:
+        """extra="forbid": the retired max_consecutive_losses name must fail."""
+        with pytest.raises(ValidationError):
+            N1V2Config.model_validate({"risk": {"max_consecutive_losses": 3}})
+
+    def test_retired_backtest_field_report_dir_rejected(self) -> None:
+        """extra="forbid": the retired report_dir name must fail."""
+        with pytest.raises(ValidationError):
+            N1V2Config.model_validate({"backtest": {"report_dir": "reports/"}})

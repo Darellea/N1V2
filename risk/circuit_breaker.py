@@ -212,12 +212,12 @@ class CircuitBreaker:
                 )
 
         # 3. Loss streak — hard trip
-        if self._consecutive_losses >= self._config.risk.max_consecutive_losses:
+        if self._consecutive_losses >= self._config.risk.circuit_breaker_loss_streak:
             return CircuitBreakerResult(
                 tripped=True,
                 reason=(
                     f"Max consecutive losses exceeded: {self._consecutive_losses} "
-                    f"(limit {self._config.risk.max_consecutive_losses})"
+                    f"(limit {self._config.risk.circuit_breaker_loss_streak})"
                 ),
                 size_multiplier=Decimal("0"),
             )

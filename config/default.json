@@ -94,7 +94,6 @@
     "end_date": "2024-06-01T00:00:00Z",
     "initial_capital": "10000.00",
     "slippage_pct": "0.001",
-    "report_dir": "reports/",
     "data_path": "historical_data",
     "reports_dir": "reports"
   },
