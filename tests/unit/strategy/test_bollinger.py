@@ -9,7 +9,6 @@ import pytest
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import RegimeLabel, SignalStrength, SignalType, Timeframe
 from infrastructure.exceptions import StrategyError
-from infrastructure.signals import TradingSignal
 from infrastructure.types import MLPrediction, OHLCV, AccountSnapshot, SignalContext
 from strategy.impls.bollinger import BollingerStrategy
 
@@ -267,39 +266,24 @@ class TestBollingerStrategy:
         assert len(signals) == 0
 
     @pytest.mark.asyncio
-    async def test_hold_when_regime_rejected(self) -> None:
-        """Test 6: Returns [] for rejected regime."""
+    async def test_signal_generated_in_trending_regimes(self) -> None:
+        """The RANGING-only hard veto was removed: a mean-reversion signal that
+        was previously suppressed in TRENDING_UP/TRENDING_DOWN/VOLATILE regimes
+        is now emitted."""
         bars = _bullish_bars()
 
-        # TRENDING_UP regime is rejected for mean-reversion
-        ml = MLPrediction(
-            direction=1, confidence=0.75, regime="trending_up",
-            model_version="v1.0", feature_hash="abc123",
-        )
-        ctx = _make_context(bars, ml_pred=ml)
-        strat = _make_strategy()
-        await strat.validate_config()
+        for regime_name in ("trending_up", "trending_down", "volatile"):
+            ml = MLPrediction(
+                direction=1, confidence=0.75, regime=regime_name,
+                model_version="v1.0", feature_hash="abc123",
+            )
+            ctx = _make_context(bars, ml_pred=ml)
+            strat = _make_strategy()
+            await strat.validate_config()
 
-        signals = await strat.generate_signals(ctx)
-        assert len(signals) == 0
-
-        # TRENDING_DOWN regime is rejected
-        ml2 = MLPrediction(
-            direction=1, confidence=0.75, regime="trending_down",
-            model_version="v1.0", feature_hash="abc123",
-        )
-        ctx2 = _make_context(bars, ml_pred=ml2)
-        signals2 = await strat.generate_signals(ctx2)
-        assert len(signals2) == 0
-
-        # VOLATILE regime is rejected
-        ml3 = MLPrediction(
-            direction=1, confidence=0.75, regime="volatile",
-            model_version="v1.0", feature_hash="abc123",
-        )
-        ctx3 = _make_context(bars, ml_pred=ml3)
-        signals3 = await strat.generate_signals(ctx3)
-        assert len(signals3) == 0
+            signals = await strat.generate_signals(ctx)
+            assert len(signals) == 1, f"Expected a signal for regime={regime_name}"
+            assert signals[0].signal_type == SignalType.LONG
 
     @pytest.mark.asyncio
     async def test_signal_in_unknown_regime_with_reduced_confidence(self) -> None:
@@ -558,10 +542,10 @@ class TestBollingerStrategy:
         assert len(signals) == 0
 
     @pytest.mark.asyncio
-    async def test_trending_regime_rejected_for_mean_reversion_strategy(
+    async def test_trending_regime_generates_signal_for_mean_reversion(
         self,
     ) -> None:
-        """Trending regimes are rejected for mean-reversion strategy."""
+        """Trending regimes no longer suppress the mean-reversion signal."""
         bars = _bullish_bars()
 
         for regime_name in ("trending_up", "trending_down", "volatile"):
@@ -574,7 +558,8 @@ class TestBollingerStrategy:
             await strat.validate_config()
 
             signals = await strat.generate_signals(ctx)
-            assert len(signals) == 0, f"Expected HOLD for regime={regime_name}"
+            assert len(signals) == 1, f"Expected a signal for regime={regime_name}"
+            assert signals[0].signal_type == SignalType.LONG
 
     @pytest.mark.asyncio
     async def test_validate_config_num_std_must_be_positive(self) -> None:

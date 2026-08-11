@@ -74,8 +74,6 @@ class BollingerStrategy(BaseStrategy):
             # -- regime check (before indicator computation) -----------------
             regime = context.regime
             regime_penalty = Decimal("1.0")
-            if regime in (RegimeLabel.TRENDING_UP, RegimeLabel.TRENDING_DOWN, RegimeLabel.VOLATILE):
-                return []
             if regime == RegimeLabel.UNKNOWN:
                 regime_penalty = Decimal("0.5")
 
