@@ -1963,7 +1963,7 @@ class BotEngine:
 
     @staticmethod
     def _extract_signal_confidence(signal: TradingSignal) -> Decimal:
-        """Extract blended ML confidence from signal metadata as Decimal."""
+        """Extract raw ml_prediction confidence from signal metadata as Decimal."""
         ml_raw = signal.metadata.get("ml_prediction", {})
         if isinstance(ml_raw, dict):
             return Decimal(str(ml_raw.get("confidence", "0")))
