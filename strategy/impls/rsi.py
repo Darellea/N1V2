@@ -126,10 +126,10 @@ class RSIStrategy(BaseStrategy):
 
             # -- technical confidence ----------------------------------------
             if signal_type == SignalType.LONG:
-                distance = self._oversold - rsi_curr
+                distance = rsi_curr - self._oversold
                 technical_confidence = max(Decimal("0.0"), distance / self._oversold)
             else:
-                distance = rsi_curr - self._overbought
+                distance = self._overbought - rsi_curr
                 technical_confidence = max(
                     Decimal("0.0"),
                     distance / (Decimal("100") - self._overbought),
