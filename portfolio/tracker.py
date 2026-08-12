@@ -328,6 +328,8 @@ class PortfolioTracker:
                 "reason": reason,
                 "partial_take_profit_applied": position.partial_tp_taken,
                 "strategy_id": position.strategy_id,
+                "entry_bar_index": position.entry_bar_index,
+                "opened_at": position.opened_at.isoformat(),
             })
 
             # Capture values needed for event emission (outside lock)
