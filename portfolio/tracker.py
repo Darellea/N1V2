@@ -329,6 +329,10 @@ class PortfolioTracker:
                 "partial_take_profit_applied": position.partial_tp_taken,
                 "strategy_id": position.strategy_id,
                 "entry_bar_index": position.entry_bar_index,
+                # NOTE: in backtest mode, opened_at is SIMULATED WALL-CLOCK time
+                # (set at execution, not the market/simulated bar time of entry).
+                # Do NOT use it for temporal ordering or retroactive analysis —
+                # entry_bar_index is the correct field for that.
                 "opened_at": position.opened_at.isoformat(),
             })
 
