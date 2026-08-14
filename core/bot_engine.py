@@ -251,6 +251,14 @@ class BotEngine:
         self._current_bar_timestamp: datetime | None = None
         self._current_bar_index: int | None = None
         self._current_per_symbol_bar_index: int | None = None
+        # Backtest only — maps symbol -> per-symbol bar index at which the
+        # CURRENTLY open position actually FILLED (i.e. opened).  Kept distinct
+        # from Position.entry_bar_index, which now records the SIGNAL bar (for
+        # ML-leakage safety on the exported field).  The signal-replacement
+        # min-holding veto must keep counting bars held since the position
+        # OPENED (fill bar), not since the signal fired, so this fill-bar basis
+        # is preserved here to keep the veto trading-inert.
+        self._backtest_fill_bar_by_symbol: dict[str, int] = {}
         self._last_report: BacktestReport | None = None
         self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
 
@@ -772,6 +780,7 @@ class BotEngine:
         # Clear pending orders once before the main loop (not per-pair)
         if hasattr(self._executor, "clear_pending"):
             self._executor.clear_pending()  # type: ignore[union-attr]
+        self._backtest_fill_bar_by_symbol = {}
 
         # ------------------------------------------------------------------
         # Phase 4 — Time-synchronised main loop
@@ -815,21 +824,30 @@ class BotEngine:
                         pending_results = await self._executor.process_pending(
                             all_bars[key][: idx + 1],
                             symbol=symbol,
-                            entry_bar_index=idx,
                         )  # type: ignore[union-attr]
-                        for report, pending_signal, pending_stops in pending_results:
+                        for report, pending_signal, pending_stops, signal_bar_index in pending_results:
                             logger.info(
                                 "pending_order_filled",
                                 symbol=pending_signal.symbol,
+                                signal_id=pending_signal.idempotency_key,
                                 fill_price=str(report.filled_price),
                                 size=str(report.filled_quantity),
                                 bar_index=idx,
+                                signal_bar_index=signal_bar_index,
+                                signal_timestamp=pending_signal.bar_timestamp.isoformat(),
                             )
                             try:
                                 await self._portfolio_tracker.open_position(
                                     report, pending_signal, pending_stops,
-                                    entry_bar_index=idx,
+                                    entry_bar_index=signal_bar_index,
                                 )
+                                # Preserve the FILL (open) bar separately for the
+                                # signal-replacement min-holding veto — see
+                                # _signal_qualifies_for_replacement.  entry_bar_index
+                                # on the Position now records the SIGNAL bar.
+                                self._backtest_fill_bar_by_symbol[
+                                    pending_signal.symbol
+                                ] = idx
                             except PortfolioError as exc:
                                 logger.warning(
                                     "pending_order_skipped",
@@ -1266,6 +1284,7 @@ class BotEngine:
         signal: TradingSignal,
         size: Decimal,
         stops: StopLevels,
+        entry_bar_index: int | None = None,
     ) -> ExecutionReport:
         """Submit an order with bounded retries on transient failures (C-04).
 
@@ -1275,6 +1294,12 @@ class BotEngine:
         rejected by the registry (``DuplicateOrderError`` is non-retryable)
         rather than double-filled.  Exhausting retries re-raises the last
         error for the caller's generic handler.
+
+        ``entry_bar_index`` (optional) is the signal-time per-symbol bar index
+        that must thread through to the executor so the backtest ``PendingOrder``
+        can record the SIGNAL bar (leakage-safe for ML) rather than the fill
+        bar.  It is only forwarded to the executor when supplied by the caller;
+        non-backtest executors are never sent it.
         """
         delays: list[float] = [0.0, *_ORDER_SUBMIT_RETRY_DELAYS_SECONDS]
         last_exc: ExecutionError | None = None
@@ -1288,6 +1313,10 @@ class BotEngine:
                 )
                 await asyncio.sleep(delay)
             try:
+                if entry_bar_index is not None:
+                    return await self._executor.submit_order(
+                        signal, size, stops, entry_bar_index=entry_bar_index,
+                    )
                 return await self._executor.submit_order(signal, size, stops)
             except ExecutionError as exc:
                 if not exc.retryable:
@@ -1417,8 +1446,18 @@ class BotEngine:
                     )
                     return
 
-            # 3b. Submit order (C-04) — bounded retry on retryable failures
-            report = await self._submit_order_with_retry(signal, size, stops)
+            # 3b. Submit order (C-04) — bounded retry on retryable failures.
+            # Capture the signal-time per-symbol bar index so the backtest
+            # executor can carry the TRUE SIGNAL bar (not the later fill bar)
+            # into Position.entry_bar_index for ML-leakage safety.  In backtest
+            # this is set (per-pair) just before _process_bars; elsewhere None.
+            if self._mode == TradingMode.BACKTEST and self._current_per_symbol_bar_index is not None:
+                signal_bar_idx: int | None = self._current_per_symbol_bar_index
+            else:
+                signal_bar_idx = None
+            report = await self._submit_order_with_retry(
+                signal, size, stops, entry_bar_index=signal_bar_idx,
+            )
 
             # 4. Track position in portfolio (skip pending orders — filled via process_pending)
             if report.status != "PENDING":
@@ -1988,7 +2027,16 @@ class BotEngine:
         # 3. Minimum holding bars (backtest only — per-symbol bar index available)
         if self._mode == TradingMode.BACKTEST and self._current_per_symbol_bar_index is not None:
             min_bars = self._config.execution.signal_replacement_min_holding_bars
-            bars_held = self._current_per_symbol_bar_index - existing.entry_bar_index
+            # Position.entry_bar_index now records the SIGNAL bar (leakage-safe
+            # for ML export).  The min-holding veto must keep counting bars held
+            # since the position OPENED (fill bar) — not since the signal fired —
+            # otherwise a fill delay would shift replacement timing and alter
+            # trading decisions.  The fill bar is preserved per-symbol by the
+            # backtest fill path; fall back to entry_bar_index only defensively.
+            position_fill_bar = self._backtest_fill_bar_by_symbol.get(
+                signal.symbol, existing.entry_bar_index,
+            )
+            bars_held = self._current_per_symbol_bar_index - position_fill_bar
             logger.debug(
                 "replacement_min_bars_check",
                 symbol=signal.symbol,
@@ -1997,6 +2045,7 @@ class BotEngine:
                 would_block=(bars_held < min_bars),
                 current_per_symbol_bar_index=self._current_per_symbol_bar_index,
                 entry_bar_index=existing.entry_bar_index,
+                position_fill_bar=position_fill_bar,
             )
             if bars_held < min_bars:
                 logger.debug(

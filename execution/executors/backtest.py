@@ -128,7 +128,18 @@ class DefaultFillSimulator:
 
 @dataclass
 class PendingOrder:
-    """An entry LIMIT order queued for fill at the next bar's open."""
+    """An entry LIMIT order queued for fill at the next bar's open.
+
+    ``entry_bar_index`` is the per-symbol bar index at which the strategy
+    actually GENERATED the signal, captured at ``submit_order`` time.  The
+    LIMIT fill itself only happens at a later bar's open via
+    ``process_pending`` (usually the very next bar, but later if the symbol
+    has missing/mid-window gap bars, since pending orders are only drained on
+    existing timestamps).  Retaining the *signal* bar index here — rather than
+    the *fill* bar index — is what lets ``Position.entry_bar_index`` record
+    the signal bar (leakage-safe for downstream ML feature recomputation)
+    regardless of how many bars later the order actually filled.
+    """
 
     signal: TradingSignal
     size: Decimal
@@ -168,13 +179,19 @@ class BacktestExecutor(BaseExecutor):
         signal: TradingSignal,
         size: Decimal,
         stops: StopLevels,
+        entry_bar_index: int | None = None,
     ) -> ExecutionReport:
-        # Queue as pending — fill deferred to next bar's open via process_pending()
+        # Queue as pending — fill deferred to the next existing bar's open via
+        # process_pending().  entry_bar_index is the SIGNAL bar captured by
+        # BotEngine at signal-generation time; it travels with the order so that
+        # when the position opens (possibly several bars later), the portfolio
+        # records the signal bar rather than the fill bar.  It falls back to 0
+        # only for direct callers that do not supply it (e.g. unit tests).
         self._pending_orders[signal.idempotency_key] = PendingOrder(
             signal=signal,
             size=size,
             stops=stops,
-            entry_bar_index=0,  # placeholder; bot_engine sets via process_pending
+            entry_bar_index=entry_bar_index if entry_bar_index is not None else 0,
         )
 
         side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
@@ -195,8 +212,7 @@ class BacktestExecutor(BaseExecutor):
         self,
         bars: list[OHLCV],
         symbol: str,
-        entry_bar_index: int | None = None,
-    ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels]]:
+    ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels, int]]:
         """Fill pending entry orders for *symbol* at the current bar's open.
 
         Only fills pending orders whose ``signal.symbol == symbol``, preventing
@@ -211,8 +227,12 @@ class BacktestExecutor(BaseExecutor):
         and taker/maker fees asymmetrically — see ``_evaluate_exits`` in
         ``core/bot_engine.py``.
 
-        Returns a list of ``(report, signal, stops)`` tuples so the caller
-        (``BotEngine``) can open each position via the portfolio tracker.
+        Returns a list of ``(report, signal, stops, signal_bar_index)`` tuples
+        so the caller (``BotEngine``) can open each position via the portfolio
+        tracker.  The fourth element is the per-symbol index of the bar at which
+        the strategy GENERATED the signal (carried on the ``PendingOrder`` at
+        submit time) — NOT the current fill bar — which is what must be recorded
+        as ``Position.entry_bar_index`` for downstream ML-leakage safety.
         Pending orders that cannot be filled (no bars) are silently skipped.
         """
         if not bars or not self._pending_orders:
@@ -220,7 +240,7 @@ class BacktestExecutor(BaseExecutor):
 
         fill_price = bars[-1].open
         fee_rate = self._config.execution.maker_fee_pct
-        results: list[tuple[ExecutionReport, TradingSignal, StopLevels]] = []
+        results: list[tuple[ExecutionReport, TradingSignal, StopLevels, int]] = []
 
         for key, pending in list(self._pending_orders.items()):
             if pending.signal.symbol != symbol:
@@ -238,7 +258,7 @@ class BacktestExecutor(BaseExecutor):
                 mode=TradingMode.BACKTEST,
                 status="FILLED",
             )
-            results.append((report, pending.signal, pending.stops))
+            results.append((report, pending.signal, pending.stops, pending.entry_bar_index))
             del self._pending_orders[key]
 
         return results
