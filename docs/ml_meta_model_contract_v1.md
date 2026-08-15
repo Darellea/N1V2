@@ -258,6 +258,29 @@ The three are **not interchangeable** and each has a different remedy and re-ent
 
 **The Phase 6 AUC kill criterion is a *separation-skill* gate — it is NOT a protection against insufficient sample size.** Sample feasibility is established at **Gate 0 (§5)** before instrumentation, a fresh backtest, Phase 2, and dataset construction. Phase 6 is **not** the first place where sample-size feasibility is discovered. A dataset too small to support Phase 6 was a Gate 0 failure, not a Phase 6 failure.
 
+### 6.3 Phase 6A walk-forward evaluation — EXECUTED 2026-08-15, disposition **`NO_SKILL`** (track stopped)
+
+Phase 6A evaluated the frozen Phase 4 baseline meta-model (`RandomForestClassifier(n_estimators=100, max_depth=8, class_weight="balanced", random_state=42)`, 21 features, binary label `y = 1 if r_multiple > 0 else 0`) on the corrected, leak-free Phase 3 dataset (`reports/ml_meta_model/v1_dataset.parquet` — 604 entered trades, 239 WIN / 365 LOSS), via 4 chronological, non-overlapping, bar-index-grouped folds (single shared axis; no `entry_bar_index` value split across folds; no embargo gap required — feature vectors verified invariant to fold membership). Full results and artifacts: `reports/ml_meta_model/phase6a_walkforward/` (`phase6a_report.md`, `methodology.md`, `fold_results.json`/`.csv`, `summary.json`, `feature_importance.json`/`.csv`).
+
+| fold | test (W/L) | model AUC | 95% CI | CI ∋ 0.50? |
+|---|---|---|---|---|
+| 0 | 23/29 | 0.556 | [0.402, 0.719] | YES |
+| 1 | 13/19 | 0.439 | [0.240, 0.663] | YES |
+| 2 | 21/37 | 0.597 | [0.444, 0.748] | YES |
+| 3 | 11/32 | 0.433 | [0.258, 0.621] | YES |
+
+Aggregate (185 test rows): mean fold AUC **0.506**, median **0.498**, SD across folds **0.083**; mean model accuracy **0.510** — **below** Baseline A (constant prior) mean accuracy **0.633** and Baseline B (strategy-conditioned prior) mean accuracy **0.596**. The model did not outperform either working baseline.
+
+**Persistent inverse ranking (flagged, not dismissed):** **two of four folds rank inversely** (fold 1 AUC 0.439, fold 3 AUC 0.433) while two rank positively (fold 0 AUC 0.556, fold 2 AUC 0.597). The per-fold vector `[0.556, 0.439, 0.597, 0.433]` is therefore **bimodal / direction-unstable across market periods** — the mean ≈ 0.50 is an average of opposing signs, not noise-centered stability. Every fold's 95% bootstrap AUC CI contains 0.50, including the strongest fold (fold 2, CI [0.444, 0.748]).
+
+**Baseline comparison:** the model did not beat Baseline A or Baseline B. **Baseline C** (side-conditioned prior — `P(WIN | LONG)` vs `P(WIN | SHORT)`) was **NOT COMPUTABLE**: `v1_dataset.parquet` carries no `side` / `signal_type` / `direction` column at all (§8f). Phase 6A could therefore not directly test whether the model's behavior was independent of, or simply re-deriving, the known LONG/SHORT trend-alignment asymmetry (§8e) — a Phase 3 metadata-capture gap, recorded for the historical record.
+
+**Disposition — both §6 STOP conditions hold:**
+1. Mean out-of-sample walk-forward AUC **0.506 ≤ 0.55** — TRUE.
+2. **Every** fold's 95% CI contains 0.50 (table above) — TRUE.
+
+**Final classification: `NO_SKILL`** (§6.1). Not `INSUFFICIENT_SAMPLE` — the sample supports the design (185 aggregate test rows; every test fold ≥10 of both classes, no reliability flags). Not `INCONCLUSIVE` — the failure to separate from chance is the direct finding. Per §6.2 this is a separation-skill kill, not a sample-size failure. **The track stops: Phase 5 (calibration) and Phase 7 (economic backtest) are NOT ENTERED** (§11); track closure recorded in §12.4.
+
 ---
 
 ## 7. Feasibility Answer — Can a V1 Pilot Dataset Be Built From Data On Disk?
@@ -310,6 +333,12 @@ To recompute the 21 features at a trade's entry, you must know which historical 
 ### 8e. Regime/trend-alignment as a candidate INPUT FEATURE — OPEN (Phase 2 label/feature spec, informational only)
 - **Evidence:** bull-window (2020-10-01→2021-11-01) and bear-window control measurements across all 8 strategies found a strong, consistent trend-alignment effect: trades aligned with the prevailing regime trend (LONG in bull, SHORT in bear) outperform counter-trend trades by a wide, consistent margin across all 8 strategies in both windows. This is a candidate **input feature** for the Phase 2 label/feature spec — a regime/trend-alignment signal computed at signal time — **not** a rule-based filter (the originally-proposed directional filter was explicitly decided against; the LONG-vs-SHORT asymmetry is trend-alignment-driven, not bear-specific, so the filter's premise does not hold as scoped).
 - **Status:** OPEN, **undesigned** — flagged for the Phase 2 label/feature spec to consider as a candidate feature; no design or implementation was performed by this task.
+
+### 8f. Dataset gap: no `side` / `signal_type` / `direction` metadata column — RECORDED 2026-08-15 (historical record; track closed)
+
+- **Observation (Phase 6A, 2026-08-15):** `v1_dataset.parquet`'s metadata columns include **no `side` / `signal_type` / `direction` field at all** — confirmed absent from the dataset schema (Phase 3 builder `build_dataset_corrected.py:183-191` carries only symbol / strategy / bar indices / `reason` / `r_multiple` / `label` + the 21 features), not merely excluded from the feature matrix. Consequently **Baseline C** (side-conditioned prior — `P(WIN | LONG)` vs `P(WIN | SHORT)`) was **NOT COMPUTABLE** in Phase 6A (§6.3); recovering side would require a cross-file join onto the source backtest report (outside the allowed read scope) or fabricating side labels — both rejected.
+- **Consequence:** Phase 6A could not directly test whether the model's behavior was independent of, or simply re-deriving, the known LONG/SHORT trend-alignment asymmetry (§8e).
+- **Status:** RECORDED — for the historical record, **not an active TODO**: the V1 track is closed (§12.4), so this gap does not change the Phase 6A outcome. Any future revival of this work would need `side`/`direction` captured at dataset-build time.
 
 ---
 
@@ -367,14 +396,14 @@ Dedicated dataset / leakage audit
     ↓
 Phase 4 — meta-model implementation
     ↓
-Phase 5 — calibration / baseline comparison
+Phase 5 — calibration / baseline comparison  [NOT ENTERED — gated on Phase 6 → NO_SKILL (§6.3)]
     ↓
-Phase 6 — walk-forward validation                                 §6
+Phase 6 — walk-forward validation [COMPLETE 2026-08-15 — NO_SKILL, track stopped (§6.3)]                                 §6
     ↓   ├── insufficient sample → STOP / INSUFFICIENT_SAMPLE (§6.1)
-    |   ├── no separation       → STOP / NO_SKILL (§6.1)
+    |   ├── no separation       → STOP / NO_SKILL (§6.1) ← TAKEN 2026-08-15 (Phase 6A)
     |   └── marginal            → STOP / INCONCLUSIVE (§6.1), approval required
     ↓   └── sufficient separation
-Phase 7 — economic backtest (downstream of all gates)
+Phase 7 — economic backtest (downstream of all gates)  [NOT ENTERED — gated on Phase 6 → NO_SKILL (§6.3)]
 ```
 
 Constraints on this sequence:
@@ -418,3 +447,9 @@ Representative V1 dataset backtest (NOT run)
 ```
 
 Both runs use the same current HEAD + `config/default.json`. The Gate 0 run's report must never be used as the V1 dataset. Tracker instrumentation (§8a) remains NOT RUN and is a separate approval decision.
+
+### 12.4 V1 track closure — CLOSED 2026-08-15, disposition `NO_SKILL`
+
+**The V1 meta-model track is CLOSED as of 2026-08-15, disposition `NO_SKILL`.** Phase 6A (walk-forward validation, §6.3) evaluated the frozen Phase 4 baseline meta-model on the corrected Phase 3 dataset and found it did **not** demonstrate repeatable out-of-sample discrimination across chronological market periods: mean fold AUC **0.506** (median 0.498, SD 0.083), **two of four folds ranking inversely**, every fold's 95% CI containing 0.50, and mean accuracy (0.510) below Baseline A (0.633) and Baseline B (0.596). Per §6.1/§6.2 the `NO_SKILL` disposition stops the track: **Phase 5 (calibration) and Phase 7 (economic backtest) are NOT ENTERED** (§11), and nothing in this contract authorizes resuming the track from this state.
+
+Any future ML meta-model work should be a **new, separately-scoped effort** — potentially informed by this V1 attempt's record and artifacts (this contract, the Phase 2 label spec, and `reports/ml_meta_model/`), but **not a continuation** of it — governed by its own fresh contract and gates. This closure statement does not design or scope that effort.
