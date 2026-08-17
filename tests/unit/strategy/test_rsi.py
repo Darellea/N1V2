@@ -549,7 +549,7 @@ class TestRSIStrategy:
             else:
                 price -= Decimal("3")  # Stronger downtrend
             deep_closes.append(price)
-        deep_closes.append(price + Decimal("10"))  # Bounce
+        deep_closes.append(price + Decimal("30"))  # Strong bounce (RSI ends well above 30)
         deep_bars = _build_bars(deep_closes)
 
         # BARELY oversold: milder downtrend, smaller bounce
@@ -561,7 +561,7 @@ class TestRSIStrategy:
             else:
                 price -= Decimal("1.5")  # Milder downtrend
             barely_closes.append(price)
-        barely_closes.append(price + Decimal("3"))  # Smaller bounce
+        barely_closes.append(price + Decimal("8"))  # Smaller bounce (RSI barely crosses 30)
         barely_bars = _build_bars(barely_closes)
 
         cfg = N1V2Config()
@@ -575,10 +575,32 @@ class TestRSIStrategy:
         barely_signals = await strat.generate_signals(barely_ctx)
         deep_signals = await strat.generate_signals(deep_ctx)
 
-        # Both should produce signals; barely should also cross
-        if barely_signals and deep_signals:
-            # Check that deep oversold has higher or equal strength
-            pass  # Verifying signal production is sufficient here
+        # Both must produce a signal at a genuine RSI crossing bar.
+        assert len(barely_signals) == 1
+        assert len(deep_signals) == 1
+
+        # With ml_weight=0.0 the blended confidence is purely technical, so it
+        # must equal the corrected (fcba66c) LONG formula
+        # (rsi_curr - oversold) / oversold — positive at a crossing bar,
+        # capped at 1.0.  The pre-fix inverted distance sign forced this to 0.
+        def _assert_long_confidence(signal: TradingSignal) -> Decimal:
+            indicators = signal.metadata["indicators"]
+            rsi_curr = Decimal(indicators["rsi"])
+            oversold = Decimal(indicators["oversold"])
+            expected = min(
+                Decimal("1.0"),
+                max(Decimal("0.0"), (rsi_curr - oversold) / oversold),
+            )
+            blended = Decimal(signal.metadata["blended_confidence"])
+            assert blended == expected
+            assert blended > Decimal("0.0")
+            return blended
+
+        barely_conf = _assert_long_confidence(barely_signals[0])
+        deep_conf = _assert_long_confidence(deep_signals[0])
+
+        # Deeper oversold -> higher confidence.
+        assert deep_conf > barely_conf
 
     @pytest.mark.asyncio
     async def test_rsi_deeply_overbought_produces_higher_confidence_than_barely_overbought(
@@ -598,7 +620,7 @@ class TestRSIStrategy:
             else:
                 price += Decimal("4")  # Stronger uptrend
             deep_closes.append(price)
-        deep_closes.append(price - Decimal("10"))  # Drop
+        deep_closes.append(price - Decimal("30"))  # Strong drop (RSI ends well below 70)
         deep_bars = _build_bars(deep_closes)
 
         # BARELY overbought: milder uptrend, smaller drop
@@ -610,7 +632,7 @@ class TestRSIStrategy:
             else:
                 price += Decimal("1.5")  # Milder uptrend
             barely_closes.append(price)
-        barely_closes.append(price - Decimal("3"))  # Smaller drop
+        barely_closes.append(price - Decimal("7"))  # Smaller drop (RSI barely crosses below 70)
         barely_bars = _build_bars(barely_closes)
 
         cfg = N1V2Config()
@@ -624,9 +646,33 @@ class TestRSIStrategy:
         barely_signals = await strat.generate_signals(barely_ctx)
         deep_signals = await strat.generate_signals(deep_ctx)
 
-        # Both should produce signals
-        if barely_signals and deep_signals:
-            pass  # Verifying signal production is sufficient here
+        # Both must produce a signal at a genuine RSI crossing bar.
+        assert len(barely_signals) == 1
+        assert len(deep_signals) == 1
+
+        # With ml_weight=0.0 the blended confidence is purely technical, so it
+        # must equal the corrected (fcba66c) SHORT formula
+        # (overbought - rsi_curr) / (100 - overbought) — positive at a crossing
+        # bar, capped at 1.0.  The pre-fix inverted distance sign forced this
+        # to 0.
+        def _assert_short_confidence(signal: TradingSignal) -> Decimal:
+            indicators = signal.metadata["indicators"]
+            rsi_curr = Decimal(indicators["rsi"])
+            overbought = Decimal(indicators["overbought"])
+            expected = min(
+                Decimal("1.0"),
+                max(Decimal("0.0"), (overbought - rsi_curr) / (Decimal("100") - overbought)),
+            )
+            blended = Decimal(signal.metadata["blended_confidence"])
+            assert blended == expected
+            assert blended > Decimal("0.0")
+            return blended
+
+        barely_conf = _assert_short_confidence(barely_signals[0])
+        deep_conf = _assert_short_confidence(deep_signals[0])
+
+        # Deeper overbought -> higher confidence.
+        assert deep_conf > barely_conf
 
     # -- Regime rejection ----------------------------------------------------
 
