@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from backtest.data_manifest import build_data_manifest, write_data_manifest
-from backtest.simulator import BacktestResult
+from backtest.data_manifest import BacktestResult, build_data_manifest, write_data_manifest
 from infrastructure.config.models import N1V2Config
 from tests.factories import OHLCVFactory
 

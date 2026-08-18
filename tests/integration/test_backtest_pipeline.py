@@ -185,7 +185,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
     ) -> None:
         """Verify BacktestReportGenerator writes output files to reports dir."""
         from backtest.report import BacktestReportGenerator
-        from backtest.simulator import BacktestResult
+        from backtest.data_manifest import BacktestResult
 
         # Create a result with realistic snapshots
         snapshots = [_make_snapshot(equity=Decimal(f"{v}000"))
@@ -252,7 +252,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         """With enough bars and varying equity, the report should produce
         non-zero total_return_pct, max_drawdown_pct, and sharpe_ratio."""
         from backtest.report import BacktestReportGenerator
-        from backtest.simulator import BacktestResult
+        from backtest.data_manifest import BacktestResult
 
         # Build snapshots with a trend (rising then falling) to exercise
         # all metric computations

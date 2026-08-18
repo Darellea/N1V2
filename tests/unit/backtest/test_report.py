@@ -11,8 +11,8 @@ import pytest
 
 from unittest.mock import MagicMock
 
+from backtest.data_manifest import BacktestResult
 from backtest.report import BacktestReport, BacktestReportGenerator, _compute_annualization_factor, _to_json_safe
-from backtest.simulator import BacktestResult
 from infrastructure.exceptions import BacktestError
 from infrastructure.types import AccountSnapshot
 from portfolio.tracker import PortfolioTracker
