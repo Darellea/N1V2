@@ -510,3 +510,201 @@ class TestBacktestLoop:
         assert open_position_call[0][0] is executor.submit_order.return_value, (
             "open_position should receive the execution report from submit_order"
         )
+    # ------------------------------------------------------------------
+    # Multi-symbol timestamp-union / calendar-gap coverage
+    #
+    # These close the coverage gap around _backtest_loop()'s defining
+    # multi-symbol behaviour: building a sorted union of distinct
+    # timestamps, taking exactly ONE snapshot per union timestamp (not one
+    # per symbol-bar), skipping a symbol that has no bar at a given union
+    # timestamp (a calendar gap, mirroring the real SOL 1-bar offset), and
+    # continuing past the gap without halting or truncating iteration.
+    #
+    # Scenario: symbol A has bars at offsets 0..59; symbol B has bars at
+    # offsets 0..54 and 56..59 (missing offset 55). Union = 60 distinct
+    # timestamps. The gap at offset 55 is past BACKTEST_WARMUP_BARS so the
+    # per-symbol _process_bars spy fires for the present symbol there.
+    # Offset = consecutive hours from the factory base timestamp, so it is
+    # unambiguous even though the bars span multiple UTC days.
+    # ------------------------------------------------------------------
+
+    def _make_gap_bars(self) -> tuple[list[OHLCV], list[OHLCV]]:
+        """Bars for A (offsets 0..59) and B (offsets 0..59 minus offset 55)."""
+        bars_a = OHLCVFactory.build_sequence(n=60, symbol="A/USDT")
+        bars_b = [
+            bar
+            for idx, bar in enumerate(
+                OHLCVFactory.build_sequence(n=60, symbol="B/USDT")
+            )
+            if idx != 55
+        ]
+        return bars_a, bars_b
+
+    def _bar_offset(self, ts: datetime) -> int:
+        """Consecutive hour offset from the factory base timestamp (0..59)."""
+        return int((ts - OHLCVFactory._base_timestamp).total_seconds() // 3600)
+
+    def _last_bar_symbol_and_offset(
+        self, args: tuple[object, ...]
+    ) -> tuple[str, int]:
+        """Symbol and hour-offset of the last bar passed to a _process_bars call."""
+        bars = args[0]
+        assert isinstance(bars, list) and bars, "expected non-empty bar list"
+        last = bars[-1]
+        assert isinstance(last, OHLCV)
+        return last.symbol, self._bar_offset(last.timestamp)
+    @pytest.mark.asyncio
+    async def test_one_snapshot_per_union_timestamp_not_per_symbol(
+        self,
+        config: N1V2Config,
+        event_bus: FakeEventBus,
+    ) -> None:
+        """One AccountSnapshot per distinct union timestamp, not per symbol-bar."""
+        config.strategy.symbols = ["A/USDT", "B/USDT"]
+        bars_a, bars_b = self._make_gap_bars()
+        assert len(bars_a) == 60 and len(bars_b) == 59
+
+        data_loader = AsyncMock()
+        data_loader.fetch.side_effect = [bars_a, bars_b]
+
+        tracker = AsyncMock()
+        tracker.snapshot.return_value = self._make_snapshot()
+        tracker.get_open_positions.return_value = {}
+
+        engine = self._make_engine(
+            config,
+            event_bus,
+            data_loader=data_loader,
+            portfolio_tracker=tracker,
+        )
+        process_bars_spy = AsyncMock()
+        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+
+        with (
+            patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
+            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+        ):
+            mock_gen = AsyncMock()
+            mock_gen_cls.return_value = mock_gen
+            await engine._backtest_loop()
+
+        union_len = len({a.timestamp for a in bars_a}.union(b.timestamp for b in bars_b))
+        assert union_len == 60, f"scenario setup: expected union of 60, got {union_len}"
+        per_symbol_bars = len(bars_a) + len(bars_b)  # 119
+        assert tracker.snapshot.await_count == union_len, (
+            f"Expected exactly {union_len} snapshot(s) (one per union timestamp), "
+            f"got {tracker.snapshot.await_count} - should NOT be "
+            f"{per_symbol_bars} (per-symbol-bar cadence)"
+        )
+        assert tracker.snapshot.await_count != per_symbol_bars, (
+            "Snapshot cadence must not be per-symbol-bar"
+        )
+    @pytest.mark.asyncio
+    async def test_gap_timestamp_skips_only_missing_symbol(
+        self,
+        config: N1V2Config,
+        event_bus: FakeEventBus,
+    ) -> None:
+        """At a gapped union timestamp, only the symbol with a bar is processed."""
+        config.strategy.symbols = ["A/USDT", "B/USDT"]
+        bars_a, bars_b = self._make_gap_bars()
+
+        data_loader = AsyncMock()
+        data_loader.fetch.side_effect = [bars_a, bars_b]
+
+        tracker = AsyncMock()
+        tracker.snapshot.return_value = self._make_snapshot()
+        tracker.get_open_positions.return_value = {}
+
+        engine = self._make_engine(
+            config,
+            event_bus,
+            data_loader=data_loader,
+            portfolio_tracker=tracker,
+        )
+        process_bars_spy = AsyncMock()
+        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+
+        with (
+            patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
+            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+        ):
+            mock_gen = AsyncMock()
+            mock_gen_cls.return_value = mock_gen
+            await engine._backtest_loop()
+
+        # Offset 55 is the gapped union timestamp: B has no bar there, A does.
+        calls_by_offset: dict[int, list[tuple[str, int]]] = {}
+        for call in process_bars_spy.call_args_list:
+            symbol, offset = self._last_bar_symbol_and_offset(call.args)
+            calls_by_offset.setdefault(offset, []).append((symbol, offset))
+
+        assert 55 in calls_by_offset, (
+            "Expected A's pipeline to run at gapped offset 55, but no symbol "
+            "was processed at that timestamp - did a symbol not reach warmup?"
+        )
+        at_gap = calls_by_offset[55]
+        assert at_gap == [("A/USDT", 55)], (
+            f"At gapped union timestamp 55 only the present symbol (A) should be "
+            f"processed, got {at_gap}"
+        )
+        assert not any(sym == "B/USDT" for sym, _ in at_gap), (
+            "Symbol B must be skipped at the gapped timestamp (no bar there)"
+        )
+    @pytest.mark.asyncio
+    async def test_loop_continues_past_gap_without_truncation(
+        self,
+        config: N1V2Config,
+        event_bus: FakeEventBus,
+    ) -> None:
+        """Iteration continues past the gap to all subsequent union timestamps."""
+        config.strategy.symbols = ["A/USDT", "B/USDT"]
+        bars_a, bars_b = self._make_gap_bars()
+
+        data_loader = AsyncMock()
+        data_loader.fetch.side_effect = [bars_a, bars_b]
+
+        tracker = AsyncMock()
+        tracker.snapshot.return_value = self._make_snapshot()
+        tracker.get_open_positions.return_value = {}
+
+        engine = self._make_engine(
+            config,
+            event_bus,
+            data_loader=data_loader,
+            portfolio_tracker=tracker,
+        )
+        process_bars_spy = AsyncMock()
+        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+
+        with (
+            patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
+            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+        ):
+            mock_gen = AsyncMock()
+            mock_gen_cls.return_value = mock_gen
+            await engine._backtest_loop()
+
+        # A processes offsets 50..59 (10 post-warmup bars); B processes its own
+        # 50..54 and 56..59 (9 post-warmup bars, offset 55 missing). No early
+        # exit, no silent truncation at the gap.
+        expected = (len(bars_a) - BACKTEST_WARMUP_BARS) + (
+            len(bars_b) - BACKTEST_WARMUP_BARS
+        )
+        assert process_bars_spy.await_count == expected, (
+            f"Expected {expected} total _process_bars calls (A {len(bars_a) - 50} + "
+            f"B {len(bars_b) - 50}), got {process_bars_spy.await_count}"
+        )
+
+        # B must have been processed AFTER the gap (offsets 56..59) - proving the
+        # loop continued past offset 55 instead of stopping or truncating.
+        b_post_gap_offsets = {
+            offset
+            for call in process_bars_spy.call_args_list
+            for symbol, offset in [self._last_bar_symbol_and_offset(call.args)]
+            if symbol == "B/USDT" and offset > 55
+        }
+        assert b_post_gap_offsets == {56, 57, 58, 59}, (
+            f"Expected B processed at post-gap offsets 56..59 to prove iteration "
+            f"continued past the gap, got {b_post_gap_offsets}"
+        )
