@@ -31,21 +31,10 @@ class IPortfolioTracker(Protocol):
         ...
 
 
-@dataclass(frozen=True)
-class BacktestResult:
-    """Immutable result container produced by a single backtest run."""
-
-    snapshots: list[AccountSnapshot]
-    start: datetime
-    end: datetime
-    symbols: list[str]
-    timeframes: list[str]
-    total_bars: int
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-
-    def __post_init__(self) -> None:
-        if self.created_at.tzinfo is None:
-            raise ValueError("BacktestResult.created_at must be timezone-aware (UTC)")
+# BacktestResult relocated to backtest.data_manifest to break circular import
+# when report.py and data_manifest.py both need the type. Re-exported here
+# for backward compatibility until all consumers are updated.
+from backtest.data_manifest import BacktestResult  # noqa: E402, F401
 
 
 class BacktestSimulator:

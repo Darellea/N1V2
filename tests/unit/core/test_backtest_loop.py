@@ -119,7 +119,7 @@ class TestBacktestLoop:
         engine = self._make_engine(config, event_bus, data_loader=data_loader)
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -149,7 +149,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -184,7 +184,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -212,7 +212,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -273,7 +273,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -300,7 +300,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -325,7 +325,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -441,7 +441,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -582,7 +582,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -627,7 +627,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
@@ -679,7 +679,7 @@ class TestBacktestLoop:
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen

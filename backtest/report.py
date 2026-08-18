@@ -15,8 +15,7 @@ from infrastructure.exceptions import BacktestError
 
 from portfolio.tracker import PortfolioTracker
 
-from backtest.data_manifest import write_data_manifest
-from backtest.simulator import BacktestResult
+from backtest.data_manifest import write_data_manifest, BacktestResult
 
 logger = structlog.get_logger(__name__)
 

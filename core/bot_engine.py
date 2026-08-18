@@ -940,7 +940,7 @@ class BotEngine:
                 # Phase 6 — Report generation (unchanged)
                 # ------------------------------------------------------------------
                 from backtest.report import BacktestReportGenerator
-                from backtest.simulator import BacktestResult
+                from backtest.data_manifest import BacktestResult
 
                 result = BacktestResult(
                     snapshots=snapshots,

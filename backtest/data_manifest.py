@@ -15,16 +15,34 @@ import asyncio
 import hashlib
 import json
 import subprocess
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 import structlog
 
-from backtest.simulator import BacktestResult
 from data.loader import resolve_parquet_path
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import Timeframe
+from infrastructure.types import AccountSnapshot
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    """Immutable result container produced by a single backtest run."""
+
+    snapshots: list[AccountSnapshot]
+    start: datetime
+    end: datetime
+    symbols: list[str]
+    timeframes: list[str]
+    total_bars: int
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        if self.created_at.tzinfo is None:
+            raise ValueError("BacktestResult.created_at must be timezone-aware (UTC)")
 
 logger = structlog.get_logger(__name__)
 

@@ -154,7 +154,7 @@ return_value=RiskDecision(approved=True, max_position_size=Decimal("1"), risk_sc
         # it was called correctly
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
-            patch("backtest.simulator.BacktestResult") as mock_result_cls,
+            patch("backtest.data_manifest.BacktestResult") as mock_result_cls,
         ):
             mock_gen = AsyncMock()
             mock_gen_cls.return_value = mock_gen
