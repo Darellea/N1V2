@@ -34,7 +34,6 @@ JSON configuration files for the N1V2 trading framework. Loaded by `infrastructu
 |-------|------|---------|-------------|
 | `backtest.start_date` | string | `"2022-06-01T00:00:00Z"` | Backtest start (UTC ISO) |
 | `backtest.end_date` | string | `"2024-06-01T00:00:00Z"` | Backtest end (UTC ISO) |
-| `backtest.initial_capital` | string | `"10000.00"` | Starting capital |
 | `backtest.slippage_pct` | string | `"0.001"` | Slippage per trade |
 | `backtest.data_path` | string | `"historical_data"` | Parquet/CSV data directory |
 
@@ -46,6 +45,12 @@ JSON configuration files for the N1V2 trading framework. Loaded by `infrastructu
 | `ml.max_inference_ms` | int | `2000` | Inference timeout |
 | `ml.prediction_cache_ttl_seconds` | int | `3600` | Feature cache TTL |
 
+### Portfolio
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `portfolio.initial_cash` | string | `"10000.00"` | Canonical starting capital — single source for position sizing, portfolio tracking, and paper-executor balance |
+
 ### Execution
 
 | Field | Type | Default | Description |
@@ -54,7 +59,6 @@ JSON configuration files for the N1V2 trading framework. Loaded by `infrastructu
 | `execution.signal_replacement_min_confidence_delta` | string | `"0.03"` | Min confidence delta for replacement |
 | `execution.taker_fee_pct` | string | `"0.0006"` | Taker fee (0.06%) |
 | `execution.maker_fee_pct` | string | `"0.0002"` | Maker fee (0.02%) |
-| `execution.paper_initial_balance` | string | `"10000.00"` | Paper trading starting balance |
 
 ### Optimizer
 

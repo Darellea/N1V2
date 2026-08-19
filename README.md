@@ -123,4 +123,4 @@ OHLCV bars → DataProvider → EventBus (NewBarEvent)
 - **SignalCombiner** confidence-normalization gap: ATRBreakout may dominate Donchian
 - **Signal-replacement** fee/slippage asymmetry not addressed
 - **Optimizer search space** waste on max_total_exposure_pct
-- **Live deployment** sizing uses fixed `initial_capital` — revisit compounding behavior before Phase 4
+- **Live deployment** sizing uses fixed `portfolio.initial_cash` — revisit compounding behavior before Phase 4

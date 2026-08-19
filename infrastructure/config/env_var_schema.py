@@ -94,7 +94,6 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------
     "N1V2_BACKTEST_START_DATE": ("backtest", "start_date"),
     "N1V2_BACKTEST_END_DATE": ("backtest", "end_date"),
-    "N1V2_BACKTEST_INITIAL_CAPITAL": ("backtest", "initial_capital"),
     "N1V2_BACKTEST_SLIPPAGE_PCT": ("backtest", "slippage_pct"),
     "N1V2_BACKTEST_DATA_PATH":    ("backtest", "data_path"),
     "N1V2_BACKTEST_REPORTS_DIR":  ("backtest", "reports_dir"),

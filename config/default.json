@@ -93,7 +93,6 @@
   "backtest": {
     "start_date": "2022-06-01T00:00:00Z",
     "end_date": "2024-06-01T00:00:00Z",
-    "initial_capital": "10000.00",
     "slippage_pct": "0.001",
     "data_path": "historical_data",
     "reports_dir": "reports"
@@ -107,8 +106,10 @@
   "observability": {
     "log_level": "DEBUG"
   },
+  "portfolio": {
+    "initial_cash": "10000.00"
+  },
   "execution": {
-    "paper_initial_balance": "10000.00",
     "signal_replacement_enabled": true,
     "signal_replacement_min_confidence_delta": "0.03",
     "signal_replacement_min_holding_bars": 2,

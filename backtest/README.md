@@ -70,7 +70,7 @@ Closed trades are serialized with:
 | Cross-symbol contamination | Feature cache key includes symbol component; bars processed per-symbol |
 | Time-synchronization | All symbols at same bar timestamp processed together |
 | Paper-mode exit evaluation | Stop-loss/take-profit evaluated on every bar update |
-| Position sizing | All three sizers use fixed `initial_capital` (not `account.equity`) |
+| Position sizing | All three sizers use fixed `portfolio.initial_cash` (not `account.equity`) |
 | SHORT position handling | Cash flow direction and equity valuation corrected |
 
 ## Determinism
@@ -92,5 +92,5 @@ python main.py --mode backtest --start 2023-01-01 --end 2024-01-01  # custom dat
 ## Known Issues
 
 - Do not trust a single backtest run as definitive — cross-validation via walk-forward is required
-- Sizing uses fixed `initial_capital` — revisit before Phase 4 live deployment
+- Sizing uses fixed `portfolio.initial_cash` — revisit before Phase 4 live deployment
 - Signal-replacement fee/slippage asymmetry not addressed in backtest
