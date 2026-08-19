@@ -38,7 +38,7 @@ class PaperExecutor(BaseExecutor):
 
     def __init__(self, config: N1V2Config) -> None:
         self._config = config
-        self._simulated_balance: Decimal = Decimal(str(config.execution.paper_initial_balance))
+        self._simulated_balance: Decimal = Decimal(str(config.portfolio.initial_cash))
         self._lock: asyncio.Lock = asyncio.Lock()
         self._bars: list[OHLCV] = []
 

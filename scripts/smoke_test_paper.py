@@ -317,7 +317,7 @@ async def test_2_paper_executor(config: Any, bars: list[OHLCV]) -> Any:
 
         # Validate balance decreased by approximately fill_price * quantity + fee
         expected_cost = report.filled_price * report.filled_quantity + report.fee
-        expected_remaining = Decimal(str(config.execution.paper_initial_balance)) - expected_cost
+        expected_remaining = Decimal(str(config.portfolio.initial_cash)) - expected_cost
         actual_remaining = executor._simulated_balance
         diff = abs(actual_remaining - expected_remaining)
         tolerance = expected_cost * Decimal("0.001")  # 0.1% tolerance
