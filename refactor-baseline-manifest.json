@@ -1,0 +1,211 @@
+{
+  "manifest_type": "refactor_baseline",
+  "manifest_version": 1,
+  "created_at": "2026-08-20T14:42:27.469269+00:00",
+  "description": "Reproducible behavioral baseline snapshot of the N1V2 codebase before the stateful-components refactor (Phase R0). Captures environment, code state, config state, full test suite result, one canonical backtest run, and the closed-trade record schema.",
+  "environment": {
+    "python_version": "3.14.3",
+    "python_required": ">=3.12",
+    "dependencies": {
+      "numpy": "2.4.4",
+      "pandas": "3.0.2",
+      "scikit_learn": "1.8.0",
+      "pydantic": "2.13.3",
+      "ccxt": "4.5.50",
+      "structlog": "25.5.0",
+      "pyarrow": "24.0.0",
+      "ta": "0.11.0",
+      "scipy": "1.17.1",
+      "python_dotenv": "1.2.2",
+      "pytest": "9.0.3",
+      "pytest_asyncio": "1.3.0",
+      "pytest_cov": "7.1.0",
+      "pytest_xdist": "3.8.0"
+    }
+  },
+  "code_state": {
+    "git_commit_full": "eb3c897a05a23dd566f9dc81bbf340ffa5cfb338",
+    "git_commit_short": "eb3c897",
+    "git_branch": "main",
+    "git_commit_message": "chore(config): remove dead execution.paper_initial_balance and backtest.initial_capital",
+    "git_commit_date": "2026-08-19 13:41:23 +0700"
+  },
+  "config_state": {
+    "raw_file": "config/default.json",
+    "raw_file_sha256": "a2d369f1d71d0a88d3d0ffca0ceaf2b34a9af399df2f30d9b4543ad523596850",
+    "resolved_load_config_sha256": "0d66f071dcb731948cf68f65db8993d7af4d0ec54578dd69567bf5d8f5e2236b",
+    "resolved_sha256_definition": "SHA-256 of json.dumps(config.model_dump(mode='json'), sort_keys=True, indent=2, default=str) from load_config()",
+    "run_time_resolved_config_sha256": "e8fa68230968ae41b81076b8ff38974190439afb8ef55f1943973528799e96e5",
+    "run_time_notes": "Resolved SHA with canonical backtest dates temporarily applied (start=2020-08-11T00:00:00Z, end=2025-04-22T00:00:00Z); differs from baseline resolved SHA only in backtest.start_date/end_date.",
+    "initial_cash": "10000.00"
+  },
+  "test_suite": {
+    "command": "python -m pytest tests/ -q -p no:cacheprovider",
+    "exit_code": 0,
+    "passed": 1052,
+    "failed": 0,
+    "skipped": 0,
+    "errors": 0,
+    "coverage_pct": 92.45,
+    "coverage_required_pct": 85.0,
+    "duration_seconds": 121.75,
+    "warnings": 49
+  },
+  "canonical_backtest": {
+    "invocation": "python main.py --mode backtest",
+    "config_date_override": {
+      "start": "2020-08-11T00:00:00+00:00",
+      "end": "2025-04-22T00:00:00+00:00"
+    },
+    "symbols": [
+      "SOL/USDT",
+      "ETH/USDT",
+      "BNB/USDT",
+      "BTC/USDT",
+      "ADA/USDT"
+    ],
+    "timeframes": [
+      "4h"
+    ],
+    "enabled_strategies": 8,
+    "report_artifact": {
+      "path": "reports/backtest_20260820_134701.json",
+      "sha256": "9476b0730254d69805f9be54ac25993c731b0f63140675617b902cc4785a9317"
+    },
+    "metrics": {
+      "total_trades": 605,
+      "total_return_pct": "8.056301704380929246141141600",
+      "win_rate": "0.3983471074380165289256198347",
+      "sharpe_ratio": "0.212978",
+      "sortino_ratio": "0.308998",
+      "max_drawdown_pct": "47.18827264396729826529085591",
+      "profit_factor": "1.075888915547704134493065806",
+      "expectancy": "0.0404604008122108486726385799",
+      "avg_win_r": "1.439983776438383028885778658",
+      "avg_loss_r": "-0.8861471088743482047102371310",
+      "total_fees_paid": "870.0188588083832482764725617"
+    }
+  },
+  "data_manifest": {
+    "git_commit": "eb3c897",
+    "created_at": "2026-08-20T13:47:02.387081+00:00",
+    "requested_range": {
+      "start": "2020-08-11T00:00:00+00:00",
+      "end": "2025-04-22T00:00:00+00:00"
+    },
+    "symbols": [
+      "SOL/USDT",
+      "ETH/USDT",
+      "ADA/USDT",
+      "BTC/USDT",
+      "BNB/USDT"
+    ],
+    "timeframes": [
+      "4h"
+    ],
+    "files": [
+      {
+        "sha256": "34ebec38abbe46f685f0cf85da0e8cdca34e691b8e6c97d37edbec38ef27d67d",
+        "file_row_count": 12893,
+        "file_min_timestamp": "2020-08-11T04:00:00+00:00",
+        "file_max_timestamp": "2026-06-29T20:00:00+00:00",
+        "consumed_row_count": 10290,
+        "consumed_min_timestamp": "2020-08-11T04:00:00+00:00",
+        "consumed_max_timestamp": "2025-04-22T00:00:00+00:00",
+        "symbol": "SOL/USDT",
+        "timeframe": "4h",
+        "path": "historical_data\\binance\\SOLUSDT\\4h.parquet"
+      },
+      {
+        "sha256": "81a7f2a278c4a38b30de4361654c4f19413c71eb441c02f0d43be45a9acd64c6",
+        "file_row_count": 12894,
+        "file_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "file_max_timestamp": "2026-06-29T20:00:00+00:00",
+        "consumed_row_count": 10291,
+        "consumed_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "consumed_max_timestamp": "2025-04-22T00:00:00+00:00",
+        "symbol": "ETH/USDT",
+        "timeframe": "4h",
+        "path": "historical_data\\binance\\ETHUSDT\\4h.parquet"
+      },
+      {
+        "sha256": "db9467d486a0e23e75a22b1abcf5bc6e3f61ea8564fa10b549ecfd1acbd98351",
+        "file_row_count": 12894,
+        "file_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "file_max_timestamp": "2026-06-29T20:00:00+00:00",
+        "consumed_row_count": 10291,
+        "consumed_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "consumed_max_timestamp": "2025-04-22T00:00:00+00:00",
+        "symbol": "ADA/USDT",
+        "timeframe": "4h",
+        "path": "historical_data\\binance\\ADAUSDT\\4h.parquet"
+      },
+      {
+        "sha256": "55b99a840caf88cb6b0c113f6e8bb7ab23ef7f52c77f875760017c802adb86d1",
+        "file_row_count": 12894,
+        "file_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "file_max_timestamp": "2026-06-29T20:00:00+00:00",
+        "consumed_row_count": 10291,
+        "consumed_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "consumed_max_timestamp": "2025-04-22T00:00:00+00:00",
+        "symbol": "BTC/USDT",
+        "timeframe": "4h",
+        "path": "historical_data\\binance\\BTCUSDT\\4h.parquet"
+      },
+      {
+        "sha256": "58e5e3811e25d934232bb65636a772c4e57eabeeb9c45e380eeff15f9e493c7d",
+        "file_row_count": 12894,
+        "file_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "file_max_timestamp": "2026-06-29T20:00:00+00:00",
+        "consumed_row_count": 10291,
+        "consumed_min_timestamp": "2020-08-11T00:00:00+00:00",
+        "consumed_max_timestamp": "2025-04-22T00:00:00+00:00",
+        "symbol": "BNB/USDT",
+        "timeframe": "4h",
+        "path": "historical_data\\binance\\BNBUSDT\\4h.parquet"
+      }
+    ]
+  },
+  "closed_trade_schema": {
+    "source": "portfolio/tracker.py close_position (closed-trade dict construction, portfolio/tracker.py lines ~318-337)",
+    "ordered_fields": [
+      "symbol",
+      "side",
+      "entry_price",
+      "exit_price",
+      "quantity",
+      "r_multiple",
+      "pnl",
+      "total_fee",
+      "close_time",
+      "reason",
+      "partial_take_profit_applied",
+      "strategy_id",
+      "entry_bar_index",
+      "opened_at"
+    ],
+    "field_count": 14,
+    "ordered_fields_sha256": "6942806978c94544fff35b667821f16de0eb20daedfe66ebca6213a07f956106",
+    "example_types": {
+      "symbol": "str",
+      "side": "str",
+      "entry_price": "str",
+      "exit_price": "str",
+      "quantity": "str",
+      "r_multiple": "str",
+      "pnl": "str",
+      "total_fee": "str",
+      "close_time": "str",
+      "reason": "str",
+      "partial_take_profit_applied": "bool",
+      "strategy_id": "str",
+      "entry_bar_index": "int",
+      "opened_at": "str"
+    }
+  },
+  "sanity_notes": [
+    "Canonical backtest total_trades=605 matches the 604-608 range referenced in prior sessions for full-portfolio pre-holdout runs.",
+    "Report artifacts (reports/backtest_20260820_134701.*) remain untracked in reports/ per project convention.",
+    "config/default.json restored to committed state after the canonical run; verified via empty git diff."
+  ]
+}
