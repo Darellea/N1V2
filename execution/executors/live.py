@@ -33,7 +33,7 @@ from infrastructure.enums import OrderStatus, TradingMode
 from infrastructure.events import Event, EventBus, EVENT_ORDER_FILLED
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import ExecutionReport, OHLCV, StopLevels
+from infrastructure.types import BarIndex, ExecutionReport, OHLCV, StopLevels, WallClockTime
 
 from execution.exchange.client import BaseExchangeClient
 from execution.interfaces import BaseExecutor
@@ -118,7 +118,7 @@ class LiveExecutor(BaseExecutor):
                     filled_quantity=report.filled_quantity,
                     filled_price=report.filled_price,
                     fee=report.fee,
-                    timestamp=datetime.now(UTC),
+                    timestamp=WallClockTime(datetime.now(UTC)),
                     mode=TradingMode.LIVE,
                     status="PENDING",
                 )
@@ -223,7 +223,7 @@ class LiveExecutor(BaseExecutor):
         self,
         bars: list[OHLCV],
         symbol: str,
-        entry_bar_index: int | None = None,
+        entry_bar_index: BarIndex | None = None,
     ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels]]:
         """Drain filled-but-unconsumed pending orders for *symbol*.
 

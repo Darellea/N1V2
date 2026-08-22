@@ -21,7 +21,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import ExecutionReport, StopLevels
+from infrastructure.types import ExecutionReport, StopLevels, WallClockTime
 
 from execution.exchange.rate_limiter import RateLimiter
 from execution.idempotency import IdempotencyRegistry
@@ -278,7 +278,7 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
-            timestamp=ts,
+            timestamp=WallClockTime(ts),
             mode=TradingMode.LIVE,
         )
 
@@ -329,7 +329,7 @@ class BybitClient(BaseExchangeClient, _CcxtClientMixin):
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
-            timestamp=ts,
+            timestamp=WallClockTime(ts),
             mode=TradingMode.LIVE,
             status=str(ccxt_order.get("status") or ""),
         )
@@ -468,7 +468,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
-            timestamp=ts,
+            timestamp=WallClockTime(ts),
             mode=TradingMode.LIVE,
         )
 
@@ -519,7 +519,7 @@ class BinanceClient(BaseExchangeClient, _CcxtClientMixin):
             filled_quantity=filled_qty,
             filled_price=filled_price,
             fee=fee,
-            timestamp=ts,
+            timestamp=WallClockTime(ts),
             mode=TradingMode.LIVE,
             status=str(ccxt_order.get("status") or ""),
         )

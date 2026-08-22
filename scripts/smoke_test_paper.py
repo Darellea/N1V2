@@ -70,7 +70,7 @@ from infrastructure.enums import RegimeLabel, SignalStrength, SignalType, Timefr
 from infrastructure.events import EventBus
 from infrastructure.exceptions import ConfigurationError, ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, OHLCV, StopLevels
+from infrastructure.types import AccountSnapshot, BarIndex, OHLCV, StopLevels, WallClockTime
 
 from core.factory import BotFactory
 
@@ -371,7 +371,7 @@ async def test_3_portfolio_tracking(report: Any) -> PortfolioTracker | None:
             unrealized_pnl=Decimal("0"),
             stop_loss=entry_price * Decimal("0.97"),
             take_profit=entry_price * Decimal("1.06"),
-            opened_at=datetime.now(UTC),
+            opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=report.fee,
         )
         # Bypass open_position() (it requires a signal) — use internal API directly
@@ -453,7 +453,7 @@ async def test_4_exit_simulation(report: Any) -> None:
             unrealized_pnl=Decimal("0"),
             stop_loss=entry * Decimal("0.97"),
             take_profit=entry * Decimal("1.06"),
-            opened_at=datetime.now(UTC),
+            opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=Decimal("0"),
         )
         tracker._positions[report.symbol] = position
@@ -495,7 +495,7 @@ async def test_4_exit_simulation(report: Any) -> None:
             unrealized_pnl=Decimal("0"),
             stop_loss=entry * Decimal("0.97"),
             take_profit=entry * Decimal("1.06"),
-            opened_at=datetime.now(UTC),
+            opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=Decimal("0"),
         )
         tracker2._positions[report.symbol] = position2
@@ -537,7 +537,7 @@ async def test_4_exit_simulation(report: Any) -> None:
                 unrealized_pnl=Decimal("0"),
                 stop_loss=entry * Decimal("0.97"),
                 take_profit=entry * Decimal("1.06"),
-                opened_at=datetime.now(UTC),
+                opened_at=WallClockTime(datetime.now(UTC)),
                 entry_fee=Decimal("0"),
             )
             tracker3._positions[report.symbol] = pos
@@ -726,9 +726,9 @@ async def test_6_state_persistence(report: Any) -> None:
             unrealized_pnl=Decimal("0"),
             stop_loss=entry * Decimal("0.97"),
             take_profit=entry * Decimal("1.06"),
-            opened_at=datetime.now(UTC),
+            opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=Decimal("0.10"),
-            entry_bar_index=0,
+            entry_bar_index=BarIndex(0),
             strategy_id="smoke_test_a",
         )
         pos_b = Position(
@@ -740,9 +740,9 @@ async def test_6_state_persistence(report: Any) -> None:
             unrealized_pnl=Decimal("0"),
             stop_loss=Decimal("3100.00"),
             take_profit=Decimal("2800.00"),
-            opened_at=datetime.now(UTC),
+            opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=Decimal("0.50"),
-            entry_bar_index=1,
+            entry_bar_index=BarIndex(1),
             strategy_id="smoke_test_b",
         )
         tracker_save._positions[report.symbol] = pos_a
@@ -794,9 +794,9 @@ async def test_6_state_persistence(report: Any) -> None:
                 unrealized_pnl=Decimal("0"),
                 stop_loss=Decimal(pos_data["stop_loss"]),
                 take_profit=Decimal(pos_data["take_profit"]),
-                opened_at=datetime.now(UTC),
+                opened_at=WallClockTime(datetime.now(UTC)),
                 entry_fee=Decimal(pos_data.get("entry_fee", "0")),
-                entry_bar_index=int(pos_data.get("bars_held", 0)),
+                entry_bar_index=BarIndex(int(pos_data.get("bars_held", 0))),
             )
             restored_positions[pos.symbol] = pos
 

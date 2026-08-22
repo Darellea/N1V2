@@ -12,6 +12,9 @@ Exported types:
     - AccountSnapshot
     - ExecutionReport
     - MLPrediction
+    - BarIndex (semantic time type; market-time bar index)
+    - MarketTime (semantic time type; market-time instant — reserved)
+    - WallClockTime (semantic time type; run/exchange wall-clock)
 """
 
 from __future__ import annotations
@@ -19,8 +22,46 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from typing import NewType
 
 from infrastructure.enums import RegimeLabel, Timeframe, TradingMode
+
+
+# ---------------------------------------------------------------------------
+# Semantic time types (R6 — zero-runtime-cost typing, no behavioral change)
+# ---------------------------------------------------------------------------
+# These ``NewType`` aliases encode — *at the type level only* — which of
+# several conceptually distinct "time" concepts a field carries.  ``NewType``
+# construction is a runtime no-op: wrapping a value in ``BarIndex(...)`` /
+# ``WallClockTime(...)`` changes no runtime value, serialization, or
+# arithmetic.  Their entire value is documentation gatekeeping: ``mypy
+# --strict`` and a human reader can no longer mistake one concept for another
+# from a field's type signature alone.
+#
+# Concrete motivating defect: commit ``ad0499f`` shipped a real bug in which
+# ``Position.entry_bar_index`` recorded the *fill* bar instead of the *signal*
+# bar — a market-time bar index conflated across two distinct moments of the
+# simulation.  Giving the market-time bar index its own nominal type
+# (``BarIndex``, distinct from every ``datetime``-based concept) is exactly
+# the guarantee that mistake needed.
+#
+# The four concepts (see the phase-R0 architecture map §3.3/§8.1):
+#
+#   - ``BarIndex``      — a position in the *market's* bar sequence
+#                         (per-symbol/per-timeframe).  An ``int``, NEVER a
+#                         wall-clock reading.  ``Position.entry_bar_index``.
+#   - ``MarketTime``    — a moment *in market time* (a bar's own timestamp).
+#                         Not yet applied this round; reserved for the
+#                         follow-up that types ``TradingSignal.bar_timestamp``.
+#   - ``WallClockTime`` — a reading of the *run's own clock* at processing
+#                         time, or an execution/fill moment sourced from the
+#                         exchange.  NOT valid for market-time ordering or
+#                         retroactive temporal analysis of the simulation.
+#                         ``Position.opened_at``, closed-trade ``close_time``,
+#                         ``ExecutionReport.timestamp``.
+BarIndex = NewType("BarIndex", int)
+MarketTime = NewType("MarketTime", datetime)
+WallClockTime = NewType("WallClockTime", datetime)
 
 
 @dataclass(frozen=True)
@@ -178,7 +219,7 @@ class ExecutionReport:
     filled_quantity: Decimal
     filled_price: Decimal
     fee: Decimal
-    timestamp: datetime
+    timestamp: WallClockTime
     mode: TradingMode
     status: str = "FILLED"
 

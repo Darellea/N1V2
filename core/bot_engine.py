@@ -54,7 +54,7 @@ from infrastructure.exceptions import (
 )
 from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, ExecutionReport, OHLCV, StopLevels
+from infrastructure.types import AccountSnapshot, BarIndex, ExecutionReport, OHLCV, StopLevels, WallClockTime
 
 from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
@@ -444,9 +444,9 @@ class BotEngine:
                         unrealized_pnl=Decimal("0"),
                         stop_loss=Decimal(pos_data["stop_loss"]),
                         take_profit=Decimal(pos_data["take_profit"]),
-                        opened_at=datetime.now(UTC),
+                        opened_at=WallClockTime(datetime.now(UTC)),
                         entry_fee=Decimal(pos_data.get("entry_fee", "0")),
-                        entry_bar_index=int(pos_data.get("bars_held", 0)),
+                        entry_bar_index=BarIndex(int(pos_data.get("bars_held", 0))),
                     )
                     restored_positions[position.symbol] = position
                 except (KeyError, ValueError, TypeError) as exc:
@@ -1284,7 +1284,7 @@ class BotEngine:
         signal: TradingSignal,
         size: Decimal,
         stops: StopLevels,
-        entry_bar_index: int | None = None,
+        entry_bar_index: BarIndex | None = None,
     ) -> ExecutionReport:
         """Submit an order with bounded retries on transient failures (C-04).
 
@@ -1456,7 +1456,8 @@ class BotEngine:
             else:
                 signal_bar_idx = None
             report = await self._submit_order_with_retry(
-                signal, size, stops, entry_bar_index=signal_bar_idx,
+                signal, size, stops,
+                entry_bar_index=None if signal_bar_idx is None else BarIndex(signal_bar_idx),
             )
 
             # 4. Track position in portfolio (skip pending orders — filled via process_pending)
@@ -1466,7 +1467,7 @@ class BotEngine:
                 per_sym_idx = self._current_per_symbol_bar_index if self._mode == TradingMode.BACKTEST else self._current_bar_index
                 await self._portfolio_tracker.open_position(
                     report, signal, stops,
-                    entry_bar_index=per_sym_idx,
+                    entry_bar_index=None if per_sym_idx is None else BarIndex(per_sym_idx),
                 )
                 logger.info(
                     "order_submitted",
@@ -1736,7 +1737,7 @@ class BotEngine:
                     fill_report,
                     signal,
                     stops,
-                    entry_bar_index=0,
+                    entry_bar_index=BarIndex(0),
                 )
                 logger.info(
                     "late_fill_position_opened",

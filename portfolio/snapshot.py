@@ -8,7 +8,7 @@ import structlog
 
 from infrastructure.enums import SignalType
 from infrastructure.exceptions import PortfolioError
-from infrastructure.types import AccountSnapshot
+from infrastructure.types import AccountSnapshot, BarIndex, WallClockTime
 
 logger = structlog.get_logger(__name__)
 
@@ -25,10 +25,10 @@ class Position:
     unrealized_pnl: Decimal  # computed by caller at construction
     stop_loss: Decimal
     take_profit: Decimal
-    opened_at: datetime
+    opened_at: WallClockTime
     entry_fee: Decimal = Decimal("0")
     entry_confidence: Decimal = Decimal("0")
-    entry_bar_index: int = 0
+    entry_bar_index: BarIndex = BarIndex(0)
     strategy_id: str = ""
     original_quantity: Decimal = Decimal("0")
     original_stop_loss: Decimal = Decimal("0")

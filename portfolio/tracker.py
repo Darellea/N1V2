@@ -21,7 +21,7 @@ from infrastructure.events import (
 )
 from infrastructure.exceptions import PortfolioError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, ExecutionReport, StopLevels
+from infrastructure.types import AccountSnapshot, BarIndex, ExecutionReport, StopLevels, WallClockTime
 
 from portfolio.snapshot import AccountSnapshotBuilder, PortfolioSnapshot, Position
 
@@ -100,7 +100,7 @@ class PortfolioTracker:
         report: ExecutionReport,
         signal: TradingSignal,
         stops: StopLevels,
-        entry_bar_index: int = 0,
+        entry_bar_index: BarIndex = BarIndex(0),
     ) -> None:
         """Open a new position from a fill report.
 
@@ -324,7 +324,7 @@ class PortfolioTracker:
                 "r_multiple": str(r_multiple),
                 "pnl": str(combined_net),
                 "total_fee": str(total_fee),
-                "close_time": datetime.now(UTC).isoformat(),
+                "close_time": WallClockTime(datetime.now(UTC)).isoformat(),
                 "reason": reason,
                 "partial_take_profit_applied": position.partial_tp_taken,
                 "strategy_id": position.strategy_id,

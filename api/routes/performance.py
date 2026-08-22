@@ -17,6 +17,7 @@ from api.routes._shared import (
     _decimal_to_str,
     _get_app_state,
 )
+from infrastructure.types import WallClockTime
 
 router = APIRouter(tags=["performance"])
 
@@ -50,7 +51,7 @@ class PositionModel(BaseModel):
     unrealized_pnl: str
     stop_loss: str
     take_profit: str
-    opened_at: datetime
+    opened_at: WallClockTime
 
     model_config = ConfigDict(from_attributes=True)
 

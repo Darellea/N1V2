@@ -35,7 +35,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import ExecutionReport, OHLCV, StopLevels
+from infrastructure.types import BarIndex, ExecutionReport, OHLCV, StopLevels, WallClockTime
 
 from strategy.indicators import atr as canonical_atr
 
@@ -144,7 +144,7 @@ class PendingOrder:
     signal: TradingSignal
     size: Decimal
     stops: StopLevels
-    entry_bar_index: int
+    entry_bar_index: BarIndex
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ class BacktestExecutor(BaseExecutor):
         signal: TradingSignal,
         size: Decimal,
         stops: StopLevels,
-        entry_bar_index: int | None = None,
+        entry_bar_index: BarIndex | None = None,
     ) -> ExecutionReport:
         # Queue as pending — fill deferred to the next existing bar's open via
         # process_pending().  entry_bar_index is the SIGNAL bar captured by
@@ -191,7 +191,9 @@ class BacktestExecutor(BaseExecutor):
             signal=signal,
             size=size,
             stops=stops,
-            entry_bar_index=entry_bar_index if entry_bar_index is not None else 0,
+            entry_bar_index=(
+                entry_bar_index if entry_bar_index is not None else BarIndex(0)
+            ),
         )
 
         side = "BUY" if signal.signal_type is SignalType.LONG else "SELL"
@@ -203,7 +205,7 @@ class BacktestExecutor(BaseExecutor):
             filled_quantity=Decimal("0"),
             filled_price=Decimal("0"),
             fee=Decimal("0"),
-            timestamp=datetime.now(UTC),
+            timestamp=WallClockTime(datetime.now(UTC)),
             mode=TradingMode.BACKTEST,
             status="PENDING",
         )
@@ -212,7 +214,7 @@ class BacktestExecutor(BaseExecutor):
         self,
         bars: list[OHLCV],
         symbol: str,
-    ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels, int]]:
+    ) -> list[tuple[ExecutionReport, TradingSignal, StopLevels, BarIndex]]:
         """Fill pending entry orders for *symbol* at the current bar's open.
 
         Only fills pending orders whose ``signal.symbol == symbol``, preventing
@@ -240,7 +242,7 @@ class BacktestExecutor(BaseExecutor):
 
         fill_price = bars[-1].open
         fee_rate = self._config.execution.maker_fee_pct
-        results: list[tuple[ExecutionReport, TradingSignal, StopLevels, int]] = []
+        results: list[tuple[ExecutionReport, TradingSignal, StopLevels, BarIndex]] = []
 
         for key, pending in list(self._pending_orders.items()):
             if pending.signal.symbol != symbol:
@@ -254,7 +256,7 @@ class BacktestExecutor(BaseExecutor):
                 filled_quantity=pending.size,
                 filled_price=fill_price,
                 fee=fee,
-                timestamp=datetime.now(UTC),
+                timestamp=WallClockTime(datetime.now(UTC)),
                 mode=TradingMode.BACKTEST,
                 status="FILLED",
             )

@@ -24,7 +24,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, TradingMode
 from infrastructure.exceptions import ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import ExecutionReport, OHLCV, StopLevels
+from infrastructure.types import ExecutionReport, OHLCV, StopLevels, WallClockTime
 
 from strategy.indicators import atr as canonical_atr
 
@@ -102,7 +102,7 @@ class PaperExecutor(BaseExecutor):
             filled_quantity=size,
             filled_price=fill_price,
             fee=fee,
-            timestamp=datetime.now(UTC),
+            timestamp=WallClockTime(datetime.now(UTC)),
             mode=TradingMode.PAPER,
         )
 
