@@ -446,7 +446,10 @@ class BotEngine:
                         take_profit=Decimal(pos_data["take_profit"]),
                         opened_at=WallClockTime(datetime.now(UTC)),
                         entry_fee=Decimal(pos_data.get("entry_fee", "0")),
-                        entry_bar_index=BarIndex(int(pos_data.get("bars_held", 0))),
+                        # Tolerate legacy state files that serialized entry_bar_index
+                        # as null (pre-fix instant-fill writes) — default to BarIndex(0).
+                        # Non-numeric non-null values still fail loudly via int().
+                        entry_bar_index=BarIndex(int(pos_data.get("bars_held") or 0)),
                     )
                     restored_positions[position.symbol] = position
                 except (KeyError, ValueError, TypeError) as exc:
@@ -1467,7 +1470,11 @@ class BotEngine:
                 per_sym_idx = self._current_per_symbol_bar_index if self._mode == TradingMode.BACKTEST else self._current_bar_index
                 await self._portfolio_tracker.open_position(
                     report, signal, stops,
-                    entry_bar_index=None if per_sym_idx is None else BarIndex(per_sym_idx),
+                    # Non-backtest modes have no per-symbol bar index.  Mirror the
+                    # _on_order_filled placeholder convention (BarIndex(0)) rather
+                    # than writing None, which would serialize to a null "bars_held"
+                    # and crash paper-state restore on the next restart.
+                    entry_bar_index=BarIndex(0) if per_sym_idx is None else BarIndex(per_sym_idx),
                 )
                 logger.info(
                     "order_submitted",

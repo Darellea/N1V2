@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import signal
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,12 +21,20 @@ from core.bot_engine import (
 )
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType, SignalStrength, Timeframe, TradingMode
-from infrastructure.events import Event, EVENT_ORDER_FILLED
+from infrastructure.events import Event, EventBus, EVENT_ORDER_FILLED
 from infrastructure.exceptions import DuplicateOrderError, ExecutionError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import OHLCV, MLPrediction, ExecutionReport, StopLevels
+from infrastructure.types import (
+    OHLCV,
+    MLPrediction,
+    ExecutionReport,
+    StopLevels,
+    BarIndex,
+    RiskDecision,
+)
+from portfolio.tracker import PortfolioTracker
 from tests.conftest import FakeEventBus
-from tests.factories import OHLCVFactory, TradingSignalFactory
+from tests.factories import OHLCVFactory, TradingSignalFactory, AccountSnapshotFactory
 
 
 class TestBotEngine:
@@ -817,3 +827,145 @@ class TestSubmitOrderRetry(TestBotEngine):
             await engine._submit_order_with_retry(signal, size, stops)
 
         assert executor.call_count == 4
+
+
+class TestPaperInstantFillBarIndex(TestBotEngine):
+    """Regression guards for the paper-state-restore defect.
+
+    ``_process_signal``'s instant-fill path in non-backtest modes used to write
+    ``entry_bar_index=None`` because ``_current_bar_index`` / ``_current_per_symbol_bar_index``
+    are BACKTEST-only engine state (never assigned in PAPER/LIVE).  The ``None`` was
+    serialized as a ``null`` ``"bars_held"`` by ``_save_paper_state``, and then
+    ``_load_paper_state``'s ``int(None)`` raised ``TypeError``, silently dropping every
+    open position on paper restart.  These tests pin the write-side fix (``BarIndex(0)``,
+    matching the ``_on_order_filled`` placeholder convention) and the restore-side
+    tolerance for legacy ``null`` values.
+    """
+
+    async def test_paper_instant_fill_writes_bar_index_zero_not_none(
+        self,
+        config: N1V2Config,
+        event_bus: FakeEventBus,
+    ) -> None:
+        """PAPER instant-fill positions open with entry_bar_index=BarIndex(0), never None."""
+        signal = TradingSignalFactory.build()
+        bars = OHLCVFactory.build_sequence(n=5)
+
+        tracker = AsyncMock()
+        tracker.snapshot.return_value = AccountSnapshotFactory.build()
+        tracker.get_open_positions.return_value = {}
+
+        risk_manager = AsyncMock()
+        stops = StopLevels(stop_loss=Decimal("49000"), take_profit=Decimal("51000"))
+        risk_manager.compute_stops = AsyncMock(return_value=stops)
+        risk_manager.evaluate = AsyncMock(
+            return_value=RiskDecision(
+                approved=True, max_position_size=Decimal("1"), risk_score=0.5, reason="ok"
+            )
+        )
+        risk_manager.size_position = AsyncMock(return_value=Decimal("0.5"))
+
+        executor = AsyncMock()
+        executor.submit_order = AsyncMock()
+
+        engine = self._make_engine(
+            config, event_bus,
+            portfolio_tracker=tracker,
+            risk_manager=risk_manager,
+            executor=executor,
+        )
+        # PAPER-mode engine never assigns the per-symbol/global bar counters.
+        assert engine._mode == TradingMode.PAPER
+        assert engine._current_bar_index is None
+        assert engine._current_per_symbol_bar_index is None
+
+        await engine._process_signal(signal, bars)
+
+        tracker.open_position.assert_awaited_once()
+        open_call = tracker.open_position.await_args
+        assert open_call is not None
+        assert open_call.kwargs["entry_bar_index"] is not None
+        assert open_call.kwargs["entry_bar_index"] == BarIndex(0)
+
+    async def test_load_paper_state_restores_legacy_null_bars_held(
+        self,
+        config: N1V2Config,
+        event_bus: FakeEventBus,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """A pre-fix state file with `"bars_held": null` restores the position, not drops it."""
+        tracker = PortfolioTracker(config=config, event_bus=EventBus(), client=None)
+        engine = self._make_engine(config, event_bus, portfolio_tracker=tracker)
+
+        state_path = tmp_path / "paper_state.json"
+        state_path.write_text(
+            json.dumps({
+                "equity": "10000",
+                "cash": "8500",
+                "mode": "paper",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "positions": [
+                    {
+                        "symbol": "BTC/USDT",
+                        "side": "LONG",
+                        "quantity": "0.05",
+                        "entry_price": "30000",
+                        "stop_loss": "29100",
+                        "take_profit": "31800",
+                        "entry_fee": "7.5",
+                        "bars_held": None,
+                    }
+                ],
+            }),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("core.bot_engine._PAPER_STATE_FILE", state_path)
+
+        await engine._load_paper_state()
+
+        restored = await tracker.get_open_positions()
+        assert "BTC/USDT" in restored
+        assert restored["BTC/USDT"].entry_bar_index == BarIndex(0)
+
+    async def test_load_paper_state_still_rejects_non_numeric_bars_held(
+        self,
+        config: N1V2Config,
+        event_bus: FakeEventBus,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """Restore tolerance covers only null/missing — non-numeric bars_held still fails."""
+        tracker = PortfolioTracker(config=config, event_bus=EventBus(), client=None)
+        engine = self._make_engine(config, event_bus, portfolio_tracker=tracker)
+
+        state_path = tmp_path / "paper_state.json"
+        state_path.write_text(
+            json.dumps(
+                {
+                    "equity": "10000",
+                    "cash": "8500",
+                    "mode": "paper",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "positions": [
+                        {
+                            "symbol": "BTC/USDT",
+                            "side": "LONG",
+                            "quantity": "0.05",
+                            "entry_price": "30000",
+                            "stop_loss": "29100",
+                            "take_profit": "31800",
+                            "entry_fee": "7.5",
+                            "bars_held": "not-a-number",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("core.bot_engine._PAPER_STATE_FILE", state_path)
+
+        await engine._load_paper_state()
+
+        restored = await tracker.get_open_positions()
+        assert "BTC/USDT" not in restored
