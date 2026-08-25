@@ -249,6 +249,8 @@ Classification over the trading/decision-state attrs from Part 1 (constructor-in
 3. `CircuitBreaker._daily_loss_usdt` — written by CB `record_loss`/`_reset_daily_counters`; zeroed externally via the same `bot_engine:1162` path.
 4. `CircuitBreaker._last_reset_date` — written by CB `_reset_daily_counters`; timestamp set externally via the same path.
 
+**Verified safe only under current conditions (investigated separately, not re-derived here):** `sync_peak_equity()` and `_reset_daily_counters()` run unlocked, but this is not currently racy — no second concurrent writer touches any CB field in any mode at HEAD `44e174b` (traced: `_bar_poll_task`, `_recon_task`, and the LIVE exchange poll task never call a CB method or publish `EVENT_POSITION_CLOSED`). **This safety is contingent, not structural.** Any future feature that closes positions or mutates CB state outside the main-loop coroutine stack (e.g., a kill switch, an API-triggered manual close, a management endpoint) must acquire `self._lock` explicitly before touching `_peak_equity`, `_consecutive_losses`, `_daily_loss_usdt`, or `_last_reset_date` — do not assume the current unlocked paths remain safe once a second writer exists.
+
 R3 must get this set right: two writers with different lock disciplines — BotEngine writes the trip state between bars, RiskManager reads it for the per-signal size cap.
 
 ---
