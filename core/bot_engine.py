@@ -54,7 +54,7 @@ from infrastructure.exceptions import (
 )
 from infrastructure.observability.health import HealthRegistry
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, BarIndex, ExecutionReport, OHLCV, StopLevels, WallClockTime
+from infrastructure.types import AccountSnapshot, BarIndex, ExecutionReport, MarketTime, OHLCV, StopLevels, WallClockTime
 
 from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
@@ -1210,8 +1210,8 @@ class BotEngine:
                 timeframe=timeframe,
                 signal_type=self._config_strategy_signal_type(),
                 strength=self._config_strategy_strength(),
-                bar_timestamp=bar.timestamp,
-                created_at=datetime.now(UTC),
+                bar_timestamp=MarketTime(bar.timestamp),
+                created_at=WallClockTime(datetime.now(UTC)),
                 strategy_id="_predictor",
                 idempotency_key=TradingSignal.generate_idempotency_key(
                     symbol=symbol,

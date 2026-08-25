@@ -13,7 +13,7 @@ Exported types:
     - ExecutionReport
     - MLPrediction
     - BarIndex (semantic time type; market-time bar index)
-    - MarketTime (semantic time type; market-time instant — reserved)
+    - MarketTime (semantic time type; market-time instant)
     - WallClockTime (semantic time type; run/exchange wall-clock)
 """
 
@@ -51,14 +51,18 @@ from infrastructure.enums import RegimeLabel, Timeframe, TradingMode
 #                         (per-symbol/per-timeframe).  An ``int``, NEVER a
 #                         wall-clock reading.  ``Position.entry_bar_index``.
 #   - ``MarketTime``    — a moment *in market time* (a bar's own timestamp).
-#                         Not yet applied this round; reserved for the
-#                         follow-up that types ``TradingSignal.bar_timestamp``.
+#                         ``TradingSignal.bar_timestamp``.
 #   - ``WallClockTime`` — a reading of the *run's own clock* at processing
 #                         time, or an execution/fill moment sourced from the
 #                         exchange.  NOT valid for market-time ordering or
 #                         retroactive temporal analysis of the simulation.
 #                         ``Position.opened_at``, closed-trade ``close_time``,
-#                         ``ExecutionReport.timestamp``.
+#                         ``ExecutionReport.timestamp``, and (R6 round 2)
+#                         ``TradingSignal.created_at`` /
+#                         ``AccountSnapshot.timestamp`` — both were traced to
+#                         carry real processing-time values (``datetime.now``
+#                         even in BACKTEST), not market time, despite early
+#                         assumptions they might be market-time fields.
 BarIndex = NewType("BarIndex", int)
 MarketTime = NewType("MarketTime", datetime)
 WallClockTime = NewType("WallClockTime", datetime)
@@ -112,7 +116,7 @@ class AccountSnapshot:
     equity: Decimal
     used_margin: Decimal
     free_margin: Decimal
-    timestamp: datetime
+    timestamp: WallClockTime
     win_count: int = 0
     loss_count: int = 0
     avg_win: Decimal = Decimal("0")   # mean positive R-multiple

@@ -11,7 +11,7 @@ from infrastructure.enums import RegimeLabel, SignalStrength, SignalType
 from infrastructure.events import EventBus
 from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import SignalContext
+from infrastructure.types import MarketTime, SignalContext, WallClockTime
 from strategy.base import BaseStrategy
 from strategy.indicators import ema
 
@@ -162,8 +162,8 @@ class EMACrossStrategy(BaseStrategy):
                 timeframe=context.bars[0].timeframe,
                 signal_type=signal_type,
                 strength=strength,
-                bar_timestamp=bar_timestamp,
-                created_at=datetime.now(timezone.utc),
+                bar_timestamp=MarketTime(bar_timestamp),
+                created_at=WallClockTime(datetime.now(timezone.utc)),
                 strategy_id=self.strategy_id,
                 idempotency_key=idempotency_key,
                 amount=Decimal("1"),

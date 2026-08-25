@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from decimal import Decimal
 
 import structlog
@@ -72,7 +71,7 @@ class PortfolioSnapshot:
     total_unrealized_pnl: Decimal
     total_realized_pnl: Decimal
     open_position_count: int
-    timestamp: datetime
+    timestamp: WallClockTime
     win_count: int = 0
     loss_count: int = 0
     avg_win: Decimal = Decimal("0")

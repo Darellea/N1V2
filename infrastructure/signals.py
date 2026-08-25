@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import Any
 
 from infrastructure.enums import SignalStrength, SignalType, Timeframe
+from infrastructure.types import MarketTime, WallClockTime
 
 
 def _serialize_value(obj: Any) -> Any:
@@ -44,8 +45,8 @@ class TradingSignal:
     timeframe: Timeframe
     signal_type: SignalType
     strength: SignalStrength
-    bar_timestamp: datetime
-    created_at: datetime
+    bar_timestamp: MarketTime
+    created_at: WallClockTime
     strategy_id: str
     idempotency_key: str
     amount: Decimal

@@ -589,7 +589,7 @@ class PortfolioTracker:
                 expectancy=expectancy,
                 exposure_by_symbol=exposure_by_symbol,
                 total_exposure_pct=total_exposure_pct,
-                timestamp=datetime.now(UTC),
+                timestamp=WallClockTime(datetime.now(UTC)),
             )
 
             return AccountSnapshotBuilder.build(portfolio_snapshot)
