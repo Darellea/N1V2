@@ -25,6 +25,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import ccxt  # type: ignore[import-untyped]
+import pytest
 
 from core.bot_engine import BotEngine
 from core.factory import BotFactory
@@ -87,9 +88,15 @@ class TestFactoryVenueConsistency:
     async def test_paper_bar_polling_uses_same_instance_as_portfolio_venue(
         self,
         config: N1V2Config,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """PAPER: the poll loop fetches through the exact ``BinanceClient`` the
         portfolio tracker uses — the configured testnet venue."""
+        # validate_for_mode(PAPER) reads these env vars directly
+        # (infrastructure/config/models.py) before the factory will assemble;
+        # scope them to this test so no ambient machine state is required.
+        monkeypatch.setenv("N1V2_EXCHANGE_API_KEY", "test_api_key")
+        monkeypatch.setenv("N1V2_EXCHANGE_API_SECRET", "test_api_secret")
         config.trading.mode = TradingMode.PAPER
         config.trading.symbols = ["BTC/USDT"]
         config.execution.ws_poll_interval_seconds = 0
