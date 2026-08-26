@@ -104,7 +104,7 @@ Notes:
 | 12 | `_total_fees_paid` (Tracker, RS) | Field — `total_fees_paid` (report-facing; cheap scalar). |
 | 13 | `_last_reconciliation` (Tracker, EO) | Stays put (recon-loop internal). |
 | 14 | `_trailing_watermarks` (Tracker, EO) | Stays put (trailing-stop internals, tracker-locked). |
-| 15–18 | CB `_peak_equity/_consecutive_losses/_daily_loss_usdt/_last_reset_date` (CB, WS) | Owned by `CircuitBreaker`, surfaced read-only as `CircuitBreakerProjection`; **all writes via locked public commands** (§3.1 model below). |
+| 15–18 | CB `_peak_equity/_consecutive_losses/_daily_loss_usdt/_last_reset_date` (CB, WS) | Owned by `CircuitBreaker`, surfaced read-only as `CircuitBreakerProjection`; **all writes via locked public commands** (§3.3 model below). |
 | 19+ | 23 × `BotEngine.*` state attrs (EO) | Stay put in `BotEngine` (or its R1 successor coordinators). Three flagged for R1 attention: `_current_bar_timestamp`, `_current_per_symbol_bar_index`, `_backtest_fill_bar_by_symbol` participate in decision logic; the contract **reserves `FillBarRegistry`** as their future home and pins the dependency-#7 obligation on them (see §3.4). Flagged only, not moved by this contract. |
 
 **Reconciliation:** 41 catalogued = **25 stay put** (23 BotEngine EO + tracker #13/#14) + **16 absorbed by the contract surface** (12 RS wrapped/consolidated into 5 top-level PDS fields + 4 WS projected behind 1 field). Top-level `PortfolioDecisionState` field count: **7** (`account`, `peak_equity`, `sizing_pooled`, `total_fees_paid`, `breaker`, `as_of`).

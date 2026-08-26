@@ -138,7 +138,7 @@ For each field cataloged in Part 1, every read site outside the owning class. "R
 | Field (owner) | Reader | Site | Note |
 |---|---|---|---|
 | `_positions` | `BotEngine` | `_backtest_loop`: `get_open_positions()` :867 (hold check for trailing update), :906 (force-close); `_process_signal`: :1397 (position-open guard); `_evaluate_exits`: :1544 (open position per bar); `_maybe_fire_daily_summary`: :1958 (open count) | position-open guard + exit evaluation + daily alert |
-| `_positions` (direct, **not via accessor**) | `api/routes/performance.py` | `:124` (`tracker._positions` — private read, no public getter exists) | position table endpoint |
+| `_positions` (direct, **not via accessor**) | `api/routes/performance.py` | `:114` (`tracker._positions` — private read, no public getter exists) | position table endpoint |
 | `_cash` / `_realized_pnl` / `_positions`-derived | `BotEngine` | via `snapshot()` :1179, :1205, :1340, :1372, :1888, :1956 → `.equity/.balance/.total_realized_pnl/.total_exposure_pct` | CB check input, exposure gate input, drawdown/summary alerts |
 | `_peak_equity` | `BotEngine` | via `.peak_equity` property (`tracker.py:82-84`): `bot_engine.py:1174` (CB sync), :1889 (drawdown warn), :1957 (daily summary) | all-time peak → CB / alerts |
 | `_r_history` | `BotEngine` | `get_r_history()` :1967 (daily summary total trades) | alert only |
@@ -160,8 +160,8 @@ For each field cataloged in Part 1, every read site outside the owning class. "R
 
 | Field (owned) | External reader | Location | Note |
 |---|---|---|---|
-| RiskManager `_sizer` | `BotEngine` | `size_position` call :1353 | dispatch only |
-| RiskManager `_stop_calculator` | `BotEngine` | `compute_stops` call :1330 | dispatch only |
+| RiskManager `_sizer` | `BotEngine` | `size_position` call :1373 | dispatch only |
+| RiskManager `_stop_calculator` | `BotEngine` | `compute_stops` call :1341 | dispatch only |
 | Sizer `_config` | RiskManager | `size_position` → `_sizer.calculate` :219 | config injection |
 | `AccountSnapshot` fields (NOT component-attrs but the coupling surface) | `RiskManager.evaluate` | `account.total_exposure_pct` :67, `account.open_position_count` :89, `account.exposure_by_symbol` :114 | gate decisions |
 
@@ -189,7 +189,7 @@ Lock-discipline note: `_reset_daily_counters` (`circuit_breaker.py:120-149`) doe
 ### 3.2 Causal mutation chains (the population-cascade mechanism)
 
 1. **Close → R-history → next per-symbol Kelly size.**
-   `BotEngine._evaluate_exits` (:1642) or replacement (:1408) → `tracker.close_position()` mutates `_cash` (:289/:291), `_realized_pnl` (:283), `_r_history` (:307), `_r_history_by_symbol` (:308), `_win_count`/`_loss_count` (:310/:314), `_total_win_r`/`_total_loss_r` (:311/:315), `_closed_trades` (:318), `_total_fees_paid` (:292), clears `_trailing_watermarks` (:259), then publishes `EVENT_POSITION_CLOSED` (:354-365). The next signal for that symbol re-snapshots `snapshot(symbol)` (`:1372`) whose `_r_history_by_symbol`-derived stats (`:551-561`) now differ → `KellySizer._kelly_size` (`sizing.py:96-99`) yields a different fraction → **every later trade sizes differently**. This is the empirical population cascade the map's §10.3 described; re-derived here to exact line pairs.
+   `BotEngine._evaluate_exits` (:1632) or replacement (:1408) → `tracker.close_position()` mutates `_cash` (:289/:291), `_realized_pnl` (:283), `_r_history` (:307), `_r_history_by_symbol` (:308), `_win_count`/`_loss_count` (:310/:314), `_total_win_r`/`_total_loss_r` (:311/:315), `_closed_trades` (:318), `_total_fees_paid` (:292), clears `_trailing_watermarks` (:259), then publishes `EVENT_POSITION_CLOSED` (:354-365). The next signal for that symbol re-snapshots `snapshot(symbol)` (`:1372`) whose `_r_history_by_symbol`-derived stats (`:551-561`) now differ → `KellySizer._kelly_size` (`sizing.py:96-99`) yields a different fraction → **every later trade sizes differently**. This is the empirical population cascade the map's §10.3 described; re-derived here to exact line pairs.
 
 2. **Open/close → exposure → RiskManager gate.**
    `tracker.open_position` (:174) / `close_position` (:253) change `_positions`/`_cash`. Next `snapshot()` recomputes `open_position_count`/`total_exposure_pct`/`exposure_by_symbol` (:539-547); `RiskManager.evaluate` gates (:67, :89, :112) approve or reject the next signal. Sequential per-symbol processing means an earlier symbol's open can reject a later symbol's signal from the shared budget `[map §10.2 item 1]`.
@@ -263,7 +263,7 @@ Ordering/timing that influences outcomes independent of any single field; a futu
 2. **First-come-first-served exposure, per timestamp.** Symbols are evaluated sequentially; the first symbol's approvals consume the shared `max_total_exposure_pct` (0.6) / `max_open_positions` (10) budget, so later symbols can be rejected by the `RiskManager.evaluate` gates (`risk/manager.py:67, :89`). Mechanism unchanged from `[map §10.2 item 1]`; the historical reject counts there are not re-verified.
 3. **One snapshot per timestamp, after all pairs.** The backtest loop takes exactly one `tracker.snapshot()` after all pairs at that timestamp (`:897-898`), and one more after force-close (`:939`).
 4. **Per-bar order inside each (symbol, timeframe) pair.** `process_pending` fill (`:825-859`) → `_evaluate_exits` (`:861-862`) → trailing-stop update + `update_prices` (`:863-883`) → `_process_bars` signal pipeline (`:894`). Exit-before-entry is load-bearing (determines replacement vs new open).
-5. **Per-symbol Kelly snapshot timing.** `_process_signal` takes `snapshot(signal.symbol)` at `:1372` just before `size_position` at `:1353`. Signals are processed sequentially (`:1272` loop over `combined`, in combiner/blended-confidence order); an earlier symbol's replacement close in the same tick updates its own `_r_history_by_symbol`, which the per-symbol snapshot then includes. `[map §12.2]`.
+5. **Per-symbol Kelly snapshot timing.** `_process_signal` takes `snapshot(signal.symbol)` at `:1372` just before `size_position` at `:1373`. Signals are processed sequentially (`:1272` loop over `combined`, in combiner/blended-confidence order); an earlier symbol's replacement close in the same tick updates its own `_r_history_by_symbol`, which the per-symbol snapshot then includes. `[map §12.2]`.
 6. **Daily-peak reset is mode-dependent.** CB `_peak_equity` is reset per-bar only in BACKTEST (`_reset_daily_counters(reset_peak_equity=True)`, `:1162-1164`); live/paper pushes the all-time tracker peak at `:1172-1175`. Changes how drawdown is measured.
 7. **Signal-replacement min-holding counts from the FILL bar, not the SIGNAL bar.** `_signal_qualifies_for_replacement` reads `_backtest_fill_bar_by_symbol` (`:2044-2046`) and `_current_per_symbol_bar_index` (`:2036`); the veto stays anchored to when the position opened.
 
