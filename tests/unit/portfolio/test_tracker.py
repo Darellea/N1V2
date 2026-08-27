@@ -1167,3 +1167,82 @@ class TestPerSymbolRHistory:
         # BTC expectancy must be positive, ETH expectancy negative (all losses)
         assert btc.expectancy > Decimal("0")
         assert eth.expectancy < Decimal("0")
+
+class TestR3DecisionStateSurface:
+    """R3 PortfolioDecisionState contract surface (build-only; no coordinator
+    consumes these yet)."""
+
+    async def test_get_open_positions_returns_defensive_copy(
+        self, tracker, buy_report, signal, stops,
+    ) -> None:
+        await tracker.open_position(buy_report, signal, stops)
+        view = await tracker.get_open_positions()
+        view.clear()
+        remaining = await tracker.get_open_positions()
+        assert "BTC/USDT" in remaining
+
+    async def test_sizing_stats_pooled_and_per_symbol(
+        self, tracker, buy_report, signal, stops,
+    ) -> None:
+        await tracker.open_position(buy_report, signal, stops)
+        await tracker.close_position(
+            symbol="BTC/USDT",
+            fill_price=buy_report.filled_price * Decimal("1.10"),
+            fee=Decimal("0"),
+            reason="take_profit",
+        )
+        per_symbol = await tracker.sizing_stats("BTC/USDT")
+        pooled = await tracker.sizing_stats()
+        assert per_symbol.scope == "per_symbol"
+        assert per_symbol.symbol == "BTC/USDT"
+        assert per_symbol.win_count == 1
+        assert pooled.scope == "pooled"
+        assert pooled.symbol is None
+        assert pooled.win_count == 1
+        # matches the stats snapshot() embeds in the AccountSnapshot
+        account = await tracker.snapshot("BTC/USDT")
+        assert account.win_count == per_symbol.win_count
+        assert account.avg_win == per_symbol.avg_win
+
+    async def test_sizing_stats_unknown_symbol_is_zeroed_per_symbol_view(
+        self, tracker,
+    ) -> None:
+        stats = await tracker.sizing_stats("DOGE/USDT")
+        assert stats.scope == "per_symbol"
+        assert stats.win_count == 0
+        assert stats.loss_count == 0
+        assert stats.expectancy == Decimal("0")
+
+    async def test_decision_state_composes_fields(
+        self, tracker, buy_report, signal, stops,
+    ) -> None:
+        from dataclasses import FrozenInstanceError
+        from infrastructure.types import CircuitBreakerProjection
+
+        await tracker.open_position(buy_report, signal, stops)
+        breaker_proj = CircuitBreakerProjection(
+            peak_equity=Decimal("1"),
+            consecutive_losses=2,
+            daily_loss_usdt=Decimal("3"),
+            last_reset_date=None,
+        )
+        as_of = datetime.now(UTC)
+        pds = await tracker.decision_state(breaker=breaker_proj, as_of=as_of)
+        assert pds.as_of is as_of
+        assert pds.breaker is breaker_proj
+        assert pds.total_fees_paid == tracker.get_total_fees_paid()
+        assert pds.peak_equity == tracker.peak_equity
+        assert pds.sizing_pooled.scope == "pooled"
+        assert pds.account.equity > Decimal("0")
+        with pytest.raises(FrozenInstanceError):
+            pds.as_of = as_of  # type: ignore[misc]
+
+    async def test_decision_state_defaults_are_utc_aware_with_empty_breaker(
+        self, tracker,
+    ) -> None:
+        pds = await tracker.decision_state()
+        assert pds.as_of.tzinfo is not None
+        assert pds.breaker.peak_equity is None
+        assert pds.breaker.consecutive_losses == 0
+        assert pds.breaker.daily_loss_usdt == Decimal("0")
+        assert pds.breaker.last_reset_date is None

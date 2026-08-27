@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import patch
@@ -185,3 +186,99 @@ class TestCircuitBreaker:
     async def test_circuit_breaker_result_validates_multiplier_values(self) -> None:
         with pytest.raises(ValueError, match="size_multiplier must be one of"):
             CircuitBreakerResult(tripped=False, reason="", size_multiplier=Decimal("0.3"))
+
+
+class TestCircuitBreakerLockingContract:
+    """R3 contract: every external write/read path acquires ``self._lock``.
+
+    The block-and-release pattern below fails if a method is ever reverted
+    to an unlocked implementation: while the lock is held by the test, an
+    unlocked call would complete immediately, whereas a correctly-locking
+    call stays pending until release.
+    """
+
+    @pytest.fixture
+    def cb_locked(self) -> CircuitBreaker:
+        return CircuitBreaker(N1V2Config())
+
+    async def _assert_blocks_until_release(self, coro, cb: CircuitBreaker):
+        async with cb._lock:
+            task = asyncio.create_task(coro)
+            await asyncio.sleep(0.05)
+            assert not task.done(), (
+                "call completed while self._lock was held - it is not acquiring the lock"
+            )
+        return await asyncio.wait_for(task, timeout=1.0)
+
+    async def test_reset_daily_state_acquires_lock(
+        self, cb_locked: CircuitBreaker,
+    ) -> None:
+        await self._assert_blocks_until_release(
+            cb_locked.reset_daily_state(current_time=_TS), cb_locked,
+        )
+
+    async def test_sync_peak_equity_acquires_lock(
+        self, cb_locked: CircuitBreaker,
+    ) -> None:
+        await self._assert_blocks_until_release(
+            cb_locked.sync_peak_equity(Decimal("100")), cb_locked,
+        )
+
+    async def test_projection_acquires_lock(
+        self, cb_locked: CircuitBreaker,
+    ) -> None:
+        projection = await self._assert_blocks_until_release(
+            cb_locked.projection(), cb_locked,
+        )
+        assert projection.consecutive_losses == 0
+
+    async def test_reset_daily_state_behavior_matches_legacy_reset(
+        self, cb_locked: CircuitBreaker,
+    ) -> None:
+        """Same observable effect the old external private-method call had."""
+        await cb_locked.record_loss(Decimal("50"), _account())
+        async with cb_locked._lock:
+            cb_locked._last_reset_date = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        await cb_locked.reset_daily_state(
+            current_time=datetime(2024, 1, 2, tzinfo=timezone.utc),
+            reset_peak=True,
+        )
+        p = await cb_locked.projection()
+        assert p.daily_loss_usdt == Decimal("0")
+        assert p.consecutive_losses == 0
+        assert p.peak_equity is None
+        assert p.last_reset_date == datetime(2024, 1, 2, tzinfo=timezone.utc)
+
+    async def test_sync_peak_equity_preserves_none_and_ratchets_up(
+        self, cb_locked: CircuitBreaker,
+    ) -> None:
+        # peak is None (fresh) -> legacy no-op semantics preserved under locking
+        await cb_locked.sync_peak_equity(Decimal("100"))
+        assert (await cb_locked.projection()).peak_equity is None
+        # check() initializes the peak from account equity
+        await cb_locked.check(_account(equity=Decimal("500")))
+        assert (await cb_locked.projection()).peak_equity == Decimal("500")
+        # ratchet: lower values never loosen the peak
+        await cb_locked.sync_peak_equity(Decimal("400"))
+        assert (await cb_locked.projection()).peak_equity == Decimal("500")
+        await cb_locked.sync_peak_equity(Decimal("700"))
+        assert (await cb_locked.projection()).peak_equity == Decimal("700")
+
+    async def test_concurrent_writers_and_readers_leave_consistent_state(
+        self, cb_locked: CircuitBreaker,
+    ) -> None:
+        ops = []
+        for i in range(20):
+            ops.append(cb_locked.record_loss(Decimal(i + 1), _account()))
+            ops.append(cb_locked.record_win(_account()))
+            ops.append(cb_locked.sync_peak_equity(Decimal(10000 + i)))
+            ops.append(cb_locked.reset_daily_state(current_time=_TS))
+            ops.append(cb_locked.check(_account()))
+            ops.append(cb_locked.projection())
+        results = await asyncio.gather(*ops, return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        assert errors == []
+        final = await cb_locked.projection()
+        assert final.daily_loss_usdt >= Decimal("0")
+        assert final.consecutive_losses >= 0
+        assert final.peak_equity is None or final.peak_equity >= Decimal("10000")

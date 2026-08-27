@@ -12,6 +12,9 @@ Exported types:
     - AccountSnapshot
     - ExecutionReport
     - MLPrediction
+    - SizingStats
+    - CircuitBreakerProjection
+    - PortfolioDecisionState
     - BarIndex (semantic time type; market-time bar index)
     - MarketTime (semantic time type; market-time instant)
     - WallClockTime (semantic time type; run/exchange wall-clock)
@@ -22,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import NewType
+from typing import Literal, NewType
 
 from infrastructure.enums import RegimeLabel, Timeframe, TradingMode
 
@@ -135,6 +138,57 @@ class AccountSnapshot:
         if total == 0:
             return Decimal("0")
         return Decimal(self.win_count) / Decimal(total)
+
+
+@dataclass(frozen=True)
+class SizingStats:
+    """Derived position-sizing inputs over the R-history accumulators.
+
+    ``scope``/``symbol`` distinguish the two views the tracker exposes:
+    pooled stats across all closed trades, or the per-symbol view consumed
+    by per-symbol Kelly sizing (one symbol's trades must not infect another
+    symbol's fraction).
+    """
+
+    scope: Literal["pooled", "per_symbol"]
+    symbol: str | None  # set iff scope == "per_symbol"
+    win_count: int
+    loss_count: int
+    avg_win: Decimal  # mean positive R
+    avg_loss: Decimal  # mean |non-positive R|
+    expectancy: Decimal
+
+
+@dataclass(frozen=True)
+class CircuitBreakerProjection:
+    """Read-only point-in-time view of the four write-shared CB fields.
+
+    Produced by ``CircuitBreaker.projection()`` under the breaker's lock;
+    consumers receive an immutable value and never need to lock.
+    """
+
+    peak_equity: Decimal | None
+    consecutive_losses: int
+    daily_loss_usdt: Decimal
+    last_reset_date: datetime | None  # UTC-aware when set
+
+
+@dataclass(frozen=True)
+class PortfolioDecisionState:
+    """Immutable decision-surface snapshot (R3 ``PortfolioDecisionState`` contract).
+
+    Values are produced at defined decision points by the owning components
+    (tracker for ledger fields, circuit breaker for the projection) and are
+    never mutated after construction.  See
+    ``docs/n1v2_r3_portfolio_decision_state_proposal.md`` §3.1/§3.3.
+    """
+
+    account: AccountSnapshot
+    peak_equity: Decimal  # tracker all-time peak
+    sizing_pooled: SizingStats
+    total_fees_paid: Decimal
+    breaker: CircuitBreakerProjection
+    as_of: datetime  # UTC-aware provenance (bar time in BACKTEST, wall clock otherwise)
 
 
 @dataclass(frozen=True)

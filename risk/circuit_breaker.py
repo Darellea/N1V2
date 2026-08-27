@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.types import AccountSnapshot, CircuitBreakerResult
+from infrastructure.types import AccountSnapshot, CircuitBreakerProjection, CircuitBreakerResult
 
 logger = __import__("structlog").get_logger()
 
@@ -63,19 +63,59 @@ class CircuitBreaker:
             result = await self._check_all(account, current_time=current_time)
         return result
 
-    def sync_peak_equity(self, peak: Decimal) -> None:
+    async def sync_peak_equity(self, peak: Decimal) -> None:
         """Sync bar-level peak from PortfolioTracker into CircuitBreaker.
 
         Called from core/bot_engine.py after update_prices() on every bar.
-        Does NOT acquire the lock — callers must hold self._lock when calling.
+        Acquires ``self._lock`` internally — callers do NOT need to hold it
+        (R3 contract: no unlocked external write path may remain).
 
         Skips update when ``_peak_equity is None`` so that a freshly-reset
         peak (from daily reset) is not overwritten by the all-time peak.
         ``_update_peak_equity()`` inside ``check()`` handles the initial
         ``None`` → current equity initialization.
         """
-        if self._peak_equity is not None and peak > self._peak_equity:
-            self._peak_equity = peak
+        async with self._lock:
+            if self._peak_equity is not None and peak > self._peak_equity:
+                self._peak_equity = peak
+
+    async def reset_daily_state(
+        self,
+        current_time: datetime | None = None,
+        reset_peak: bool = False,
+    ) -> None:
+        """Reset daily counters if the UTC date has changed (public entry point).
+
+        Public, locking form of ``_reset_daily_counters`` for external callers
+        (core/bot_engine.py calls this once per bar).  Acquires ``self._lock``
+        internally — callers do NOT need to hold it (R3 contract: no unlocked
+        external write path may remain).
+
+        Args:
+            current_time: Override for backtest mode — use the current bar's
+                timestamp instead of wall-clock time.  Pass ``None`` to use
+                ``datetime.now(UTC)`` (live/paper mode).
+            reset_peak: If ``True``, also reset ``_peak_equity`` to ``None``
+                so that the next bar sets a fresh peak (backtest per-day
+                drawdown semantics).  Default ``False`` preserves live/paper
+                behavior.
+        """
+        async with self._lock:
+            self._reset_daily_counters(current_time=current_time, reset_peak_equity=reset_peak)
+
+    async def projection(self) -> CircuitBreakerProjection:
+        """Return a frozen point-in-time view of the four write-shared fields.
+
+        Acquires ``self._lock`` so readers get an internally consistent value
+        without needing to lock themselves (R3 contract).
+        """
+        async with self._lock:
+            return CircuitBreakerProjection(
+                peak_equity=self._peak_equity,
+                consecutive_losses=self._consecutive_losses,
+                daily_loss_usdt=self._daily_loss_usdt,
+                last_reset_date=self._last_reset_date,
+            )
 
     async def record_loss(
         self,

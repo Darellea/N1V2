@@ -21,7 +21,16 @@ from infrastructure.events import (
 )
 from infrastructure.exceptions import PortfolioError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, BarIndex, ExecutionReport, StopLevels, WallClockTime
+from infrastructure.types import (
+    AccountSnapshot,
+    BarIndex,
+    CircuitBreakerProjection,
+    ExecutionReport,
+    PortfolioDecisionState,
+    SizingStats,
+    StopLevels,
+    WallClockTime,
+)
 
 from portfolio.snapshot import AccountSnapshotBuilder, PortfolioSnapshot, Position
 
@@ -547,33 +556,12 @@ class PortfolioTracker:
                 total_exposure_pct = Decimal("0")
 
             # Per-symbol Kelly diagnostic — filter R-history to one symbol
-            if symbol is not None:
-                r_hist = self._r_history_by_symbol.get(symbol, [])
-                win_count = sum(1 for r in r_hist if r > Decimal("0"))
-                loss_count = len(r_hist) - win_count
-                total_win_r = sum(r for r in r_hist if r > Decimal("0"))
-                total_loss_r = sum(abs(r) for r in r_hist if r <= Decimal("0"))
-                avg_win = total_win_r / Decimal(win_count) if win_count > 0 else Decimal("0")
-                avg_loss = total_loss_r / Decimal(loss_count) if loss_count > 0 else Decimal("0")
-                total = win_count + loss_count
-                if total > 0:
-                    wr = Decimal(win_count) / Decimal(total)
-                    lr = Decimal(1) - wr
-                    expectancy = (wr * avg_win) - (lr * avg_loss)
-                else:
-                    expectancy = Decimal("0")
-            else:
-                win_count = self._win_count
-                loss_count = self._loss_count
-                avg_win = (
-                    self._total_win_r / Decimal(self._win_count)
-                    if self._win_count > 0 else Decimal("0")
-                )
-                avg_loss = (
-                    self._total_loss_r / Decimal(self._loss_count)
-                    if self._loss_count > 0 else Decimal("0")
-                )
-                expectancy = self._compute_expectancy()
+            sizing = self._compute_sizing_stats(symbol)
+            win_count = sizing.win_count
+            loss_count = sizing.loss_count
+            avg_win = sizing.avg_win
+            avg_loss = sizing.avg_loss
+            expectancy = sizing.expectancy
 
             portfolio_snapshot = PortfolioSnapshot(
                 positions=positions,
@@ -593,6 +581,95 @@ class PortfolioTracker:
             )
 
             return AccountSnapshotBuilder.build(portfolio_snapshot)
+
+    def _compute_sizing_stats(self, symbol: str | None) -> SizingStats:
+        """Derive sizing stats from the R-history accumulators.
+
+        Caller must hold ``self._lock``.  Extracted verbatim from the inline
+        block that previously lived in ``snapshot()`` so ``snapshot()`` and
+        ``sizing_stats()`` share a single implementation (identical math).
+        """
+        if symbol is not None:
+            r_hist = self._r_history_by_symbol.get(symbol, [])
+            win_count = sum(1 for r in r_hist if r > Decimal("0"))
+            loss_count = len(r_hist) - win_count
+            total_win_r = sum(r for r in r_hist if r > Decimal("0"))
+            total_loss_r = sum(abs(r) for r in r_hist if r <= Decimal("0"))
+            avg_win = total_win_r / Decimal(win_count) if win_count > 0 else Decimal("0")
+            avg_loss = total_loss_r / Decimal(loss_count) if loss_count > 0 else Decimal("0")
+            total = win_count + loss_count
+            if total > 0:
+                wr = Decimal(win_count) / Decimal(total)
+                lr = Decimal(1) - wr
+                expectancy = (wr * avg_win) - (lr * avg_loss)
+            else:
+                expectancy = Decimal("0")
+            return SizingStats(
+                scope="per_symbol",
+                symbol=symbol,
+                win_count=win_count,
+                loss_count=loss_count,
+                avg_win=avg_win,
+                avg_loss=avg_loss,
+                expectancy=expectancy,
+            )
+        return SizingStats(
+            scope="pooled",
+            symbol=None,
+            win_count=self._win_count,
+            loss_count=self._loss_count,
+            avg_win=(
+                self._total_win_r / Decimal(self._win_count)
+                if self._win_count > 0
+                else Decimal("0")
+            ),
+            avg_loss=(
+                self._total_loss_r / Decimal(self._loss_count)
+                if self._loss_count > 0
+                else Decimal("0")
+            ),
+            expectancy=self._compute_expectancy(),
+        )
+
+    async def sizing_stats(self, symbol: str | None = None) -> SizingStats:
+        """Return the derived sizing stats (pooled view by default, per-symbol
+        when *symbol* is given) — the typed projection consumed by position
+        sizing."""
+        async with self._lock:
+            return self._compute_sizing_stats(symbol)
+
+    async def decision_state(
+        self,
+        breaker: CircuitBreakerProjection | None = None,
+        as_of: datetime | None = None,
+    ) -> PortfolioDecisionState:
+        """Compose the R3 ``PortfolioDecisionState`` decision-surface value.
+
+        Ledger fields come from this tracker under its lock; the breaker
+        projection is supplied by the caller (fetched from
+        ``CircuitBreaker.projection()``) so the tracker never depends on the
+        risk layer.  *as_of* defaults to wall-clock processing time; callers
+        in BACKTEST should pass the current bar's timestamp instead.
+
+        Surface-building only — no engine coordinator consumes this yet.
+        """
+        account = await self.snapshot()
+        sizing_pooled = await self.sizing_stats()
+        return PortfolioDecisionState(
+            account=account,
+            peak_equity=self.peak_equity,
+            sizing_pooled=sizing_pooled,
+            total_fees_paid=self._total_fees_paid,
+            breaker=breaker
+            if breaker is not None
+            else CircuitBreakerProjection(
+                peak_equity=None,
+                consecutive_losses=0,
+                daily_loss_usdt=Decimal("0"),
+                last_reset_date=None,
+            ),
+            as_of=as_of if as_of is not None else datetime.now(UTC),
+        )
 
     async def reconcile(self) -> None:
         """Reconcile tracked positions against the exchange.

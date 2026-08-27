@@ -109,9 +109,7 @@ async def performance_positions(
         raise HTTPException(status_code=503, detail="portfolio tracker not available")
 
     snapshot = await tracker.snapshot()
-    # Access positions directly from the tracker since AccountSnapshot
-    # does not include position details
-    positions_dict = tracker._positions  # noqa: SLF001 — read-only access to private; no public getter exists
+    positions_dict = await tracker.get_open_positions()
 
     pos_models: list[PositionModel] = []
     total_unrealized = Decimal("0")

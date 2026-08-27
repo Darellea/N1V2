@@ -51,6 +51,7 @@ def mock_portfolio_tracker():
     tracker.snapshot = AsyncMock(return_value=snap)
     # Empty positions dict
     tracker._positions = {}  # noqa: SLF001
+    tracker.get_open_positions = AsyncMock(return_value={})
     return tracker
 
 
@@ -73,6 +74,7 @@ def empty_portfolio_tracker():
     snap.total_unrealized_pnl = Decimal("0")
     tracker.snapshot = AsyncMock(return_value=snap)
     tracker._positions = {}  # noqa: SLF001
+    tracker.get_open_positions = AsyncMock(return_value={})
     return tracker
 
 
