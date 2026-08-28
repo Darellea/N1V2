@@ -59,6 +59,8 @@ from infrastructure.types import AccountSnapshot, BarIndex, ExecutionReport, Mar
 from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
 
+from core.alerting import AlertingCoordinator
+
 from core.watchdog import (
     ComponentWatchdog,
     EVENT_BOT_SHUTDOWN_REQUESTED,
@@ -238,10 +240,12 @@ class BotEngine:
         self._circuit_breaker = circuit_breaker
         self._exchange_client = exchange_client
         self._notifier = notifier
-        # Tracks whether the drawdown_warning has been emitted for the current
-        # drawdown excursion.  Reset to False when drawdown falls back below
-        # the warn threshold so a new warning can fire on the next excursion.
-        self._drawdown_warn_emitted: bool = False
+        self._alerting = AlertingCoordinator(
+            config=config,
+            portfolio_tracker=portfolio_tracker,
+            mode=mode,
+            notifier=notifier,
+        )
         self._warmup_complete: bool = False
         self._last_processed_bar_ts: dict[str, datetime] = {}
 
@@ -278,13 +282,28 @@ class BotEngine:
         self._consecutive_poll_failures: int = 0
         self._is_disconnected: bool = False
 
-        # Daily summary — tracks the last UTC date a ``daily_summary`` alert was
-        # emitted so it fires at most once per calendar day (paper mode only).
-        self._last_daily_summary_date: date | None = None
         # C-02 — per-day win/loss tracker for the daily summary alert.
         # Each closed position appends ``True`` (R-multiple > 0) or ``False``;
-        # the list is reset at midnight UTC in ``_maybe_fire_daily_summary``.
+        # the list is reset at midnight UTC in ``AlertingCoordinator.maybe_fire_daily_summary``.
         self._today_trades: list[bool] = []
+
+    # Alerting latches are owned by AlertingCoordinator but exposed as
+    # BotEngine proxies for backwards compat (tests may read/write them).
+    @property
+    def _drawdown_warn_emitted(self) -> bool:
+        return self._alerting._drawdown_warn_emitted
+
+    @_drawdown_warn_emitted.setter
+    def _drawdown_warn_emitted(self, value: bool) -> None:
+        self._alerting._drawdown_warn_emitted = value
+
+    @property
+    def _last_daily_summary_date(self) -> date | None:
+        return self._alerting._last_daily_summary_date
+
+    @_last_daily_summary_date.setter
+    def _last_daily_summary_date(self, value: date | None) -> None:
+        self._alerting._last_daily_summary_date = value
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -363,197 +382,28 @@ class BotEngine:
         return self._last_report
 
     # ------------------------------------------------------------------
-    # Paper trading state persistence
+    # Paper trading state persistence — delegated to AlertingCoordinator
     # ------------------------------------------------------------------
 
     async def _save_paper_state(self) -> None:
-        """Persist open positions and equity to disk (paper mode only).
+        import core.alerting as _am
 
-        Writes to a temporary file then atomically renames to prevent
-        corrupt reads on crash mid-write.  Uses ``asyncio.to_thread()``
-        to avoid blocking the event loop.
-        """
-        if self._mode != TradingMode.PAPER:
-            return
-
-        try:
-            snapshot = await self._portfolio_tracker.snapshot()
-            positions = await self._portfolio_tracker.get_open_positions()
-
-            state: dict[str, Any] = {
-                "equity": str(snapshot.equity),
-                "cash": str(snapshot.balance),
-                "positions": [
-                    {
-                        "symbol": p.symbol,
-                        "side": p.side.name,
-                        "quantity": str(p.quantity),
-                        "entry_price": str(p.entry_price),
-                        "stop_loss": str(p.stop_loss),
-                        "take_profit": str(p.take_profit),
-                        "entry_fee": str(p.entry_fee),
-                        "bars_held": p.entry_bar_index,
-                    }
-                    for p in positions.values()
-                ],
-                "timestamp": datetime.now(UTC).isoformat(),
-                "mode": "paper",
-            }
-
-            _PAPER_STATE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp_path = _PAPER_STATE_FILE.with_suffix(".json.tmp")
-            await asyncio.to_thread(_write_json_atomic, tmp_path, _PAPER_STATE_FILE, state)
-
-            logger.debug(
-                "paper_state_saved",
-                position_count=len(state["positions"]),
-                equity=state["equity"],
-            )
-        except Exception:  # noqa: BLE001 — never crash the loop on save failure
-            logger.exception("paper_state_save_failed")
+        # Sync monkeypatched state file (tests patch bot_engine's var)
+        if _PAPER_STATE_FILE != _am._PAPER_STATE_FILE:
+            _am._PAPER_STATE_FILE = _PAPER_STATE_FILE
+            _am._PAPER_STATE_DIR = _PAPER_STATE_DIR
+        await self._alerting.save_paper_state()
 
     async def _load_paper_state(self) -> None:
-        """Restore portfolio state from persisted snapshot (paper mode only).
+        import core.alerting as _am
 
-        If the state file exists, reconstructs ``Position`` objects and calls
-        ``portfolio_tracker.restore_state()``.  Logs ``paper_state_restored``
-        with position count and equity.  Skips individual positions that fail
-        to restore and logs a warning for each.
-        """
-        if self._mode != TradingMode.PAPER:
-            return
-
-        if not _PAPER_STATE_FILE.exists():
-            return
-
-        try:
-            raw: dict[str, Any] = await asyncio.to_thread(_read_json, _PAPER_STATE_FILE)
-
-            cash = Decimal(raw["cash"])
-            restored_positions: dict[str, Position] = {}
-
-            for pos_data in raw.get("positions", []):
-                try:
-                    side = SignalType[pos_data["side"]]
-                    position = Position(
-                        symbol=pos_data["symbol"],
-                        side=side,
-                        quantity=Decimal(pos_data["quantity"]),
-                        entry_price=Decimal(pos_data["entry_price"]),
-                        current_price=Decimal(pos_data["entry_price"]),
-                        unrealized_pnl=Decimal("0"),
-                        stop_loss=Decimal(pos_data["stop_loss"]),
-                        take_profit=Decimal(pos_data["take_profit"]),
-                        opened_at=WallClockTime(datetime.now(UTC)),
-                        entry_fee=Decimal(pos_data.get("entry_fee", "0")),
-                        # Tolerate legacy state files that serialized entry_bar_index
-                        # as null (pre-fix instant-fill writes) — default to BarIndex(0).
-                        # Non-numeric non-null values still fail loudly via int().
-                        entry_bar_index=BarIndex(int(pos_data.get("bars_held") or 0)),
-                    )
-                    restored_positions[position.symbol] = position
-                except (KeyError, ValueError, TypeError) as exc:
-                    logger.warning(
-                        "paper_state_position_restore_failed",
-                        symbol=pos_data.get("symbol", "unknown"),
-                        error=str(exc),
-                    )
-                    continue
-
-            await self._portfolio_tracker.restore_state(restored_positions, cash)
-
-            logger.warning(
-                "paper_state_restored",
-                position_count=len(restored_positions),
-                equity=raw.get("equity", "0"),
-            )
-        except Exception:  # noqa: BLE001 — never crash the loop on load failure
-            logger.exception("paper_state_load_failed")
-
-    # ------------------------------------------------------------------
-    # Paper trading end-of-run report
-    # ------------------------------------------------------------------
+        if _PAPER_STATE_FILE != _am._PAPER_STATE_FILE:
+            _am._PAPER_STATE_FILE = _PAPER_STATE_FILE
+            _am._PAPER_STATE_DIR = _PAPER_STATE_DIR
+        await self._alerting.load_paper_state()
 
     async def _write_paper_report(self) -> None:
-        """Generate and persist end-of-run paper trading report.
-
-        Only runs in PAPER mode.  Builds a ``BacktestResult`` with a single
-        snapshot (the current portfolio state) and delegates to
-        ``BacktestReportGenerator`` for metric computation.  Writes the
-        report to ``reports/paper_report_{timestamp}.json``.
-        """
-        if self._mode != TradingMode.PAPER:
-            return
-
-        r_history = self._portfolio_tracker.get_r_history()
-        if not r_history:
-            logger.warning("paper_report_skipped", reason="no_closed_trades")
-            return
-
-        try:
-            from backtest.report import BacktestReport, BacktestReportGenerator, _compute_annualization_factor
-
-            # Take a final snapshot for the equity curve
-            snapshot = await self._portfolio_tracker.snapshot()
-            equity_curve = [snapshot.equity]
-
-            generator = BacktestReportGenerator(
-                config=self._config,
-                tracker=self._portfolio_tracker,
-            )
-            trade_stats = generator._compute_trade_stats()
-            # Paper report has a single snapshot → len < 2, sharpe/sortino = 0.
-            # Factor passed for signature correctness only.
-            _paper_tf = [tf.value for tf in self._config.strategy.timeframes]
-            _paper_factor = _compute_annualization_factor(_paper_tf)
-            report = BacktestReport(
-                total_return_pct=BacktestReportGenerator._compute_total_return(equity_curve),
-                max_drawdown_pct=BacktestReportGenerator._compute_max_drawdown(equity_curve),
-                sharpe_ratio=BacktestReportGenerator._compute_sharpe(equity_curve, _paper_factor),
-                sortino_ratio=BacktestReportGenerator._compute_sortino(equity_curve, _paper_factor),
-                total_trades=trade_stats["total_trades"],
-                win_rate=trade_stats["win_rate"],
-                avg_win_r=trade_stats["avg_win_r"],
-                avg_loss_r=trade_stats["avg_loss_r"],
-                profit_factor=trade_stats["profit_factor"],
-                expectancy=trade_stats["expectancy"],
-                total_fees_paid=self._portfolio_tracker.get_total_fees_paid(),
-                equity_curve=equity_curve,
-            )
-
-            # Serialize to reports/ directory
-            reports_dir = Path(__file__).parent.parent / "reports"
-            reports_dir.mkdir(parents=True, exist_ok=True)
-            timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-            report_path = reports_dir / f"paper_report_{timestamp}.json"
-
-            class _PaperReportEncoder(json.JSONEncoder):
-                """JSON encoder that converts ``Decimal`` to ``str`` and
-                ``datetime`` to ISO 8601 ``str``.
-                """
-
-                def default(self, o: object) -> object:  # noqa: ANN401 — JSON-native types only
-                    if isinstance(o, Decimal):
-                        return str(o)
-                    if isinstance(o, datetime):
-                        return o.isoformat()
-                    return super().default(o)
-
-            report_data = asdict(report)
-            await asyncio.to_thread(
-                lambda: report_path.write_text(
-                    json.dumps(report_data, cls=_PaperReportEncoder, indent=2),
-                    encoding="utf-8",
-                ),
-            )
-
-            logger.info(
-                "paper_report_written",
-                path=str(report_path),
-                trades=len(r_history),
-            )
-        except Exception:  # noqa: BLE001 — never crash shutdown on report failure
-            logger.exception("paper_report_generation_failed")
+        await self._alerting.write_paper_report()
 
     # ------------------------------------------------------------------
     # Trading loops
@@ -1777,7 +1627,7 @@ class BotEngine:
         await self.stop()
 
     # ------------------------------------------------------------------
-    # Paper trading alerts (fire-and-forget Discord notifications)
+    # Alerting — delegated to AlertingCoordinator (composition)
     # ------------------------------------------------------------------
 
     def _build_alert_embed(
@@ -1788,26 +1638,13 @@ class BotEngine:
         extra_fields: list[dict[str, object]] | None = None,
         color: int = COLOR_INFO,
     ) -> dict[str, Any]:  # noqa: ANN401
-        """Build a Discord embed dict for a paper-trading alert.
-
-        Required fields: symbol, event_type, equity, timestamp.
-        *extra_fields* are appended to the embed's fields list (position alerts
-        append side/entry_price/size/pnl there).
-        """
-        fields: list[dict[str, object]] = [
-            {"name": "Event", "value": event_type, "inline": True},
-            {"name": "Symbol", "value": symbol, "inline": True},
-            {"name": "Equity", "value": f"{equity:.6f}", "inline": True},
-        ]
-        if extra_fields:
-            fields.extend(extra_fields)
-        return {
-            "title": f"Paper Alert — {event_type} — {symbol}",
-            "color": color,
-            "fields": fields,
-            "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "footer": {"text": "N1V2 Paper Trading"},
-        }
+        return self._alerting.build_alert_embed(
+            event_type=event_type,
+            symbol=symbol,
+            equity=equity,
+            extra_fields=extra_fields,
+            color=color,
+        )
 
     def _fire_paper_alert(
         self,
@@ -1817,33 +1654,7 @@ class BotEngine:
         extra_fields: list[dict[str, object]] | None = None,
         color: int = COLOR_INFO,
     ) -> None:
-        """Fire-and-forget Discord alert (paper mode only).
-
-        Guards:
-            1. ``self._mode != TradingMode.PAPER`` — silently skip in any other mode.
-            2. ``self._notifier is None`` — silently skip when no notifier wired.
-            3. ``self._config.notifier.discord_webhook_url`` empty — silently skip.
-            4. ``self._config.notifier.enabled is False`` — silently skip.
-
-        On all guards passing, schedules ``self._notifier.send(embed)`` via
-        ``asyncio.create_task()`` so the trading loop never blocks on the
-        alert transport.  Task exceptions are logged but never re-raised.
-        """
-        # Guard 1 — paper mode only (per task spec)
-        if self._mode != TradingMode.PAPER:
-            return
-        # Guard 2 — notifier must be wired
-        if self._notifier is None:
-            return
-        # Guard 3 — webhook URL must be configured
-        webhook_url = self._config.notifier.discord_webhook_url
-        if not webhook_url:
-            return
-        # Guard 4 — notifier enabled flag
-        if not self._config.notifier.enabled:
-            return
-
-        embed = self._build_alert_embed(
+        return self._alerting.fire_paper_alert(
             event_type=event_type,
             symbol=symbol,
             equity=equity,
@@ -1851,158 +1662,11 @@ class BotEngine:
             color=color,
         )
 
-        async def _send_and_log() -> None:
-            try:
-                await self._notifier.send(embed)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — never crash loop on alert failure
-                logger.warning(
-                    "paper_alert_send_failed",
-                    event_type=event_type,
-                    symbol=symbol,
-                    error=str(exc),
-                )
-
-        try:
-            asyncio.create_task(_send_and_log())
-        except RuntimeError:
-            # No running event loop — fall back to synchronous skip with a log
-            logger.debug("paper_alert_skipped_no_loop", event_type=event_type, symbol=symbol)
-
     async def _check_drawdown_warning(self, bars: list[OHLCV]) -> None:
-        """Emit a paper-trading drawdown warning when DD exceeds 50% of the limit.
-
-        Compares current equity to ``portfolio_tracker.peak_equity`` and warns
-        when drawdown has crossed half of ``risk.max_drawdown_pct``.  Uses
-        ``_drawdown_warn_emitted`` as a one-shot latch so the warning is only
-        fired once per excursion — it resets to ``False`` when drawdown
-        retreats below the warn threshold.
-        """
-        try:
-            max_dd_pct = self._config.risk.max_drawdown_pct
-            if max_dd_pct <= Decimal("0"):
-                return
-            warn_threshold = max_dd_pct * Decimal("0.5")
-
-            snapshot = await self._portfolio_tracker.snapshot()
-            peak = self._portfolio_tracker.peak_equity
-            if peak <= Decimal("0"):
-                return
-
-            current_dd_pct = (peak - snapshot.equity) / peak * Decimal("100")
-
-            if current_dd_pct >= warn_threshold:
-                if not self._drawdown_warn_emitted:
-                    self._drawdown_warn_emitted = True
-                    logger.warning(
-                        "drawdown_warning",
-                        current_dd_pct=f"{current_dd_pct:.4f}",
-                        warn_threshold_pct=f"{warn_threshold:.4f}",
-                        max_dd_pct=f"{max_dd_pct:.4f}",
-                        equity=str(snapshot.equity),
-                        peak=str(peak),
-                    )
-                    primary_symbol = bars[0].symbol if bars else "PORTFOLIO"
-                    self._fire_paper_alert(
-                        event_type="drawdown_warning",
-                        symbol=primary_symbol,
-                        equity=snapshot.equity,
-                        extra_fields=[
-                            {"name": "Current DD %", "value": f"{current_dd_pct:.4f}", "inline": True},
-                            {"name": "Warn Threshold %", "value": f"{warn_threshold:.4f}", "inline": True},
-                            {"name": "Max DD %", "value": f"{max_dd_pct:.4f}", "inline": True},
-                            {"name": "Peak Equity", "value": f"{peak:.6f}", "inline": True},
-                        ],
-                        color=COLOR_WARNING,
-                    )
-            else:
-                # Reset latch so a new excursion can re-trigger the warning
-                self._drawdown_warn_emitted = False
-        except Exception:  # noqa: BLE001 — drawdown check must never crash loop
-            logger.exception("drawdown_check_failed")
+        await self._alerting.check_drawdown_warning(bars)
 
     async def _maybe_fire_daily_summary(self, bars: list[OHLCV]) -> None:
-        """Emit a once-per-UTC-day ``daily_summary`` Discord alert (paper mode).
-
-        Fired on the first bar processed after midnight UTC.  Gated by
-        ``TradingMode.PAPER`` so it can never run in backtest or optimize mode.
-        Uses ``portfolio_tracker`` for equity / peak / open position count and
-        ``self._today_trades`` (per-day win/loss list populated by
-        ``_evaluate_exits``) to compute trades-today / win-rate-today.
-        """
-        # C-03 — set the date gate *immediately* as the first line of the
-        # method so that even if any later step (snapshot fetch, Discord call)
-        # raises, the date is marked and we don't retry the summary every bar.
-        today = datetime.now(UTC).date()
-        self._last_daily_summary_date = today
-
-        # Guard — paper mode only, and only after the first bar in a new UTC day
-        if self._mode != TradingMode.PAPER:
-            return
-        if not bars:
-            return
-        if self._last_daily_summary_date != today:
-            # Defensive: should never trigger because we just set it above,
-            # but keeps the semantic gate explicit if the set is ever moved.
-            return
-
-        try:
-            # C-02 — reset the per-day win/loss list for the new day before
-            # reading its length, so the summary reports TODAY's count.
-            self._today_trades = []
-            now_utc = datetime.now(UTC)
-
-            snapshot = await self._portfolio_tracker.snapshot()
-            peak = self._portfolio_tracker.peak_equity
-            open_positions = await self._portfolio_tracker.get_open_positions()
-
-            # Drawdown % from peak
-            if peak > Decimal("0"):
-                drawdown_pct = (peak - snapshot.equity) / peak * Decimal("100")
-                drawdown_pct_str = f"{drawdown_pct:.4f}"
-            else:
-                drawdown_pct_str = "0.0000"
-
-            r_history = self._portfolio_tracker.get_r_history()
-            total_trades = len(r_history)
-            trades_today = len(self._today_trades)
-            wins_today = sum(self._today_trades)
-            if trades_today > 0:
-                win_rate_today = f"{(Decimal(wins_today) / Decimal(trades_today) * Decimal("100")):.2f}"
-            else:
-                win_rate_today = "N/A"
-
-            primary_symbol = bars[0].symbol if bars else "PORTFOLIO"
-            logger.info(
-                "daily_summary",
-                equity=str(snapshot.equity),
-                peak_equity=str(peak),
-                drawdown_pct=drawdown_pct_str,
-                open_positions=len(open_positions),
-                trades_today=trades_today,
-                win_rate_today=win_rate_today,
-                total_trades=total_trades,
-                timestamp=now_utc.isoformat(),
-            )
-            self._fire_paper_alert(
-                event_type="daily_summary",
-                symbol=primary_symbol,
-                equity=snapshot.equity,
-                extra_fields=[
-                    {"name": "Equity", "value": f"{snapshot.equity:.6f}", "inline": True},
-                    {"name": "Peak Equity", "value": f"{peak:.6f}", "inline": True},
-                    {"name": "Drawdown %", "value": drawdown_pct_str, "inline": True},
-                    {"name": "Open Positions", "value": str(len(open_positions)), "inline": True},
-                    {"name": "Trades Today", "value": str(trades_today), "inline": True},
-                    {"name": "Win Rate Today", "value": win_rate_today, "inline": True},
-                    {"name": "Total Trades", "value": str(total_trades), "inline": True},
-                    {"name": "Timestamp", "value": now_utc.isoformat().replace("+00:00", "Z"), "inline": False},
-                ],
-                color=COLOR_INFO,
-            )
-        except Exception:  # noqa: BLE001 — daily summary must never crash loop
-            logger.exception("daily_summary_failed")
+        await self._alerting.maybe_fire_daily_summary(bars, self._today_trades)
 
     # ------------------------------------------------------------------
     # Internal helpers
