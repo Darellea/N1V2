@@ -60,6 +60,7 @@ from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
 
 from core.alerting import AlertingCoordinator
+from core.runtime import RuntimeCoordinator
 
 from core.watchdog import (
     ComponentWatchdog,
@@ -141,56 +142,8 @@ def _read_json(path: Path) -> dict[str, Any]:
         return json.load(fh)  # type: ignore[no-any-return]
 
 
-def install_signal_handlers(
-    loop: asyncio.AbstractEventLoop,
-    handler: Callable[[signal.Signals], Coroutine[Any, Any, None]],
-) -> None:
-    """Register SIGTERM/SIGINT shutdown handlers with a Windows-safe fallback.
-
-    On POSIX this uses ``loop.add_signal_handler``, so Linux behavior is
-    unchanged and the fallback path is never reached.  On Windows
-    ``loop.add_signal_handler`` raises ``NotImplementedError``; we fall back
-    to ``signal.signal`` with a synchronous callback that bridges the OS
-    signal handoff back into the running event loop via
-    ``loop.call_soon_threadsafe`` — running the exact same async shutdown
-    coroutine on the loop thread.
-    """
-
-    def _schedule(sig: signal.Signals) -> None:
-        asyncio.create_task(handler(sig))
-
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            # add_signal_handler invokes the callback with the *args it was given
-            loop.add_signal_handler(sig, _schedule, sig)
-        except NotImplementedError:
-            # Windows: add_signal_handler is not implemented. Bridge the
-            # stdlib signal.signal callback into the event loop.
-
-            def _sync_shutdown(
-                _signum: int,
-                _frame: object,
-                *,
-                s: signal.Signals = sig,
-            ) -> None:
-                loop.call_soon_threadsafe(_schedule, s)
-
-            try:
-                signal.signal(sig, _sync_shutdown)
-            except (NotImplementedError, ValueError):
-                # Signal delivery not supported on this platform — log and
-                # continue; KeyboardInterrupt (Ctrl+C) remains the backstop.
-                logger.warning(
-                    "signal_handler_fallback_unavailable",
-                    signal=sig.name,
-                )
-        except ValueError:
-            # add_signal_handler raised ValueError (loop not running in the
-            # main thread); signal.signal would hit the same limitation.
-            logger.warning(
-                "signal_handler_unavailable",
-                signal=sig.name,
-            )
+# Re-export for backwards compat — canonical impl lives in core.runtime
+from core.runtime import install_signal_handlers  # noqa: F401, E402
 
 
 class BotEngine:
@@ -246,12 +199,19 @@ class BotEngine:
             mode=mode,
             notifier=notifier,
         )
+        self._runtime = RuntimeCoordinator(
+            mode=mode,
+            config=config,
+            event_bus=event_bus,
+            watchdog=watchdog,
+            portfolio_tracker=portfolio_tracker,
+            executor=executor,
+            alerting=self._alerting,
+            circuit_breaker=circuit_breaker,
+        )
         self._warmup_complete: bool = False
         self._last_processed_bar_ts: dict[str, datetime] = {}
 
-        self._shutdown_event = asyncio.Event()
-        self._running = False
-        self._bar_poll_task: asyncio.Task[None] | None = None
         self._current_bar_timestamp: datetime | None = None
         self._current_bar_index: int | None = None
         self._current_per_symbol_bar_index: int | None = None
@@ -263,7 +223,6 @@ class BotEngine:
         # OPENED (fill bar), not since the signal fired, so this fill-bar basis
         # is preserved here to keep the veto trading-inert.
         self._backtest_fill_bar_by_symbol: dict[str, int] = {}
-        self._last_report: BacktestReport | None = None
         self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
 
         # DIAG counters — temporary diagnostic counters for signal pipeline analysis
@@ -305,81 +264,70 @@ class BotEngine:
     def _last_daily_summary_date(self, value: date | None) -> None:
         self._alerting._last_daily_summary_date = value
 
+    # Runtime fields are owned by RuntimeCoordinator but exposed as
+    # BotEngine proxies for backwards compat (tests direct access).
+    @property
+    def _shutdown_event(self) -> asyncio.Event:
+        return self._runtime._shutdown_event
+
+    @_shutdown_event.setter
+    def _shutdown_event(self, value: asyncio.Event) -> None:
+        self._runtime._shutdown_event = value
+
+    @property
+    def _running(self) -> bool:
+        return self._runtime._running
+
+    @_running.setter
+    def _running(self, value: bool) -> None:
+        self._runtime._running = value
+
+    @property
+    def _bar_poll_task(self) -> asyncio.Task[None] | None:
+        return self._runtime._bar_poll_task
+
+    @_bar_poll_task.setter
+    def _bar_poll_task(self, value: asyncio.Task[None] | None) -> None:
+        self._runtime._bar_poll_task = value
+
+    @property
+    def _last_report(self) -> BacktestReport | None:
+        return self._runtime._last_report
+
+    @_last_report.setter
+    def _last_report(self, value: BacktestReport | None) -> None:
+        self._runtime._last_report = value
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Entry point — validate config, start watchdog, enter trading loop."""
-        self._config.validate_for_mode(self._mode)
+        """Entry point — delegates coherent lifecycle sequence to RuntimeCoordinator.
 
-        bind_contextvars(trading_mode=self._mode.value, mode=self._mode.value)
-
-        self._shutdown_event.clear()
-        self._running = True
-
-        # Subscribe to BotShutdownRequested for external shutdown triggers
-        await self._event_bus.subscribe(
-            EVENT_BOT_SHUTDOWN_REQUESTED,
-            self._on_shutdown_requested,
-        )
-
-        # Subscribe to position closed events for circuit breaker recording
-        if self._circuit_breaker is not None:
-            await self._event_bus.subscribe(
-                EVENT_POSITION_CLOSED,
-                self._on_position_closed,
-            )
-
-        # Reconcile late fills (H-10) — LiveExecutor publishes this only when
-        # a fill arrives after submit_order already returned PENDING.
-        await self._event_bus.subscribe(
-            EVENT_ORDER_FILLED,
-            self._on_order_filled,
-        )
-
-        # Register signal handlers for graceful termination (POSIX + Windows)
-        loop = asyncio.get_running_loop()
-        install_signal_handlers(loop, self._signal_handler)
-
-        # Start watchdog monitoring
-        await self._watchdog.start()
-
-        # Start portfolio tracker
-        await self._portfolio_tracker.start()
-
-        logger.info(
-            "bot_started",
-            mode=self._mode.value,
+        Dispatch ownership: sequence lives in RuntimeCoordinator (see
+        core/runtime.py docstring). BotEngine supplies loop callables so
+        RuntimeCoordinator can call back without reaching into BotEngine
+        private state. This keeps the only place that sees both the
+        CancelledError path and ``finally: _shutdown()`` inside the owner of
+        ``_running``/``_shutdown_event``/``_bar_poll_task`` liveness.
+        """
+        await self._runtime.start(
+            backtest_loop=self._backtest_loop,
+            live_loop=self._live_paper_loop,
+            bar_poll_loop=self._bar_polling_loop,
+            on_position_closed=self._on_position_closed if self._circuit_breaker is not None else None,
+            on_order_filled=self._on_order_filled,
             strategy_count=len(self._strategies),
             symbols=self._config.strategy.symbols,
         )
 
-        # Start bar polling for LIVE/PAPER modes only
-        if self._mode not in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
-            self._bar_poll_task = asyncio.create_task(self._bar_polling_loop())
-
-        try:
-            if self._mode in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
-                await self._backtest_loop()
-            else:
-                await self._live_paper_loop()
-        except asyncio.CancelledError:
-            logger.info("bot_loop_cancelled")
-        finally:
-            await self._shutdown()
-
     async def stop(self) -> None:
-        """Request a graceful shutdown — finishes current cycle then stops."""
-        if self._shutdown_event.is_set():
-            return
-        self._shutdown_event.set()
-        logger.info("bot_stop_requested")
+        await self._runtime.stop()
 
     @property
     def last_report(self) -> BacktestReport | None:
-        """BacktestReport from the most recent _backtest_loop() run. None if not yet run."""
-        return self._last_report
+        return self._runtime.last_report
 
     # ------------------------------------------------------------------
     # Paper trading state persistence — delegated to AlertingCoordinator
@@ -1514,51 +1462,7 @@ class BotEngine:
     # ------------------------------------------------------------------
 
     async def _shutdown(self) -> None:
-        """Graceful shutdown steps."""
-        if not self._running:
-            return
-        self._running = False
-
-        logger.info("bot_shutdown_starting")
-
-        # Cancel pending orders (H-05) — LiveExecutor sweeps its exchange
-        # client's open orders; per-order failures never abort shutdown.
-        if hasattr(self._executor, "cancel_open_orders"):
-            try:
-                cancelled = await self._executor.cancel_open_orders()
-                logger.info("pending_orders_cancelled", count=cancelled)
-            except Exception:
-                logger.exception("cancel_pending_orders_error")
-
-        # Cancel bar polling task
-        if self._bar_poll_task is not None:
-            self._bar_poll_task.cancel()
-            await asyncio.gather(self._bar_poll_task, return_exceptions=True)
-            self._bar_poll_task = None
-
-        # Emit BotShutdown event
-        await self._event_bus.publish(
-            Event(
-                name=EVENT_BOT_SHUTDOWN,
-                payload=BotShutdown(mode=self._mode),
-                timestamp=datetime.now(UTC),
-                correlation_id="bot-shutdown",
-            ),
-        )
-
-        # Generate and persist paper trading report (PAPER mode only)
-        await self._write_paper_report()
-
-        # Stop portfolio tracker
-        await self._portfolio_tracker.stop()
-
-        # Stop watchdog
-        await self._watchdog.stop()
-
-        # Clear structlog context
-        clear_contextvars()
-
-        logger.info("bot_shutdown_complete", mode=self._mode.value)
+        await self._runtime._shutdown()
 
     async def _on_position_closed(self, event: Event) -> None:
         """Handle ``PositionClosed`` event — update circuit breaker with realized PnL."""
@@ -1609,22 +1513,10 @@ class BotEngine:
                 )
 
     async def _on_shutdown_requested(self, event: Event) -> None:
-        """Handle ``BotShutdownRequested`` event from the watchdog."""
-        logger.warning(
-            "bot_shutdown_requested_by_watchdog",
-            component=event.payload.get("component"),
-            reason=event.payload.get("reason"),
-        )
-        self._shutdown_event.set()
+        await self._runtime._on_shutdown_requested(event)
 
     async def _signal_handler(self, sig: signal.Signals) -> None:
-        """Handle OS signals by requesting shutdown."""
-        logger.info(
-            "signal_received",
-            signal=sig.name,
-            mode=self._mode.value,
-        )
-        await self.stop()
+        await self._runtime._signal_handler(sig)
 
     # ------------------------------------------------------------------
     # Alerting — delegated to AlertingCoordinator (composition)
