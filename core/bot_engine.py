@@ -242,14 +242,10 @@ class BotEngine:
         # the list is reset at midnight UTC in ``AlertingCoordinator.maybe_fire_daily_summary``.
         self._today_trades: list[bool] = []
         # Wire injected callables — same positions as original inline calls
-        # process_exits_and_fills (handle_pending_fills + evaluate_exits) covers
-        # position lifecycle; process_signals covers the signal pipeline.
-        # Trailing/update_prices stays inside BarOrchestrator via fallback to
-        # preserve exact live/backtest buffer handling without extra glue.
-        # Use dynamic wrappers so tests that reassign engine._process_bars
-        # or engine._portfolio_tracker after construction are reflected in
-        # the orchestrator (the orchestrator holds references captured at
-        # init time; without this, spy reassignment would not be observed).
+        # handle_pending_fills + evaluate_exits cover position lifecycle;
+        # process_signals covers the signal pipeline. Trailing stays inside
+        # BarOrchestrator via fallback to preserve exact buffer handling.
+        # Tests inject spies via BarOrchestrator.set_callables(...) explicitly.
         self._bar_orchestrator.set_callables(
             handle_pending_fills=lambda key, idx, all_bars: self._handle_pending_fills(key, idx, all_bars),
             evaluate_exits=lambda bar: self._evaluate_exits(bar),
@@ -385,31 +381,7 @@ class BotEngine:
     def _is_disconnected(self, value: bool) -> None:
         self._bar_orchestrator._is_disconnected = value
 
-    def __setattr__(self, name: str, value: object) -> None:
-        # Propagate reassignments that tests perform after construction
-        # (e.g. engine._process_bars = spy, engine._portfolio_tracker = mock).
-        # The orchestrator captures references at init; without this, spies
-        # would not be observed and snapshot cadence would diverge.
-        object.__setattr__(self, name, value)
-        if name == "_bar_orchestrator":
-            return
-        try:
-            orch = object.__getattribute__(self, "_bar_orchestrator")
-        except AttributeError:
-            return
-        if name == "_portfolio_tracker":
-            orch._portfolio_tracker = value
-        elif name == "_executor":
-            orch._executor = value
-        elif name == "_data_loader":
-            orch._data_loader = value
-        elif name == "_exchange_client":
-            orch._exchange_client = value
-        elif name == "_live_feed":
-            orch._live_feed = value
-        elif name == "_fire_paper_alert":
-            # Test spy reassignment: update orchestrator's fire callable to the new spy
-            orch._fire_paper_alert = value
+
 
 
     # ------------------------------------------------------------------

@@ -407,13 +407,13 @@ class TestBotEngine:
         disconnect_fired: bool = False
         orig_alert = engine._fire_paper_alert
 
-        def _spy_alert(event_type: str, symbol: str, equity: object, extra_fields: list[dict], color: int) -> None:
+        def _spy_alert(event_type: str, symbol: str, equity: object, extra_fields: list[dict], color: int) -> None:  # type: ignore[no-untyped-def]
             nonlocal disconnect_fired
             if event_type == "exchange_disconnected":
                 disconnect_fired = True
             return orig_alert(event_type, symbol, equity, extra_fields, color)
 
-        engine._fire_paper_alert = _spy_alert
+        engine._bar_orchestrator.set_callables(fire_paper_alert=_spy_alert)
 
         task = asyncio.create_task(engine._bar_polling_loop())
         # One cycle of retries = 1+2+4 = 7s ETH, then BTC processes instantly

@@ -145,7 +145,7 @@ class TestBacktestLoop:
 
         engine = self._make_engine(config, event_bus, data_loader=data_loader)
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -180,7 +180,7 @@ class TestBacktestLoop:
             config, event_bus, data_loader=data_loader, portfolio_tracker=tracker,
         )
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -208,7 +208,7 @@ class TestBacktestLoop:
 
         engine = self._make_engine(config, event_bus, data_loader=data_loader)
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -254,22 +254,31 @@ class TestBacktestLoop:
         data_loader = AsyncMock()
         data_loader.fetch.return_value = bars
 
-        engine = self._make_engine(config, event_bus, data_loader=data_loader)
-        process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
-
         call_count = 0
+
+        # Use a placeholder engine ref that will be set after creation for the closure
+        engine_ref: list[object] = []
 
         async def _snapshot_with_shutdown() -> AccountSnapshot:
             nonlocal call_count
             call_count += 1
             if call_count >= 2:
-                engine._shutdown_event.set()
+                # engine is set after creation; use the list holder
+                assert engine_ref[0] is not None
+                engine_ref[0]._shutdown_event.set()  # type: ignore[attr-defined]
             return self._make_snapshot()
 
         tracker = AsyncMock()
         tracker.snapshot = _snapshot_with_shutdown  # type: ignore[method-assign]
-        engine._portfolio_tracker = tracker
+        tracker.get_open_positions = AsyncMock(return_value={})
+        tracker.get_r_history = MagicMock(return_value=[])  # type: ignore[attr-defined]
+        tracker.get_closed_trades = MagicMock(return_value=[])  # type: ignore[attr-defined]
+        tracker.get_total_fees_paid = MagicMock(return_value=__import__("decimal").Decimal("0"))  # type: ignore[attr-defined]
+
+        engine = self._make_engine(config, event_bus, data_loader=data_loader, portfolio_tracker=tracker)
+        process_bars_spy = AsyncMock()
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
+        engine_ref.append(engine)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -296,7 +305,7 @@ class TestBacktestLoop:
 
         engine = self._make_engine(config, event_bus, data_loader=data_loader)
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -437,7 +446,7 @@ class TestBacktestLoop:
             config, event_bus, data_loader=data_loader, executor=executor,
         )
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -578,7 +587,7 @@ class TestBacktestLoop:
             portfolio_tracker=tracker,
         )
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -623,7 +632,7 @@ class TestBacktestLoop:
             portfolio_tracker=tracker,
         )
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,
@@ -675,7 +684,7 @@ class TestBacktestLoop:
             portfolio_tracker=tracker,
         )
         process_bars_spy = AsyncMock()
-        engine._process_bars = process_bars_spy  # type: ignore[method-assign]
+        engine._bar_orchestrator.set_callables(process_signals=process_bars_spy)
 
         with (
             patch("backtest.report.BacktestReportGenerator") as mock_gen_cls,

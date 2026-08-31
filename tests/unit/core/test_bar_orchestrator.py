@@ -1,4 +1,4 @@
-# mypy: ignore-errors
+# mypy: ignore-errors  # test file heavily uses AsyncMock/MagicMock and FakeEventBus test doubles; per-line suppression would require 21+ ignores, file-level is clearer (structural)
 from __future__ import annotations
 
 import asyncio
