@@ -60,6 +60,7 @@ from portfolio.snapshot import Position
 from portfolio.tracker import PortfolioTracker
 
 from core.alerting import AlertingCoordinator
+from core.bar_orchestrator import BarOrchestrator
 from core.runtime import RuntimeCoordinator
 
 from core.watchdog import (
@@ -209,22 +210,24 @@ class BotEngine:
             alerting=self._alerting,
             circuit_breaker=circuit_breaker,
         )
-        self._warmup_complete: bool = False
-        self._last_processed_bar_ts: dict[str, datetime] = {}
-
-        self._current_bar_timestamp: datetime | None = None
-        self._current_bar_index: int | None = None
-        self._current_per_symbol_bar_index: int | None = None
-        # Backtest only — maps symbol -> per-symbol bar index at which the
-        # CURRENTLY open position actually FILLED (i.e. opened).  Kept distinct
-        # from Position.entry_bar_index, which now records the SIGNAL bar (for
-        # ML-leakage safety on the exported field).  The signal-replacement
-        # min-holding veto must keep counting bars held since the position
-        # OPENED (fill bar), not since the signal fired, so this fill-bar basis
-        # is preserved here to keep the veto trading-inert.
-        self._backtest_fill_bar_by_symbol: dict[str, int] = {}
-        self._bar_buffers: dict[tuple[str, str], list[OHLCV]] = {}
-
+        # BarOrchestrator owns all 9 bar-timing fields — see core/bar_orchestrator.py
+        # Position-lifecycle (process_pending fill, _evaluate_exits, trailing/
+        # update_prices, force-close) and signal-decision (_process_bars)
+        # stay in BotEngine for now and are passed as injected callables
+        # (precedent: RuntimeCoordinator receives backtest_loop/live_loop).
+        self._bar_orchestrator = BarOrchestrator(
+            config=config,
+            mode=mode,
+            event_bus=event_bus,
+            data_loader=data_loader,
+            exchange_client=exchange_client,
+            live_feed=live_feed,
+            portfolio_tracker=portfolio_tracker,
+            executor=executor,
+            alerting=self._alerting,
+            runtime=self._runtime,
+            circuit_breaker=circuit_breaker,
+        )
         # DIAG counters — temporary diagnostic counters for signal pipeline analysis
         self._diag_signals_generated: int = 0
         self._diag_dropped_ml_confidence: int = 0
@@ -234,17 +237,27 @@ class BotEngine:
         self._diag_dropped_zero_size: int = 0
         self._diag_dropped_existing_position: int = 0
 
-        # Disconnect tracking — counter increments on each bar_poll_error;
-        # reset on successful poll.  When counter reaches _POLL_FAILURE_THRESHOLD
-        # the engine fires an ``exchange_disconnected`` alert and latches
-        # ``_is_disconnected`` until polling recovers.
-        self._consecutive_poll_failures: int = 0
-        self._is_disconnected: bool = False
-
         # C-02 — per-day win/loss tracker for the daily summary alert.
         # Each closed position appends ``True`` (R-multiple > 0) or ``False``;
         # the list is reset at midnight UTC in ``AlertingCoordinator.maybe_fire_daily_summary``.
         self._today_trades: list[bool] = []
+        # Wire injected callables — same positions as original inline calls
+        # process_exits_and_fills (handle_pending_fills + evaluate_exits) covers
+        # position lifecycle; process_signals covers the signal pipeline.
+        # Trailing/update_prices stays inside BarOrchestrator via fallback to
+        # preserve exact live/backtest buffer handling without extra glue.
+        # Use dynamic wrappers so tests that reassign engine._process_bars
+        # or engine._portfolio_tracker after construction are reflected in
+        # the orchestrator (the orchestrator holds references captured at
+        # init time; without this, spy reassignment would not be observed).
+        self._bar_orchestrator.set_callables(
+            handle_pending_fills=lambda key, idx, all_bars: self._handle_pending_fills(key, idx, all_bars),
+            evaluate_exits=lambda bar: self._evaluate_exits(bar),
+            process_signals=lambda bars: self._process_bars(bars),
+            on_backtest_start=lambda: self._on_backtest_start(),
+            get_today_trades=lambda: self._today_trades,
+            fire_paper_alert=lambda *a, **kw: self._fire_paper_alert(*a, **kw),
+        )
 
     # Alerting latches are owned by AlertingCoordinator but exposed as
     # BotEngine proxies for backwards compat (tests may read/write them).
@@ -298,6 +311,107 @@ class BotEngine:
     def _last_report(self, value: BacktestReport | None) -> None:
         self._runtime._last_report = value
 
+    # BarOrchestrator fields are owned by BarOrchestrator but exposed as
+    # BotEngine proxies for backwards compat (tests direct access).
+    @property
+    def _warmup_complete(self) -> bool:
+        return self._bar_orchestrator._warmup_complete
+
+    @_warmup_complete.setter
+    def _warmup_complete(self, value: bool) -> None:
+        self._bar_orchestrator._warmup_complete = value
+
+    @property
+    def _last_processed_bar_ts(self) -> dict[str, datetime]:
+        return self._bar_orchestrator._last_processed_bar_ts
+
+    @_last_processed_bar_ts.setter
+    def _last_processed_bar_ts(self, value: dict[str, datetime]) -> None:
+        self._bar_orchestrator._last_processed_bar_ts = value
+
+    @property
+    def _current_bar_timestamp(self) -> datetime | None:
+        return self._bar_orchestrator._current_bar_timestamp
+
+    @_current_bar_timestamp.setter
+    def _current_bar_timestamp(self, value: datetime | None) -> None:
+        self._bar_orchestrator._current_bar_timestamp = value
+
+    @property
+    def _current_bar_index(self) -> int | None:
+        return self._bar_orchestrator._current_bar_index
+
+    @_current_bar_index.setter
+    def _current_bar_index(self, value: int | None) -> None:
+        self._bar_orchestrator._current_bar_index = value
+
+    @property
+    def _current_per_symbol_bar_index(self) -> int | None:
+        return self._bar_orchestrator._current_per_symbol_bar_index
+
+    @_current_per_symbol_bar_index.setter
+    def _current_per_symbol_bar_index(self, value: int | None) -> None:
+        self._bar_orchestrator._current_per_symbol_bar_index = value
+
+    @property
+    def _backtest_fill_bar_by_symbol(self) -> dict[str, int]:
+        return self._bar_orchestrator._backtest_fill_bar_by_symbol
+
+    @_backtest_fill_bar_by_symbol.setter
+    def _backtest_fill_bar_by_symbol(self, value: dict[str, int]) -> None:
+        self._bar_orchestrator._backtest_fill_bar_by_symbol = value
+
+    @property
+    def _bar_buffers(self) -> dict[tuple[str, str], Any]:
+        return self._bar_orchestrator._bar_buffers
+
+    @_bar_buffers.setter
+    def _bar_buffers(self, value: dict[tuple[str, str], Any]) -> None:
+        self._bar_orchestrator._bar_buffers = value
+
+    @property
+    def _consecutive_poll_failures(self) -> int:
+        return self._bar_orchestrator._consecutive_poll_failures
+
+    @_consecutive_poll_failures.setter
+    def _consecutive_poll_failures(self, value: int) -> None:
+        self._bar_orchestrator._consecutive_poll_failures = value
+
+    @property
+    def _is_disconnected(self) -> bool:
+        return self._bar_orchestrator._is_disconnected
+
+    @_is_disconnected.setter
+    def _is_disconnected(self, value: bool) -> None:
+        self._bar_orchestrator._is_disconnected = value
+
+    def __setattr__(self, name: str, value: object) -> None:
+        # Propagate reassignments that tests perform after construction
+        # (e.g. engine._process_bars = spy, engine._portfolio_tracker = mock).
+        # The orchestrator captures references at init; without this, spies
+        # would not be observed and snapshot cadence would diverge.
+        object.__setattr__(self, name, value)
+        if name == "_bar_orchestrator":
+            return
+        try:
+            orch = object.__getattribute__(self, "_bar_orchestrator")
+        except AttributeError:
+            return
+        if name == "_portfolio_tracker":
+            orch._portfolio_tracker = value
+        elif name == "_executor":
+            orch._executor = value
+        elif name == "_data_loader":
+            orch._data_loader = value
+        elif name == "_exchange_client":
+            orch._exchange_client = value
+        elif name == "_live_feed":
+            orch._live_feed = value
+        elif name == "_fire_paper_alert":
+            # Test spy reassignment: update orchestrator's fire callable to the new spy
+            orch._fire_paper_alert = value
+
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -313,9 +427,9 @@ class BotEngine:
         ``_running``/``_shutdown_event``/``_bar_poll_task`` liveness.
         """
         await self._runtime.start(
-            backtest_loop=self._backtest_loop,
-            live_loop=self._live_paper_loop,
-            bar_poll_loop=self._bar_polling_loop,
+            backtest_loop=self._bar_orchestrator.backtest_loop,
+            live_loop=self._bar_orchestrator.live_paper_loop,
+            bar_poll_loop=self._bar_orchestrator.bar_polling_loop,
             on_position_closed=self._on_position_closed if self._circuit_breaker is not None else None,
             on_order_filled=self._on_order_filled,
             strategy_count=len(self._strategies),
@@ -354,158 +468,28 @@ class BotEngine:
         await self._alerting.write_paper_report()
 
     # ------------------------------------------------------------------
-    # Trading loops
+    # Trading loops — delegated to BarOrchestrator (owns 9 bar-timing fields)
     # ------------------------------------------------------------------
 
+    # Thin wrappers preserved for backwards-compat (tests may call these)
     async def _live_paper_loop(self) -> None:
-        """Event-driven loop for LIVE and PAPER modes.
-
-        Subscribes to ``NewBarEvent`` and runs the full pipeline on each bar.
-        In PAPER mode, persists portfolio state to disk after each bar so that
-        open positions survive a process restart.
-        """
-        # Restore persisted state on startup (paper mode only)
-        await self._load_paper_state()
-
-        bar_queue: asyncio.Queue[list[OHLCV]] = asyncio.Queue()
-
-        async def _on_new_bar(event: Event) -> None:
-            bars: list[OHLCV] = event.payload["bars"]
-            await bar_queue.put(bars)
-
-        await self._event_bus.subscribe(EVENT_NEW_BAR, _on_new_bar)
-
-        while not self._shutdown_event.is_set():
-            try:
-                bars = await asyncio.wait_for(
-                    bar_queue.get(),
-                    timeout=1.0,
-                )
-                if bars:
-                    # Minimum bar count guard (paper mode only) — skip processing
-                    # until the buffer has enough bars for indicator warmup.
-                    if self._mode == TradingMode.PAPER and len(bars) < BACKTEST_WARMUP_BARS:
-                        logger.debug("waiting_for_warmup_bars", current=len(bars), required=BACKTEST_WARMUP_BARS)
-                        continue
-                    if self._mode == TradingMode.PAPER and not self._warmup_complete:
-                        logger.info("warmup_complete", bars=len(bars))
-                        self._warmup_complete = True
-                    # 0. Update fill simulator with current bars (ATR-based slippage)
-                    if hasattr(self._executor, "set_bars"):
-                        self._executor.set_bars(bars)  # type: ignore[union-attr]
-                    # 1. Evaluate stop-loss / take-profit exits before new signal processing
-                    #    PAPER/LIVE: only the newest bar — iterating all historical bars would
-                    #    re-evaluate exits on stale data (Finding 6 / Fix 9).
-                    await self._evaluate_exits(bars[-1])
-                    # 1a. Per-bar trailing stop update (Fix 15b) — computed from the full bar
-                    #     buffer (period 14, min 15 bars).  No-op internally when
-                    #     stop_calculator != "trailing".
-                    if len(bars) >= 15:
-                        highs = [b.high for b in bars]
-                        lows = [b.low for b in bars]
-                        closes = [b.close for b in bars]
-                        atr_values = atr_indicator(highs, lows, closes, 14)
-                        atr_value = atr_values[-1] if atr_values else Decimal("0")
-                        latest_bar = bars[-1]
-                        self._portfolio_tracker.update_trailing_stop(
-                            symbol=latest_bar.symbol,
-                            current_price=latest_bar.close,
-                            atr=atr_value,
-                        )
-                    # 2. Mark-to-market all open positions
-                    prices = {bar.symbol: bar.close for bar in bars}
-                    await self._portfolio_tracker.update_prices(prices)
-                    # 3. Bar timestamp deduplication (paper mode only)
-                    #     Skip signal processing if this bar was already processed.
-                    symbol = bars[-1].symbol
-                    last_bar_ts = bars[-1].timestamp
-                    _should_process_signals = True
-                    if self._mode == TradingMode.PAPER:
-                        if last_bar_ts == self._last_processed_bar_ts.get(symbol):
-                            logger.debug("bar_already_processed", symbol=symbol, bar_ts=last_bar_ts)
-                            _should_process_signals = False
-                        else:
-                            logger.info("new_bar_detected", symbol=symbol, bar_ts=last_bar_ts, bars_in_buffer=len(bars))
-                            self._last_processed_bar_ts[symbol] = last_bar_ts
-                    # 4. Process new signals / strategy logic (skipped on duplicate bars)
-                    if _should_process_signals:
-                        await self._process_bars(bars)
-                    # 5. Persist state after each bar (paper mode only)
-                    await self._save_paper_state()
-                    # 6. Drawdown warning check (paper mode only)
-                    await self._check_drawdown_warning(bars)
-                    # 7. Daily summary alert (paper mode only, once per UTC day)
-                    await self._maybe_fire_daily_summary(bars)
-            except asyncio.TimeoutError:
-                continue
-            except (StrategyError, RiskCalculationError, ExecutionError, DataFetchError) as exc:
-                logger.error("trading_loop_error", error=str(exc), error_type=type(exc).__name__)
-                # Alert: paper-trading loop caught a known error (fire-and-forget)
-                self._fire_paper_alert(
-                    event_type="paper_exception",
-                    symbol="PORTFOLIO",
-                    equity=Decimal("0"),
-                    extra_fields=[
-                        {"name": "Error Type", "value": type(exc).__name__, "inline": True},
-                        {"name": "Error", "value": str(exc)[:500], "inline": False},
-                    ],
-                    color=COLOR_WARNING,
-                )
-            except Exception as exc:  # noqa: BLE001 — truly unexpected, log + re-raise
-                logger.critical("unexpected_trading_loop_error", error=str(exc), error_type=type(exc).__name__)
-                # Alert: paper-trading loop caught an UNHANDLED exception (critical)
-                self._fire_paper_alert(
-                    event_type="paper_exception",
-                    symbol="PORTFOLIO",
-                    equity=Decimal("0"),
-                    extra_fields=[
-                        {"name": "Error Type", "value": type(exc).__name__, "inline": True},
-                        {"name": "Error", "value": str(exc)[:500], "inline": False},
-                        {"name": "Severity", "value": "unhandled", "inline": True},
-                    ],
-                    color=COLOR_CRITICAL,
-                )
-                raise
+        await self._bar_orchestrator.live_paper_loop()
 
     async def _backtest_loop(self) -> None:
-        """Historical bar iteration for BACKTEST mode — time-synchronised.
+        await self._bar_orchestrator.backtest_loop()
 
-        Fix 4: Replaces symbol-sequential iteration with time-synchronised
-        iteration so that all symbols are revalued at the same simulated
-        timestamp before any snapshot is taken.
+    async def _bar_polling_loop(self) -> None:
+        await self._bar_orchestrator.bar_polling_loop()
 
-        Algorithm:
-        1. Pre-fetch bars for every (symbol, timeframe) pair into ``all_bars``.
-        2. Build a sorted union of all distinct timestamps (``all_timestamps``).
-        3. Build a per-pair ``timestamp → bar`` index for O(1) lookup.
-        4. Iterate ``for timestamp in all_timestamps``, processing every pair
-           that has a bar at that timestamp, then taking **one** snapshot.
-        5. Force-close and report generation are unchanged.
-        """
-        if self._data_loader is None:
-            raise N1V2Error(
-                "BACKTEST mode requires a ParquetDataLoader",
-                error_code=self._config_error_code(),
-                retryable=False,
-            )
+    # Injected callables for BarOrchestrator
+    # process_exits_and_fills covers pending+exits+trailing (position lifecycle),
+    # process_signals covers the signal pipeline (signal decision).
+    # Naming makes it obvious at the call site what still lives in BotEngine.
 
-        symbols = self._config.strategy.symbols
-        timeframes = self._config.strategy.timeframes
-        start = self._config.backtest.start_date
-        end = self._config.backtest.end_date
-
-        if start is None or end is None:
-            raise N1V2Error(
-                "BACKTEST mode requires backtest.start_date and backtest.end_date",
-                error_code=self._config_error_code(),
-                retryable=False,
-            )
-
-        # Reset circuit breaker so each backtest run starts with clean state
+    async def _on_backtest_start(self) -> None:
+        """Reset circuit breaker and DIAG counters at backtest start."""
         if self._circuit_breaker is not None:
             await self._circuit_breaker.reset()
-
-        # Reset DIAG counters at start of each backtest run
         self._diag_signals_generated = 0
         self._diag_dropped_ml_confidence = 0
         self._diag_dropped_rr_ratio = 0
@@ -514,424 +498,74 @@ class BotEngine:
         self._diag_dropped_zero_size = 0
         self._diag_dropped_existing_position = 0
 
-        snapshots: list[AccountSnapshot] = []
-        all_symbols_processed: set[str] = set()
-        all_timeframes_processed: set[str] = set()
-        total_bars: int = 0
-        bar_buffers: dict[tuple[str, str], deque[OHLCV]] = defaultdict(lambda: deque(maxlen=200))
+    async def _handle_pending_fills(
+        self,
+        key: tuple[str, str],
+        idx: int,
+        all_bars: dict[tuple[str, str], list[OHLCV]],
+    ) -> None:
+        """Process pending fills for *key* at per-symbol index *idx*.
 
-        # ------------------------------------------------------------------
-        # Phase 1 — Pre-fetch all bars
-        # ------------------------------------------------------------------
-        all_bars: dict[tuple[str, str], list[OHLCV]] = {}
-        for symbol in symbols:
-            for timeframe in timeframes:
-                logger.info(
-                    "backtest_iterating",
-                    symbol=symbol,
-                    timeframe=timeframe.value,
-                    start=start.isoformat(),
-                    end=end.isoformat(),
-                )
-
-                bars = await self._data_loader.fetch(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    start=start,
-                    end=end,
-                )
-
-                if not bars:
-                    logger.warning(
-                        "backtest_no_data",
-                        symbol=symbol,
-                        timeframe=timeframe.value,
-                    )
-                    continue
-
-                all_symbols_processed.add(symbol)
-                all_timeframes_processed.add(timeframe.value)
-                total_bars += len(bars)
-                all_bars[(symbol, timeframe.value)] = bars
-
-        if not all_bars:
-            logger.warning(
-                "backtest_no_data",
-                reason="No bars loaded for any symbol/timeframe combination",
-            )
-            return
-
-        # ------------------------------------------------------------------
-        # Phase 2 — Build sorted union of all distinct timestamps
-        # ------------------------------------------------------------------
-        all_timestamps: list[datetime] = sorted(
-            {bar.timestamp for bars in all_bars.values() for bar in bars}
-        )
-
-        # ------------------------------------------------------------------
-        # Phase 3 — Build per-pair timestamp → bar index (O(1) lookup)
-        # ------------------------------------------------------------------
-        bar_index: dict[tuple[str, str], dict[datetime, OHLCV]] = {}
-        for key, bars in all_bars.items():
-            bar_index[key] = {bar.timestamp: bar for bar in bars}
-
-        # Per-pair bar-position tracker for set_bars / process_pending slices
-        pair_current_idx: dict[tuple[str, str], int] = defaultdict(int)
-
-        # Clear pending orders once before the main loop (not per-pair)
-        if hasattr(self._executor, "clear_pending"):
-            self._executor.clear_pending()  # type: ignore[union-attr]
-        self._backtest_fill_bar_by_symbol = {}
-
-        # ------------------------------------------------------------------
-        # Phase 4 — Time-synchronised main loop
-        # ------------------------------------------------------------------
-        for ts_idx, timestamp in enumerate(all_timestamps):
-            if self._shutdown_event.is_set():
-                return
-
-            self._current_bar_timestamp = timestamp
-            # NOTE: _current_bar_index is the global tick index (ts_idx).
-            # _current_per_symbol_bar_index is set per-pair inside the
-            # symbol/timeframe loop and is used for position-open &
-            # signal-replacement min-holding-bars checks (Fix 6).
-            self._current_bar_index = ts_idx
-
-            for symbol in symbols:
-                for timeframe in timeframes:
-                    key = (symbol, timeframe.value)
-                    if key not in bar_index:
-                        # Pair had zero bars — skip entirely
-                        continue
-
-                    bar = bar_index[key].get(timestamp)
-                    if bar is None:
-                        # Gap or later listing date — no bar at this timestamp.
-                        # Do NOT append to buffer, do NOT run pipeline.
-                        # Existing position keeps its last-set current_price.
-                        continue
-
-                    # --- Bar exists at this timestamp — run pipeline ---
-                    bar_buffers[key].append(bar)
-                    self._bar_buffers = bar_buffers
-
-                    idx = pair_current_idx[key]
-                    if len(bar_buffers[key]) <= BACKTEST_WARMUP_BARS:
-                        pair_current_idx[key] += 1
-                        continue
-
-                    # 0. Fill pending entry orders from previous bar at this bar's open
-                    if hasattr(self._executor, "process_pending"):
-                        pending_results = await self._executor.process_pending(
-                            all_bars[key][: idx + 1],
-                            symbol=symbol,
-                        )  # type: ignore[union-attr]
-                        for report, pending_signal, pending_stops, signal_bar_index in pending_results:
-                            logger.info(
-                                "pending_order_filled",
-                                symbol=pending_signal.symbol,
-                                signal_id=pending_signal.idempotency_key,
-                                fill_price=str(report.filled_price),
-                                size=str(report.filled_quantity),
-                                bar_index=idx,
-                                signal_bar_index=signal_bar_index,
-                                signal_timestamp=pending_signal.bar_timestamp.isoformat(),
-                            )
-                            try:
-                                await self._portfolio_tracker.open_position(
-                                    report, pending_signal, pending_stops,
-                                    entry_bar_index=signal_bar_index,
-                                )
-                                # Preserve the FILL (open) bar separately for the
-                                # signal-replacement min-holding veto — see
-                                # _signal_qualifies_for_replacement.  entry_bar_index
-                                # on the Position now records the SIGNAL bar.
-                                self._backtest_fill_bar_by_symbol[
-                                    pending_signal.symbol
-                                ] = idx
-                            except PortfolioError as exc:
-                                logger.warning(
-                                    "pending_order_skipped",
-                                    symbol=pending_signal.symbol,
-                                    error=str(exc),
-                                )
-
-                    # 1. Evaluate stop-loss / take-profit exits before new signal processing
-                    await self._evaluate_exits(bar)
-                    # 2. Per-bar trailing stop update (Fix 15b) — only for symbols still holding
-                    #    positions after exit evaluation.  No-op internally when
-                    #    stop_calculator != "trailing".  ATR computed from bar buffer
-                    #    (period 14, min 15 bars) — same pattern as _evaluate_exits() slippage.
-                    remaining_positions = await self._portfolio_tracker.get_open_positions()
-                    if symbol in remaining_positions:
-                        buffer = bar_buffers.get(key, [])
-                        if len(buffer) >= 15:
-                            highs = [b.high for b in buffer]
-                            lows = [b.low for b in buffer]
-                            closes = [b.close for b in buffer]
-                            atr_values = atr_indicator(highs, lows, closes, 14)
-                            atr_value = atr_values[-1] if atr_values else Decimal("0")
-                            self._portfolio_tracker.update_trailing_stop(
-                                symbol=symbol,
-                                current_price=bar.close,
-                                atr=atr_value,
-                            )
-                        await self._portfolio_tracker.update_prices({symbol: bar.close})
-                    else:
-                        await self._portfolio_tracker.update_prices({symbol: bar.close})
-                    # 3. Process new signals / strategy logic
-                    # Update fill simulator with bars up to current index (no look-ahead)
-                    if hasattr(self._executor, "set_bars"):
-                        self._executor.set_bars(all_bars[key][: idx + 1])  # type: ignore[union-attr]
-
-                    # Fix 6: Set per-symbol bar index before signal pipeline so
-                    # _signal_qualifies_for_replacement and position-open use per-symbol
-                    # bar count, not the global ts_idx counter.
-                    self._current_per_symbol_bar_index = idx
-
-                    await self._process_bars(list(bar_buffers[key]))
-                    pair_current_idx[key] += 1
-
-            # --- Snapshot once after all pairs processed at this timestamp ---
-            snapshot = await self._portfolio_tracker.snapshot()
-            snapshots.append(snapshot)
-
-        # ------------------------------------------------------------------
-        # Phase 5 — Force-close open positions at backtest end (unchanged)
-        # ------------------------------------------------------------------
-        if snapshots:
-            try:
-                open_positions = await self._portfolio_tracker.get_open_positions()
-                if open_positions:
-                    for symbol, position in open_positions.items():
-                        last_bar: OHLCV | None = None
-                        for (sym, _tf), buf in bar_buffers.items():
-                            if sym == symbol and buf:
-                                last_bar = buf[-1]
-                                break
-                        if last_bar is None:
-                            logger.warning(
-                                "backtest_force_close_no_bar",
-                                symbol=symbol,
-                                reason="no_bar_buffer_found",
-                            )
-                            continue
-                        fill_price = last_bar.close
-                        close_fee = (
-                            self._config.execution.taker_fee_pct
-                            * position.quantity
-                            * fill_price
-                        )
-                        await self._portfolio_tracker.close_position(
-                            symbol=symbol,
-                            fill_price=fill_price,
-                            fee=close_fee,
-                            reason="backtest_end",
-                        )
-                        logger.info(
-                            "backtest_position_force_closed",
-                            symbol=symbol,
-                            fill_price=str(fill_price),
-                            reason="backtest_end",
-                        )
-                    final_snapshot = await self._portfolio_tracker.snapshot()
-                    snapshots.append(final_snapshot)
-
-                # ------------------------------------------------------------------
-                # Phase 6 — Report generation (unchanged)
-                # ------------------------------------------------------------------
-                from backtest.report import BacktestReportGenerator
-                from backtest.data_manifest import BacktestResult
-
-                result = BacktestResult(
-                    snapshots=snapshots,
-                    start=start,
-                    end=end,
-                    symbols=list(all_symbols_processed),
-                    timeframes=list(all_timeframes_processed),
-                    total_bars=total_bars,
-                )
-                report_generator = BacktestReportGenerator(
-                    config=self._config,
-                    tracker=self._portfolio_tracker,
-                )
-                report = await report_generator.generate(result)
-                self._last_report = report
-                logger.info(
-                    "backtest_complete",
-                    total_bars=total_bars,
-                    total_return_pct=str(report.total_return_pct),
-                    max_drawdown_pct=str(report.max_drawdown_pct),
-                    sharpe_ratio=str(report.sharpe_ratio),
-                    win_rate=str(report.win_rate),
-                    total_trades=report.total_trades,
-                )
-            except BacktestError as exc:
-                logger.error("backtest_report_failed", error=str(exc))
-        else:
-            logger.warning(
-                "backtest_no_data",
-                reason="No bars loaded for any symbol/timeframe combination",
-            )
-
-    # ------------------------------------------------------------------
-    # Bar polling (LIVE/PAPER only)
-    # ------------------------------------------------------------------
-
-    async def _bar_polling_loop(self) -> None:
-        """Poll exchange for new bars and publish EVENT_NEW_BAR for each symbol.
-
-        Runs as an ``asyncio.Task`` in LIVE and PAPER modes only.
-        Sourced no-op in BACKTEST mode (task not created).
+        Preserves dependency 7 fill-bar anchoring: on successful open,
+        ``_backtest_fill_bar_by_symbol[symbol] = idx`` is written so the
+        replacement veto counts from the fill bar, not the signal bar.
         """
-        if self._live_feed is None:
-            logger.warning("bar_poll_skipped", reason="live_feed_not_initialized")
+        if not hasattr(self._executor, "process_pending"):
             return
-
-        if self._exchange_client is None:
-            logger.warning("bar_poll_skipped", reason="no_exchange_client")
-            return
-
-        exchange_client = self._exchange_client
-        interval = float(self._config.execution.ws_poll_interval_seconds)
-        timeframe = self._config.trading.timeframe
-
-        # C-07 — retry on transient exchange errors before counting a failure
-        _RETRY_DELAYS_SECONDS: list[float] = [1.0, 2.0, 4.0]
-
-        while not self._shutdown_event.is_set():
-            for symbol in self._config.trading.symbols:
-                raw_bars: list[dict[str, Any]] | None = None
-                for attempt, delay in enumerate([0.0, *_RETRY_DELAYS_SECONDS], start=0):
-                    if delay > 0.0:
-                        logger.warning(
-                            "bar_poll_retry",
-                            symbol=symbol,
-                            attempt=attempt,
-                            delay_seconds=delay,
-                            error=last_exc_str,
-                        )
-                        await asyncio.sleep(delay)
-                    try:
-                        # Fetch OHLCV through the SAME exchange client that order
-                        # execution uses (Bybit in LIVE, Binance in PAPER), so the
-                        # price feed always matches the execution venue instead of
-                        # being hardcoded to a public Binance client.  fetch_ohlcv
-                        # is already async and offloads the blocking ccxt call to a
-                        # thread internally, and raises ExecutionError (retryable
-                        # classified) which the retry logic below handles.
-                        raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 200)
-                        last_exc_str = ""
-                        break
-                    except asyncio.CancelledError:
-                        raise
-                    except ExecutionError as exc:
-                        if not exc.retryable:
-                            last_exc_str = str(exc)
-                            raw_bars = None
-                            break
-                        last_exc_str = str(exc)
-                        continue
-                try:
-                    if raw_bars is None:
-                        raise RuntimeError(f"fetch_ohlcv failed for {symbol}: {last_exc_str}")
-                    if not raw_bars:
-                        continue
-
-                    ohlcv_list: list[OHLCV] = []
-                    for raw in raw_bars:
-                        try:
-                            ohlcv_list.append(OHLCV(
-                                symbol=symbol,
-                                timeframe=Timeframe(timeframe),
-                                timestamp=datetime.fromtimestamp(raw["timestamp"] / 1000, tz=UTC),
-                                open=Decimal(str(raw["open"])),
-                                high=Decimal(str(raw["high"])),
-                                low=Decimal(str(raw["low"])),
-                                close=Decimal(str(raw["close"])),
-                                volume=Decimal(str(raw["volume"])),
-                            ))
-                        except ValueError as exc:
-                            logger.warning("bar_data_invalid", symbol=symbol, error=str(exc))
-                            continue
-
-                    if ohlcv_list:
-                        await self._event_bus.publish(Event(
-                            name=EVENT_NEW_BAR,
-                            payload={"bars": ohlcv_list},
-                            timestamp=datetime.now(UTC),
-                            correlation_id=f"bar-poll-{symbol}",
-                        ))
-                        logger.debug("bar_poll_cycle", symbol=symbol, bar_count=len(ohlcv_list))
-
-                        if self._live_feed is not None:
-                            try:
-                                await self._live_feed.push(ohlcv_list)
-                            except Exception as exc:
-                                logger.error("live_feed_push_failed", error=str(exc))
-
-                        # Successful poll — reset disconnect tracking.  If we
-                        # had previously latched a disconnect, fire the
-                        # ``exchange_reconnected`` alert with the number of
-                        # consecutive failed polls that preceded recovery.
-                        if self._is_disconnected:
-                            downtime_polls = self._consecutive_poll_failures
-                            self._consecutive_poll_failures = 0
-                            self._is_disconnected = False
-                            logger.warning(
-                                "exchange_reconnected",
-                                downtime_polls=downtime_polls,
-                                symbol=symbol,
-                            )
-                            self._fire_paper_alert(
-                                event_type="exchange_reconnected",
-                                symbol=symbol,
-                                equity=Decimal("0"),
-                                extra_fields=[
-                                    {"name": "Downtime Polls", "value": str(downtime_polls), "inline": True},
-                                ],
-                                color=COLOR_SUCCESS,
-                            )
-                        else:
-                            self._consecutive_poll_failures = 0
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("bar_poll_error", symbol=symbol, error=str(exc))
-                    # Increment the consecutive-failure counter; once the
-                    # threshold is reached, latch the disconnect state and
-                    # fire a single ``exchange_disconnected`` alert.
-                    self._consecutive_poll_failures += 1
-                    if (
-                        not self._is_disconnected
-                        and self._consecutive_poll_failures >= _POLL_FAILURE_THRESHOLD
-                    ):
-                        self._is_disconnected = True
-                        logger.error(
-                            "exchange_disconnected",
-                            consecutive_failures=self._consecutive_poll_failures,
-                            threshold=_POLL_FAILURE_THRESHOLD,
-                            last_error=str(exc),
-                        )
-                        self._fire_paper_alert(
-                            event_type="exchange_disconnected",
-                            symbol=symbol,
-                            equity=Decimal("0"),
-                            extra_fields=[
-                                {"name": "Consecutive Failures", "value": str(self._consecutive_poll_failures), "inline": True},
-                                {"name": "Last Error", "value": str(exc)[:500], "inline": False},
-                            ],
-                            color=COLOR_CRITICAL,
-                        )
-
+        symbol = key[0]
+        pending_results = await self._executor.process_pending(
+            all_bars[key][: idx + 1],
+            symbol=symbol,
+        )
+        for report, pending_signal, pending_stops, signal_bar_index in pending_results:
+            logger.info(
+                "pending_order_filled",
+                symbol=pending_signal.symbol,
+                signal_id=pending_signal.idempotency_key,
+                fill_price=str(report.filled_price),
+                size=str(report.filled_quantity),
+                bar_index=idx,
+                signal_bar_index=signal_bar_index,
+                signal_timestamp=pending_signal.bar_timestamp.isoformat(),
+            )
             try:
-                await asyncio.wait_for(
-                    asyncio.sleep(interval),
-                    timeout=interval + 1,
+                await self._portfolio_tracker.open_position(
+                    report, pending_signal, pending_stops,
+                    entry_bar_index=signal_bar_index,
                 )
-            except asyncio.TimeoutError:
-                # Sleep was interrupted by shutdown — let loop check flag
-                continue
+                self._backtest_fill_bar_by_symbol[
+                    pending_signal.symbol
+                ] = idx
+            except PortfolioError as exc:
+                logger.warning(
+                    "pending_order_skipped",
+                    symbol=pending_signal.symbol,
+                    error=str(exc),
+                )
+
+    async def _handle_trailing_and_prices(
+        self,
+        bar: OHLCV,
+        key: tuple[str, str],
+    ) -> None:
+        """Per-bar trailing stop update + mark-to-market."""
+        buffer: Any = self._bar_buffers.get(key, [])
+        remaining_positions = await self._portfolio_tracker.get_open_positions()
+        if bar.symbol in remaining_positions:
+            if len(buffer) >= 15:
+                highs = [b.high for b in buffer]
+                lows = [b.low for b in buffer]
+                closes = [b.close for b in buffer]
+                atr_values = atr_indicator(highs, lows, closes, 14)
+                atr_value = atr_values[-1] if atr_values else Decimal("0")
+                self._portfolio_tracker.update_trailing_stop(
+                    symbol=bar.symbol,
+                    current_price=bar.close,
+                    atr=atr_value,
+                )
+            await self._portfolio_tracker.update_prices({bar.symbol: bar.close})
+        else:
+            await self._portfolio_tracker.update_prices({bar.symbol: bar.close})
 
     # ------------------------------------------------------------------
     # Core pipeline
@@ -1115,7 +749,7 @@ class BotEngine:
                 await asyncio.sleep(delay)
             try:
                 if entry_bar_index is not None:
-                    return await self._executor.submit_order(
+                    return await self._executor.submit_order(  # type: ignore[call-arg]
                         signal, size, stops, entry_bar_index=entry_bar_index,
                     )
                 return await self._executor.submit_order(signal, size, stops)
@@ -1402,7 +1036,7 @@ class BotEngine:
         # Fix 1 — Apply ATR-based slippage in backtest mode only (adverse direction)
         if self._mode is TradingMode.BACKTEST and reason == "stop_loss":
             key = (symbol, bar.timeframe.value)
-            buffer = self._bar_buffers.get(key, [])
+            buffer: Any = self._bar_buffers.get(key, [])
             if len(buffer) >= 15:
                 highs = [b.high for b in buffer]
                 lows = [b.low for b in buffer]
