@@ -61,6 +61,7 @@ from portfolio.tracker import PortfolioTracker
 
 from core.alerting import AlertingCoordinator
 from core.bar_orchestrator import BarOrchestrator
+from core.position_lifecycle import PositionLifecycleCoordinator
 from core.runtime import RuntimeCoordinator
 
 from core.watchdog import (
@@ -237,21 +238,35 @@ class BotEngine:
         self._diag_dropped_zero_size: int = 0
         self._diag_dropped_existing_position: int = 0
 
-        # C-02 — per-day win/loss tracker for the daily summary alert.
-        # Each closed position appends ``True`` (R-multiple > 0) or ``False``;
-        # the list is reset at midnight UTC in ``AlertingCoordinator.maybe_fire_daily_summary``.
-        self._today_trades: list[bool] = []
-        # Wire injected callables — same positions as original inline calls
-        # handle_pending_fills + evaluate_exits cover position lifecycle;
-        # process_signals covers the signal pipeline. Trailing stays inside
-        # BarOrchestrator via fallback to preserve exact buffer handling.
+        # PositionLifecycleCoordinator owns _today_trades and position-lifecycle
+        # methods (see core/position_lifecycle.py).  The fill-bar dict is
+        # passed explicitly on each handle_pending_fills call (not stored) to
+        # avoid a stale reference after BarOrchestrator rebinds it at backtest
+        # start.
+        self._position_lifecycle = PositionLifecycleCoordinator(
+            config=config,
+            mode=mode,
+            portfolio_tracker=portfolio_tracker,
+            executor=executor,
+            alerting=self._alerting,
+        )
+        # Wire injected callables — handle_pending_fills / evaluate_exits /
+        # update_trailing_and_prices cover position lifecycle;
+        # process_signals covers the signal pipeline.
         # Tests inject spies via BarOrchestrator.set_callables(...) explicitly.
         self._bar_orchestrator.set_callables(
-            handle_pending_fills=lambda key, idx, all_bars: self._handle_pending_fills(key, idx, all_bars),
-            evaluate_exits=lambda bar: self._evaluate_exits(bar),
+            handle_pending_fills=lambda key, idx, all_bars: self._position_lifecycle.handle_pending_fills(
+                key, idx, all_bars, self._bar_orchestrator._backtest_fill_bar_by_symbol
+            ),
+            evaluate_exits=lambda bar, bar_buffers=None: self._position_lifecycle.evaluate_exits(
+                bar, bar_buffers if bar_buffers is not None else self._bar_orchestrator._bar_buffers
+            ),
+            update_trailing_and_prices=lambda bar, key, bar_buffers=None, bars=None: self._position_lifecycle.handle_trailing_and_prices(
+                bar, key, bar_buffers=bar_buffers, bars=bars
+            ),
             process_signals=lambda bars: self._process_bars(bars),
             on_backtest_start=lambda: self._on_backtest_start(),
-            get_today_trades=lambda: self._today_trades,
+            get_today_trades=lambda: self._position_lifecycle.today_trades,
             fire_paper_alert=lambda *a, **kw: self._fire_paper_alert(*a, **kw),
         )
 
@@ -381,6 +396,20 @@ class BotEngine:
     def _is_disconnected(self, value: bool) -> None:
         self._bar_orchestrator._is_disconnected = value
 
+    # PositionLifecycleCoordinator fields are owned by PositionLifecycleCoordinator
+    # but exposed as BotEngine proxies for backwards compat (tests direct access).
+    @property
+    def _today_trades(self) -> list[bool]:
+        return self._position_lifecycle.today_trades
+
+    @_today_trades.setter
+    def _today_trades(self, value: list[bool]) -> None:
+        # Replace contents of the live list so existing references stay valid;
+        # assignment via BotEngine proxy (e.g. engine._today_trades = []) is
+        # expected to mutate the coordinator's list in place.
+        self._position_lifecycle.today_trades.clear()
+        self._position_lifecycle.today_trades.extend(value)
+
 
 
 
@@ -476,68 +505,25 @@ class BotEngine:
         idx: int,
         all_bars: dict[tuple[str, str], list[OHLCV]],
     ) -> None:
-        """Process pending fills for *key* at per-symbol index *idx*.
+        """Thin wrapper delegating to PositionLifecycleCoordinator for backwards compat.
 
-        Preserves dependency 7 fill-bar anchoring: on successful open,
-        ``_backtest_fill_bar_by_symbol[symbol] = idx`` is written so the
-        replacement veto counts from the fill bar, not the signal bar.
+        Preserves dependency 7 fill-bar anchoring via explicit dict passing.
         """
-        if not hasattr(self._executor, "process_pending"):
-            return
-        symbol = key[0]
-        pending_results = await self._executor.process_pending(
-            all_bars[key][: idx + 1],
-            symbol=symbol,
+        await self._position_lifecycle.handle_pending_fills(
+            key, idx, all_bars, self._bar_orchestrator._backtest_fill_bar_by_symbol
         )
-        for report, pending_signal, pending_stops, signal_bar_index in pending_results:
-            logger.info(
-                "pending_order_filled",
-                symbol=pending_signal.symbol,
-                signal_id=pending_signal.idempotency_key,
-                fill_price=str(report.filled_price),
-                size=str(report.filled_quantity),
-                bar_index=idx,
-                signal_bar_index=signal_bar_index,
-                signal_timestamp=pending_signal.bar_timestamp.isoformat(),
-            )
-            try:
-                await self._portfolio_tracker.open_position(
-                    report, pending_signal, pending_stops,
-                    entry_bar_index=signal_bar_index,
-                )
-                self._backtest_fill_bar_by_symbol[
-                    pending_signal.symbol
-                ] = idx
-            except PortfolioError as exc:
-                logger.warning(
-                    "pending_order_skipped",
-                    symbol=pending_signal.symbol,
-                    error=str(exc),
-                )
 
     async def _handle_trailing_and_prices(
         self,
         bar: OHLCV,
         key: tuple[str, str],
+        bar_buffers: dict[tuple[str, str], Any] | None = None,
+        bars: list[OHLCV] | None = None,
     ) -> None:
-        """Per-bar trailing stop update + mark-to-market."""
-        buffer: Any = self._bar_buffers.get(key, [])
-        remaining_positions = await self._portfolio_tracker.get_open_positions()
-        if bar.symbol in remaining_positions:
-            if len(buffer) >= 15:
-                highs = [b.high for b in buffer]
-                lows = [b.low for b in buffer]
-                closes = [b.close for b in buffer]
-                atr_values = atr_indicator(highs, lows, closes, 14)
-                atr_value = atr_values[-1] if atr_values else Decimal("0")
-                self._portfolio_tracker.update_trailing_stop(
-                    symbol=bar.symbol,
-                    current_price=bar.close,
-                    atr=atr_value,
-                )
-            await self._portfolio_tracker.update_prices({bar.symbol: bar.close})
-        else:
-            await self._portfolio_tracker.update_prices({bar.symbol: bar.close})
+        """Thin wrapper delegating to PositionLifecycleCoordinator for backwards compat."""
+        await self._position_lifecycle.handle_trailing_and_prices(
+            bar, key, bar_buffers=bar_buffers, bars=bars
+        )
 
     # ------------------------------------------------------------------
     # Core pipeline
@@ -920,148 +906,22 @@ class BotEngine:
             )
 
     # ------------------------------------------------------------------
-    # Backtest exit evaluation
+    # Backtest exit evaluation — delegated to PositionLifecycleCoordinator
     # ------------------------------------------------------------------
 
-    async def _evaluate_exits(self, bar: OHLCV) -> None:
-        """Check all open positions against the current bar OHLC for stop/TP hits.
+    async def _evaluate_exits(
+        self,
+        bar: OHLCV,
+        bar_buffers: dict[tuple[str, str], Any] | None = None,
+    ) -> None:
+        """Thin wrapper delegating to PositionLifecycleCoordinator for backwards compat.
 
-        Called once per bar during backtest, **before** ``_process_bars()``.
-        Stop-loss is evaluated before take-profit so that a gap bar triggering
-        both exits at the (conservative) stop price.
-
-        **Asymmetry note — exit fills vs entry fills:**
-        Stop-loss exits apply ATR-based adverse slippage and *taker fee*
-        (``taker_fee_pct``).  Take-profit exits fill at the exact trigger
-        price with *maker fee* (``maker_fee_pct``).  This is deliberate:
-        stop-losses are market orders that suffer adverse selection when
-        liquidity evaporates during a gap move, while take-profits are
-        effectively limit orders that fill at a known price level.
-
-        Entry fills (see ``BacktestExecutor.process_pending``) use *maker
-        fee* and *no adverse slippage* — entries are queued as limit orders
-        on the previous bar and filled at the next bar's open.  Unifying
-        slippage/fee behaviour between entry and exit would misrepresent
-        either the cost of entry liquidity (too expensive) or the cost of
-        emergency exits (too cheap).
+        Stop-before-TP ordering, ATR slippage vs maker-fee asymmetry, and the
+        partial-TP branch are preserved byte-for-byte inside the coordinator.
         """
-        positions = await self._portfolio_tracker.get_open_positions()
-        symbol = bar.symbol
-        position = positions.get(symbol)
-        if position is None:
-            return
-
-        fill_price: Decimal | None = None
-        reason: str | None = None
-
-        # Stop-loss checked before take-profit (conservative — gap bar priority)
-        if position.side is SignalType.LONG:
-            if bar.low <= position.stop_loss:
-                fill_price = position.stop_loss
-                reason = "stop_loss"
-            elif bar.high >= position.take_profit:
-                fill_price = position.take_profit
-                reason = "take_profit"
-        else:  # SHORT
-            if bar.high >= position.stop_loss:
-                fill_price = position.stop_loss
-                reason = "stop_loss"
-            elif bar.low <= position.take_profit:
-                fill_price = position.take_profit
-                reason = "take_profit"
-
-        # Partial take-profit — checked only if stop-loss and take-profit both miss.
-        # Uses maker_fee_pct (TP-like fill).  Must not fall through to any other
-        # exit logic this bar after a partial fires.
-        if fill_price is None and reason is None:
-            if (
-                self._config.risk.partial_take_profit_enabled
-                and not position.partial_tp_taken
-                and position.partial_take_profit_price is not None
-            ):
-                if position.side is SignalType.LONG:
-                    if bar.high >= position.partial_take_profit_price:
-                        fill_price = position.partial_take_profit_price
-                        reason = "partial_take_profit"
-                else:  # SHORT
-                    if bar.low <= position.partial_take_profit_price:
-                        fill_price = position.partial_take_profit_price
-                        reason = "partial_take_profit"
-
-        if fill_price is None or reason is None:
-            return
-
-        if reason == "partial_take_profit":
-            # Partial take-profit — compute fee and delegate to reduce_position.
-            # Fee uses maker_fee_pct (TP-like fill convention).
-            fee_rate = self._config.execution.maker_fee_pct
-            close_fee = fee_rate * (position.original_quantity * self._config.risk.partial_take_profit_fraction) * fill_price
-            await self._portfolio_tracker.reduce_position(symbol=symbol, fill_price=fill_price, fee=close_fee)
-            return
-
-        # Apply ATR-based adverse slippage for stop-loss exits only.
-        # This is deliberate asymmetry: stop-losses are market orders that
-        # suffer adverse selection during gap moves.  Take-profit exits
-        # fill at the exact trigger price with no slippage because
-        # they are effectively limit orders.  Entry fills (process_pending)
-        # use no slippage and maker fee — see docstring above.
-        # Fix 1 — Apply ATR-based slippage in backtest mode only (adverse direction)
-        if self._mode is TradingMode.BACKTEST and reason == "stop_loss":
-            key = (symbol, bar.timeframe.value)
-            buffer: Any = self._bar_buffers.get(key, [])
-            if len(buffer) >= 15:
-                highs = [b.high for b in buffer]
-                lows = [b.low for b in buffer]
-                closes = [b.close for b in buffer]
-                atr_values = atr_indicator(highs, lows, closes, 14)
-                atr_value = atr_values[-1] if atr_values else Decimal("0")
-                slippage = atr_value * self._config.execution.backtest_slippage_atr_multiplier
-                if position.side is SignalType.LONG:
-                    fill_price = fill_price - slippage
-                else:
-                    fill_price = fill_price + slippage
-                fill_price = max(fill_price, Decimal("0.01"))
-        # TP: fill at exact trigger price, no adverse slippage (deliberate asymmetry —
-        # take-profits are limit orders that fill at a known price level).
-
-        # Fee on close: commission × quantity × fill_price
-        # TP exits fill at maker fee rate (no adverse slippage); SL exits use taker rate
-        # (deliberate asymmetry — see docstring above).
-        fee_rate = (
-            self._config.execution.maker_fee_pct
-            if reason == "take_profit"
-            else self._config.execution.taker_fee_pct
+        await self._position_lifecycle.evaluate_exits(
+            bar, bar_buffers if bar_buffers is not None else self._bar_orchestrator._bar_buffers
         )
-        close_fee = fee_rate * position.quantity * fill_price
-        realized_pnl = await self._portfolio_tracker.close_position(
-            symbol=symbol,
-            fill_price=fill_price,
-            fee=close_fee,
-            reason=reason,
-        )
-
-        # C-02 — record today's win/loss (paper mode only) for the daily summary
-        if self._mode == TradingMode.PAPER:
-            self._today_trades.append(realized_pnl > Decimal("0"))
-
-        # Alert: position closed via stop-loss / take-profit (paper mode only)
-        try:
-            post_close_snapshot = await self._portfolio_tracker.snapshot()
-            self._fire_paper_alert(
-                event_type="position_closed",
-                symbol=symbol,
-                equity=post_close_snapshot.equity,
-                extra_fields=[
-                    {"name": "Side", "value": position.side.name, "inline": True},
-                    {"name": "Entry Price", "value": f"{position.entry_price:.6f}", "inline": True},
-                    {"name": "Size", "value": f"{position.quantity:.6f}", "inline": True},
-                    {"name": "PnL", "value": f"{realized_pnl:.6f}", "inline": True},
-                    {"name": "Exit Reason", "value": str(reason), "inline": False},
-                ],
-                color=COLOR_INFO,
-            )
-        except Exception:  # noqa: BLE001 — alerting must never block trading
-            logger.exception("paper_alert_position_closed_failed", symbol=symbol)
 
     # ------------------------------------------------------------------
     # Shutdown
@@ -1164,7 +1024,7 @@ class BotEngine:
         await self._alerting.check_drawdown_warning(bars)
 
     async def _maybe_fire_daily_summary(self, bars: list[OHLCV]) -> None:
-        await self._alerting.maybe_fire_daily_summary(bars, self._today_trades)
+        await self._alerting.maybe_fire_daily_summary(bars, self._position_lifecycle.today_trades)
 
     # ------------------------------------------------------------------
     # Internal helpers

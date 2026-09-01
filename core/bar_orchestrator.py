@@ -65,8 +65,8 @@ class BarOrchestrator:
         circuit_breaker: Any | None = None,
         # Injected position-lifecycle / signal-decision callables
         handle_pending_fills: Callable[[tuple[str, str], int, dict[tuple[str, str], list[OHLCV]]], Awaitable[None]] | None = None,
-        evaluate_exits: Callable[[OHLCV], Awaitable[None]] | None = None,
-        update_trailing_and_prices: Callable[[OHLCV, tuple[str, str]], Awaitable[None]] | None = None,
+        evaluate_exits: Callable[..., Awaitable[None]] | None = None,
+        update_trailing_and_prices: Callable[..., Awaitable[None]] | None = None,
         process_signals: Callable[[list[OHLCV]], Awaitable[None]] | None = None,
         on_backtest_start: Callable[[], Awaitable[None]] | None = None,
         get_today_trades: Callable[[], list[bool]] | None = None,
@@ -113,8 +113,8 @@ class BarOrchestrator:
         self,
         *,
         handle_pending_fills: Callable[[tuple[str, str], int, dict[tuple[str, str], list[OHLCV]]], Awaitable[None]] | None = None,
-        evaluate_exits: Callable[[OHLCV], Awaitable[None]] | None = None,
-        update_trailing_and_prices: Callable[[OHLCV, tuple[str, str]], Awaitable[None]] | None = None,
+        evaluate_exits: Callable[..., Awaitable[None]] | None = None,
+        update_trailing_and_prices: Callable[..., Awaitable[None]] | None = None,
         process_signals: Callable[[list[OHLCV]], Awaitable[None]] | None = None,
         on_backtest_start: Callable[[], Awaitable[None]] | None = None,
         get_today_trades: Callable[[], list[bool]] | None = None,
@@ -179,19 +179,37 @@ class BarOrchestrator:
                         self._executor.set_bars(bars)  # noqa
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
                     if self._evaluate_exits is not None:
-                        await self._evaluate_exits(bars[-1])
+                        # _bar_buffers is passed explicitly — coordinator does not reach into orchestrator
+                        # Legacy fakes with 1-arg signature are supported.
+                        try:
+                            await self._evaluate_exits(bars[-1], self._bar_buffers)
+                        except TypeError:
+                            await self._evaluate_exits(bars[-1])
                     else:
                         # Fallback direct (should not happen when wired via BotEngine)
                         pass
                     # 1a. Per-bar trailing stop update (Fix 15b)
                     if self._update_trailing_and_prices is not None:
-                        # The injected helper does trailing+prices together to
-                        # preserve the exact live-loop ordering (trailing before
-                        # prices, prices always).  For live loop we need to pass
-                        # the bar and let the helper decide buffer handling.
-                        # Use a sentinel key for live (single timeframe)
-                        # The helper will handle both trailing and prices.
-                        await self._update_trailing_and_prices(bars[-1], (bars[-1].symbol, bars[-1].timeframe.value))
+                        # Pass both bar_buffers and the full bars list — the coordinator
+                        # branches on which is populated (backtest vs live) while
+                        # preserving the exact fallback semantics for each mode.
+                        # Support legacy 2-arg fakes via fallback.
+                        try:
+                            await self._update_trailing_and_prices(
+                                bars[-1],
+                                (bars[-1].symbol, bars[-1].timeframe.value),
+                                self._bar_buffers,
+                                bars,
+                            )
+                        except TypeError:
+                            try:
+                                await self._update_trailing_and_prices(
+                                    bars[-1], (bars[-1].symbol, bars[-1].timeframe.value), self._bar_buffers
+                                )
+                            except TypeError:
+                                await self._update_trailing_and_prices(
+                                    bars[-1], (bars[-1].symbol, bars[-1].timeframe.value)
+                                )
                     else:
                         # Inline fallback preserving original live-loop trailing+prices
                         if len(bars) >= 15:
@@ -434,10 +452,18 @@ class BarOrchestrator:
 
                     # 1. Evaluate stop-loss / take-profit exits before new signal processing
                     if self._evaluate_exits is not None:
-                        await self._evaluate_exits(bar)
+                        # bar_buffers passed explicitly per task spec; legacy test fakes
+                        # with 1-arg signature are supported via fallback.
+                        try:
+                            await self._evaluate_exits(bar, bar_buffers)
+                        except TypeError:
+                            await self._evaluate_exits(bar)
                     # 2. Per-bar trailing stop update + mark-to-market
                     if self._update_trailing_and_prices is not None:
-                        await self._update_trailing_and_prices(bar, key)
+                        try:
+                            await self._update_trailing_and_prices(bar, key, bar_buffers)
+                        except TypeError:
+                            await self._update_trailing_and_prices(bar, key)
                     else:
                         remaining_positions = await self._portfolio_tracker.get_open_positions()
                         if symbol in remaining_positions:
