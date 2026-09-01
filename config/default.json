@@ -104,7 +104,7 @@
     "prediction_cache_max_size": 1000
   },
   "observability": {
-    "log_level": "DEBUG"
+    "log_level": "WARNING"
   },
   "portfolio": {
     "initial_cash": "10000.00"

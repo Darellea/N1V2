@@ -34,6 +34,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
 from infrastructure.events import EventBus
 from infrastructure.observability.health import get_health_registry
+from infrastructure.observability.logger import configure_logging
 
 from api.server import create_app, run_server
 from core.bot_engine import install_signal_handlers
@@ -205,6 +206,20 @@ async def main() -> None:
 
     # 1. Load configuration
     config: N1V2Config = load_config(config_path=args.config, mode=mode)
+
+    # 1a. Configure logging from resolved config — must happen before any
+    #     logger call so the filtering wrapper is honoured.  Backtest uses
+    #     production (JSON) renderer for ~5% speed gain (ConsoleRenderer is
+    #     measurably slower at 500k+ lines).
+    try:
+        configure_logging(
+            log_level=config.observability.log_level,
+            mode="production" if mode == TradingMode.BACKTEST else "development",
+        )
+    except Exception:
+        # Config validation already guarantees a valid level, but never let
+        # logging setup crash startup — fall back to structlog defaults.
+        pass
 
     bind_contextvars(
         mode=mode.value,
