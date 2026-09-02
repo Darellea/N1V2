@@ -341,11 +341,11 @@ class TestBarOrchestratorDependencies:
             return bars_by_key.get((symbol, timeframe.value), [])
 
         order: list[str] = []
-        async def fake_pending(key, idx, all_bars):  # type: ignore[no-untyped-def]
+        async def fake_pending(key, idx, all_bars, fill_bar_by_symbol=None):  # type: ignore[no-untyped-def]
             order.append(f"pending:{idx}")
-        async def fake_exits(bar):  # type: ignore[no-untyped-def]
+        async def fake_exits(bar, bar_buffers=None):  # type: ignore[no-untyped-def]
             order.append(f"exits:{bar.timestamp.isoformat()}")
-        async def fake_trailing(bar, key):  # type: ignore[no-untyped-def]
+        async def fake_trailing(bar, key, bar_buffers=None, bars=None):  # type: ignore[no-untyped-def]
             order.append(f"trailing:{bar.timestamp.isoformat()}")
         async def fake_signals(bars):  # type: ignore[no-untyped-def]
             order.append(f"signals:{bars[-1].timestamp.isoformat()}")
