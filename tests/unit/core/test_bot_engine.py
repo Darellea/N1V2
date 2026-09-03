@@ -245,7 +245,7 @@ class TestBotEngine:
         from infrastructure.types import AccountSnapshot
         engine._portfolio_tracker.snapshot = AsyncMock(return_value=AccountSnapshot(balance=Decimal("10000"), equity=Decimal("10000"), used_margin=Decimal("0"), free_margin=Decimal("10000"), timestamp=datetime.now(timezone.utc)))
         bars = OHLCVFactory.build_sequence(n=5)
-        with patch("core.bot_engine.SignalContextBuilder", wraps=SignalContextBuilder) as mock_builder:
+        with patch("core.signal_decision.SignalContextBuilder", wraps=SignalContextBuilder) as mock_builder:
             await engine._process_bars(bars)
             mock_builder.assert_called()
 

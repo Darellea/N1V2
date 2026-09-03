@@ -690,6 +690,26 @@ class BarOrchestrator:
             except asyncio.TimeoutError:
                 continue
 
+    # ------------------------------------------------------------------
+    # Read-only accessors for SignalDecisionCoordinator (dep 7 read side + 5/6)
+    # ------------------------------------------------------------------
+
+    def get_current_bar_timestamp(self) -> datetime | None:
+        """Return current bar timestamp (None in LIVE/PAPER by design)."""
+        return self._current_bar_timestamp
+
+    def get_current_bar_index(self) -> int | None:
+        """Return global tick index (BACKTEST only)."""
+        return self._current_bar_index
+
+    def get_current_per_symbol_bar_index(self) -> int | None:
+        """Return per-symbol bar index (BACKTEST only)."""
+        return self._current_per_symbol_bar_index
+
+    def get_backtest_fill_bar_by_symbol(self) -> dict[str, int]:
+        """Return a *copy* of the fill-bar map — read-only for replacement veto."""
+        return dict(self._backtest_fill_bar_by_symbol)
+
     def _fire_alert(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
         if self._fire_paper_alert is not None:
             self._fire_paper_alert(*args, **kwargs)

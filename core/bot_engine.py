@@ -63,6 +63,7 @@ from core.alerting import AlertingCoordinator
 from core.bar_orchestrator import BarOrchestrator
 from core.position_lifecycle import PositionLifecycleCoordinator
 from core.runtime import RuntimeCoordinator
+from core.signal_decision import SignalDecisionCoordinator
 
 from core.watchdog import (
     ComponentWatchdog,
@@ -212,10 +213,6 @@ class BotEngine:
             circuit_breaker=circuit_breaker,
         )
         # BarOrchestrator owns all 9 bar-timing fields — see core/bar_orchestrator.py
-        # Position-lifecycle (process_pending fill, _evaluate_exits, trailing/
-        # update_prices, force-close) and signal-decision (_process_bars)
-        # stay in BotEngine for now and are passed as injected callables
-        # (precedent: RuntimeCoordinator receives backtest_loop/live_loop).
         self._bar_orchestrator = BarOrchestrator(
             config=config,
             mode=mode,
@@ -229,14 +226,27 @@ class BotEngine:
             runtime=self._runtime,
             circuit_breaker=circuit_breaker,
         )
-        # DIAG counters — temporary diagnostic counters for signal pipeline analysis
-        self._diag_signals_generated: int = 0
-        self._diag_dropped_ml_confidence: int = 0
-        self._diag_dropped_rr_ratio: int = 0
-        self._diag_dropped_cb_tripped: int = 0
-        self._diag_dropped_exposure: int = 0
-        self._diag_dropped_zero_size: int = 0
-        self._diag_dropped_existing_position: int = 0
+        # SignalDecisionCoordinator owns the 7 DIAG counters and the full
+        # signal pipeline (CB prologue → ML predict → context → fan-out →
+        # filter → combine → sequential per-signal loop).  BarOrchestrator's
+        # process_signals callable is repointed at it, and the replacement
+        # veto reads BarOrchestrator via its explicit read-only accessor
+        # (dep 7 read side).
+        self._signal_decision = SignalDecisionCoordinator(
+            config=config,
+            mode=mode,
+            portfolio_tracker=portfolio_tracker,
+            circuit_breaker=circuit_breaker,
+            strategies=strategies,
+            ml_predictor=ml_predictor,
+            signal_combiner=signal_combiner,
+            ml_confidence_filter=ml_confidence_filter,
+            executor=executor,
+            alerting=self._alerting,
+            runtime=self._runtime,
+            bar_orchestrator=self._bar_orchestrator,
+            risk_manager=risk_manager,
+        )
 
         # PositionLifecycleCoordinator owns _today_trades and position-lifecycle
         # methods (see core/position_lifecycle.py).  The fill-bar dict is
@@ -252,7 +262,8 @@ class BotEngine:
         )
         # Wire injected callables — handle_pending_fills / evaluate_exits /
         # update_trailing_and_prices cover position lifecycle;
-        # process_signals covers the signal pipeline.
+        # process_signals covers the signal pipeline (now owned by
+        # SignalDecisionCoordinator).
         # Tests inject spies via BarOrchestrator.set_callables(...) explicitly.
         self._bar_orchestrator.set_callables(
             handle_pending_fills=lambda key, idx, all_bars: self._position_lifecycle.handle_pending_fills(
@@ -264,8 +275,8 @@ class BotEngine:
             update_trailing_and_prices=lambda bar, key, bar_buffers=None, bars=None: self._position_lifecycle.handle_trailing_and_prices(
                 bar, key, bar_buffers=bar_buffers, bars=bars
             ),
-            process_signals=lambda bars: self._process_bars(bars),
-            on_backtest_start=lambda: self._on_backtest_start(),
+            process_signals=lambda bars: self._signal_decision.process_bars(bars),
+            on_backtest_start=lambda: self._signal_decision.on_backtest_start(),
             get_today_trades=lambda: self._position_lifecycle.today_trades,
             fire_paper_alert=lambda *a, **kw: self._fire_paper_alert(*a, **kw),
         )
@@ -410,8 +421,63 @@ class BotEngine:
         self._position_lifecycle.today_trades.clear()
         self._position_lifecycle.today_trades.extend(value)
 
+    # SignalDecisionCoordinator DIAG fields are owned by SignalDecisionCoordinator
+    # but exposed as BotEngine proxies for backwards compat (tests direct access).
+    @property
+    def _diag_signals_generated(self) -> int:
+        return self._signal_decision._diag_signals_generated
 
+    @_diag_signals_generated.setter
+    def _diag_signals_generated(self, value: int) -> None:
+        self._signal_decision._diag_signals_generated = value
 
+    @property
+    def _diag_dropped_ml_confidence(self) -> int:
+        return self._signal_decision._diag_dropped_ml_confidence
+
+    @_diag_dropped_ml_confidence.setter
+    def _diag_dropped_ml_confidence(self, value: int) -> None:
+        self._signal_decision._diag_dropped_ml_confidence = value
+
+    @property
+    def _diag_dropped_rr_ratio(self) -> int:
+        return self._signal_decision._diag_dropped_rr_ratio
+
+    @_diag_dropped_rr_ratio.setter
+    def _diag_dropped_rr_ratio(self, value: int) -> None:
+        self._signal_decision._diag_dropped_rr_ratio = value
+
+    @property
+    def _diag_dropped_cb_tripped(self) -> int:
+        return self._signal_decision._diag_dropped_cb_tripped
+
+    @_diag_dropped_cb_tripped.setter
+    def _diag_dropped_cb_tripped(self, value: int) -> None:
+        self._signal_decision._diag_dropped_cb_tripped = value
+
+    @property
+    def _diag_dropped_exposure(self) -> int:
+        return self._signal_decision._diag_dropped_exposure
+
+    @_diag_dropped_exposure.setter
+    def _diag_dropped_exposure(self, value: int) -> None:
+        self._signal_decision._diag_dropped_exposure = value
+
+    @property
+    def _diag_dropped_zero_size(self) -> int:
+        return self._signal_decision._diag_dropped_zero_size
+
+    @_diag_dropped_zero_size.setter
+    def _diag_dropped_zero_size(self, value: int) -> None:
+        self._signal_decision._diag_dropped_zero_size = value
+
+    @property
+    def _diag_dropped_existing_position(self) -> int:
+        return self._signal_decision._diag_dropped_existing_position
+
+    @_diag_dropped_existing_position.setter
+    def _diag_dropped_existing_position(self, value: int) -> None:
+        self._signal_decision._diag_dropped_existing_position = value
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -488,16 +554,8 @@ class BotEngine:
     # Naming makes it obvious at the call site what still lives in BotEngine.
 
     async def _on_backtest_start(self) -> None:
-        """Reset circuit breaker and DIAG counters at backtest start."""
-        if self._circuit_breaker is not None:
-            await self._circuit_breaker.reset()
-        self._diag_signals_generated = 0
-        self._diag_dropped_ml_confidence = 0
-        self._diag_dropped_rr_ratio = 0
-        self._diag_dropped_cb_tripped = 0
-        self._diag_dropped_exposure = 0
-        self._diag_dropped_zero_size = 0
-        self._diag_dropped_existing_position = 0
+        """Thin wrapper delegating to SignalDecisionCoordinator for backwards compat."""
+        await self._signal_decision.on_backtest_start()
 
     async def _handle_pending_fills(
         self,
@@ -526,151 +584,12 @@ class BotEngine:
         )
 
     # ------------------------------------------------------------------
-    # Core pipeline
+    # Core pipeline — delegated to SignalDecisionCoordinator (deps 2/5/6/7)
     # ------------------------------------------------------------------
 
     async def _process_bars(self, bars: list[OHLCV]) -> None:
-        """Run the full trading pipeline for a set of bars."""
-        if not bars:
-            return
-
-        bar = bars[-1]
-        symbol = bar.symbol
-        timeframe = bar.timeframe
-
-        logger.info(
-            "cycle_start",
-            symbol=symbol,
-            timeframe=timeframe.value,
-            bar_timestamp=bar.timestamp.isoformat(),
-        )
-
-        try:
-            # 1a. Reset daily counters before checking — in backtest mode, also
-            #     reset peak equity each day so that drawdown is measured per-day.
-            if self._circuit_breaker is not None:
-                await self._circuit_breaker.reset_daily_state(
-                    current_time=bar.timestamp,
-                    reset_peak=self._mode == TradingMode.BACKTEST,
-                )
-
-            # 1b. Sync bar-level peak equity from portfolio tracker (live/paper only)
-            #     In backtest mode, _update_peak_equity() inside check() handles
-            #     peak tracking from current equity on every bar.  The portfolio
-            #     tracker's peak_equity is the all-time peak and would defeat the
-            #     daily _peak_equity reset.
-            if self._circuit_breaker is not None and self._mode != TradingMode.BACKTEST:
-                await self._circuit_breaker.sync_peak_equity(
-                    self._portfolio_tracker.peak_equity
-                )
-
-            # 1c. Check circuit breaker on every bar — not just when signals exist
-            if self._circuit_breaker is not None:
-                account = await self._portfolio_tracker.snapshot()
-                cb_result = await self._circuit_breaker.check(
-                    account, current_time=bar.timestamp
-                )
-                if cb_result.tripped:
-                    logger.warning(
-                        "circuit_breaker_tripped_no_signal",
-                        reason=cb_result.reason,
-                        equity=str(account.equity),
-                    )
-                    # Alert: circuit breaker tripped (paper mode only)
-                    try:
-                        self._fire_paper_alert(
-                            event_type="circuit_breaker_tripped",
-                            symbol=symbol,
-                            equity=account.equity,
-                            extra_fields=[
-                                {"name": "Reason", "value": str(cb_result.reason), "inline": False},
-                            ],
-                            color=COLOR_CRITICAL,
-                        )
-                    except Exception:  # noqa: BLE001 — alerting must never block trading
-                        logger.exception("paper_alert_cb_tripped_failed", symbol=symbol)
-                    return
-
-            # 1. Build signal context
-            account = await self._portfolio_tracker.snapshot()
-
-            # Get ML prediction
-            dummy_signal = TradingSignal(
-                symbol=symbol,
-                timeframe=timeframe,
-                signal_type=self._config_strategy_signal_type(),
-                strength=self._config_strategy_strength(),
-                bar_timestamp=MarketTime(bar.timestamp),
-                created_at=WallClockTime(datetime.now(UTC)),
-                strategy_id="_predictor",
-                idempotency_key=TradingSignal.generate_idempotency_key(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    bar_timestamp=bar.timestamp,
-                    signal_type=self._config_strategy_signal_type(),
-                    strategy_id="_predictor",
-                ),
-                amount=Decimal("1"),
-                current_price=bar.close,
-                metadata={"ml_prediction": {"direction": 0, "confidence": 0.0, "regime": "unknown", "model_version": "0", "feature_hash": ""}},
-            )
-            prediction = await self._ml_predictor.predict(bars, dummy_signal)
-
-            context = (
-                SignalContextBuilder()
-                .with_bars(bars)
-                .with_symbol(symbol)
-                .with_timeframe(timeframe)
-                .with_ml_prediction(prediction)
-                .with_account(account)
-                .build()
-            )
-            correlation_id = context.correlation_id
-            bind_contextvars(correlation_id=correlation_id)
-
-            # 2. Run strategies concurrently
-            all_signals: list[TradingSignal] = []
-            tasks = [s.generate_signals_guarded(context) for s in self._strategies]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-
-            for result in results:
-                if isinstance(result, BaseException):
-                    logger.error("strategy_error", error=str(result))
-                else:
-                    all_signals.extend(result)
-
-            if not all_signals:
-                logger.info("cycle_no_signals", symbol=symbol)
-                return
-
-            # 3. Filter then combine signals (F-03: filter before combine)
-            filtered = self._ml_confidence_filter.filter(all_signals)
-            combined = self._signal_combiner.combine(filtered)
-
-            # DIAG: count signals entering pipeline
-            self._diag_signals_generated += len(all_signals)
-            self._diag_dropped_ml_confidence += len(all_signals) - len(combined)
-
-            logger.info(
-                "cycle_signals",
-                symbol=symbol,
-                signals_generated=len(all_signals),
-                signals_approved=len(combined),
-            )
-
-            # 4. Process each approved signal
-            for signal in combined:
-                if self._shutdown_event.is_set():
-                    return
-                await self._process_signal(signal, bars)
-
-        except (DataFetchError, StrategyError, MLError, RiskCalculationError) as exc:
-            logger.error("cycle_error", error=str(exc), error_type=type(exc).__name__, symbol=symbol, timeframe=timeframe.value)
-        except Exception as exc:  # noqa: BLE001 — truly unexpected, log + re-raise
-            logger.critical("cycle_error_unexpected", error=str(exc), error_type=type(exc).__name__, symbol=symbol, timeframe=timeframe.value)
-            raise
-        finally:
-            clear_contextvars()
+        """Thin wrapper delegating to SignalDecisionCoordinator for backwards compat."""
+        await self._signal_decision.process_bars(bars)
 
     async def _submit_order_with_retry(
         self,
@@ -679,231 +598,16 @@ class BotEngine:
         stops: StopLevels,
         entry_bar_index: BarIndex | None = None,
     ) -> ExecutionReport:
-        """Submit an order with bounded retries on transient failures (C-04).
-
-        Only ``ExecutionError``s flagged ``retryable=True`` are retried with
-        backoff.  All attempts carry the same idempotency key, so a retry
-        after a network timeout that actually reached the exchange is
-        rejected by the registry (``DuplicateOrderError`` is non-retryable)
-        rather than double-filled.  Exhausting retries re-raises the last
-        error for the caller's generic handler.
-
-        ``entry_bar_index`` (optional) is the signal-time per-symbol bar index
-        that must thread through to the executor so the backtest ``PendingOrder``
-        can record the SIGNAL bar (leakage-safe for ML) rather than the fill
-        bar.  It is only forwarded to the executor when supplied by the caller;
-        non-backtest executors are never sent it.
-        """
-        delays: list[float] = [0.0, *_ORDER_SUBMIT_RETRY_DELAYS_SECONDS]
-        last_exc: ExecutionError | None = None
-        for attempt, delay in enumerate(delays):
-            if delay > 0.0:
-                logger.warning(
-                    "order_submit_retry",
-                    signal_id=signal.idempotency_key,
-                    attempt=attempt,
-                    delay_seconds=delay,
-                )
-                await asyncio.sleep(delay)
-            try:
-                if entry_bar_index is not None:
-                    return await self._executor.submit_order(  # type: ignore[call-arg]
-                        signal, size, stops, entry_bar_index=entry_bar_index,
-                    )
-                return await self._executor.submit_order(signal, size, stops)
-            except ExecutionError as exc:
-                if not exc.retryable:
-                    raise
-                last_exc = exc
-                continue
-        assert last_exc is not None
-        raise last_exc
+        """Thin wrapper delegating to SignalDecisionCoordinator for backwards compat."""
+        return await self._signal_decision.submit_order_with_retry(signal, size, stops, entry_bar_index)
 
     async def _process_signal(
         self,
         signal: TradingSignal,
         bars: list[OHLCV],
     ) -> None:
-        """Evaluate risk, compute stops, size position, and submit order."""
-        try:
-            # 1. Risk evaluation — compute stops FIRST to enable R:R gating
-            account = await self._portfolio_tracker.snapshot()
-            stops = await self._risk_manager.compute_stops(signal, bars)
-            decision = await self._risk_manager.evaluate(signal, account, stops=stops, current_time=self._current_bar_timestamp)
-            if not decision.approved:
-                # DIAG: classify rejection reason and increment corresponding counter
-                reason_lower = decision.reason.lower()
-                if "circuit breaker" in reason_lower:
-                    self._diag_dropped_cb_tripped += 1
-                elif "rr" in reason_lower or "reward" in reason_lower:
-                    self._diag_dropped_rr_ratio += 1
-                elif "exposure" in reason_lower or "max open" in reason_lower:
-                    self._diag_dropped_exposure += 1
-                elif "ml confidence" in reason_lower:
-                    self._diag_dropped_ml_confidence += 1
-                # HOLD/NEUTRAL signals are expected, not a pipeline loss — no counter
-                logger.debug(
-                    "DIAG_signal_rejected_by_risk",
-                    symbol=signal.symbol,
-                    strategy_id=signal.strategy_id,
-                    reason=decision.reason,
-                )
-                return
-
-            # 2. Inject stop prices into signal metadata so the position
-            #    sizer can read signal.metadata["stop_price"].
-            enriched_metadata = dict(signal.metadata)
-            enriched_metadata["stop_price"] = str(stops.stop_loss)
-            enriched_metadata["take_profit_price"] = str(stops.take_profit)
-            signal = replace(signal, metadata=enriched_metadata)
-
-            # 3. Size position — per-symbol R-history so one symbol's trades
-            #    don't infect every other symbol's Kelly fraction.
-            per_symbol_account = await self._portfolio_tracker.snapshot(signal.symbol)
-            size = await self._risk_manager.size_position(signal, per_symbol_account, decision)
-            logger.info(
-                "size_transform",
-                stage="after_size_position_return",
-                size=str(size),
-                symbol=signal.symbol,
-                strategy_id=signal.strategy_id,
-                signal_type=signal.signal_type.value,
-                decision_max_position_size=str(decision.max_position_size),
-                decision_size_multiplier=str(decision.size_multiplier),
-            )
-            if size <= Decimal("0"):
-                self._diag_dropped_zero_size += 1
-                logger.info(
-                    "DIAG_zero_size_increment",
-                    size_returned=str(size),
-                    signal_symbol=signal.symbol,
-                    signal_strategy=signal.strategy_id,
-                    path="size_position_returned_zero",
-                    signal_type=signal.signal_type.value,
-                )
-                return
-
-            # 3a. Guard: skip or replace if position already open for this symbol
-            open_positions = await self._portfolio_tracker.get_open_positions()
-            if signal.symbol in open_positions:
-                existing = open_positions[signal.symbol]
-                if await self._signal_qualifies_for_replacement(signal, existing):
-                    # Close existing position at current bar price
-                    fill_price = signal.current_price
-                    close_fee = (
-                        self._config.execution.taker_fee_pct
-                        * existing.quantity
-                        * fill_price
-                    )
-                    realized_pnl = await self._portfolio_tracker.close_position(
-                        symbol=signal.symbol,
-                        fill_price=fill_price,
-                        fee=close_fee,
-                        reason="signal_replacement",
-                    )
-                    logger.info(
-                        "signal_replaced",
-                        symbol=signal.symbol,
-                        old_strategy=existing.strategy_id,
-                        new_strategy=signal.strategy_id,
-                        old_confidence=str(existing.entry_confidence),
-                        new_confidence=str(self._extract_signal_confidence(signal)),
-                        realized_pnl=str(realized_pnl),
-                    )
-                    # Alert: position closed due to signal replacement (paper mode only)
-                    try:
-                        post_replace_snapshot = await self._portfolio_tracker.snapshot()
-                        self._fire_paper_alert(
-                            event_type="position_closed",
-                            symbol=signal.symbol,
-                            equity=post_replace_snapshot.equity,
-                            extra_fields=[
-                                {"name": "Side", "value": existing.side.name, "inline": True},
-                                {"name": "Entry Price", "value": f"{existing.entry_price:.6f}", "inline": True},
-                                {"name": "Size", "value": f"{existing.quantity:.6f}", "inline": True},
-                                {"name": "PnL", "value": f"{realized_pnl:.6f}", "inline": True},
-                                {"name": "Exit Reason", "value": "signal_replacement", "inline": False},
-                            ],
-                            color=COLOR_WARNING,
-                        )
-                    except Exception:  # noqa: BLE001 — alerting must never block trading
-                        logger.exception("paper_alert_position_closed_replace_failed", symbol=signal.symbol)
-                    # Fall through to open new position
-                else:
-                    self._diag_dropped_existing_position += 1
-                    logger.debug(
-                        "DIAG_dropped_existing_position",
-                        symbol=signal.symbol,
-                        strategy_id=signal.strategy_id,
-                        reason="replacement_not_stronger",
-                    )
-                    return
-
-            # 3b. Submit order (C-04) — bounded retry on retryable failures.
-            # Capture the signal-time per-symbol bar index so the backtest
-            # executor can carry the TRUE SIGNAL bar (not the later fill bar)
-            # into Position.entry_bar_index for ML-leakage safety.  In backtest
-            # this is set (per-pair) just before _process_bars; elsewhere None.
-            if self._mode == TradingMode.BACKTEST and self._current_per_symbol_bar_index is not None:
-                signal_bar_idx: int | None = self._current_per_symbol_bar_index
-            else:
-                signal_bar_idx = None
-            report = await self._submit_order_with_retry(
-                signal, size, stops,
-                entry_bar_index=None if signal_bar_idx is None else BarIndex(signal_bar_idx),
-            )
-
-            # 4. Track position in portfolio (skip pending orders — filled via process_pending)
-            if report.status != "PENDING":
-                # Fix 6: Use per-symbol bar index so entry_bar_index is consistent
-                # with the per-symbol counter used in replacement checks.
-                per_sym_idx = self._current_per_symbol_bar_index if self._mode == TradingMode.BACKTEST else self._current_bar_index
-                await self._portfolio_tracker.open_position(
-                    report, signal, stops,
-                    # Non-backtest modes have no per-symbol bar index.  Mirror the
-                    # _on_order_filled placeholder convention (BarIndex(0)) rather
-                    # than writing None, which would serialize to a null "bars_held"
-                    # and crash paper-state restore on the next restart.
-                    entry_bar_index=BarIndex(0) if per_sym_idx is None else BarIndex(per_sym_idx),
-                )
-                logger.info(
-                    "order_submitted",
-                    symbol=signal.symbol,
-                    signal_id=signal.idempotency_key,
-                    size=str(size),
-                    fill_price=str(report.filled_price),
-                )
-            else:
-                logger.info(
-                    "order_pending_next_bar",
-                    symbol=signal.symbol,
-                    signal_id=signal.idempotency_key,
-                    size=str(size),
-                )
-
-            # Alert: position opened (paper mode only)
-            try:
-                post_open_snapshot = await self._portfolio_tracker.snapshot()
-                self._fire_paper_alert(
-                    event_type="position_opened",
-                    symbol=signal.symbol,
-                    equity=post_open_snapshot.equity,
-                    extra_fields=[
-                        {"name": "Side", "value": signal.signal_type.name, "inline": True},
-                        {"name": "Entry Price", "value": f"{report.filled_price:.6f}", "inline": True},
-                        {"name": "Size", "value": f"{size:.6f}", "inline": True},
-                    ],
-                    color=COLOR_SUCCESS,
-                )
-            except Exception:  # noqa: BLE001 — alerting must never block trading
-                logger.exception("paper_alert_position_opened_failed", symbol=signal.symbol)
-
-        except Exception:  # noqa: BLE001 — per-signal, never crash loop
-            logger.exception(
-                "signal_processing_error",
-                symbol=signal.symbol,
-                signal_id=signal.idempotency_key,
-            )
+        """Thin wrapper delegating to SignalDecisionCoordinator for backwards compat."""
+        await self._signal_decision.process_signal(signal, bars)
 
     # ------------------------------------------------------------------
     # Backtest exit evaluation — delegated to PositionLifecycleCoordinator
@@ -1032,61 +736,18 @@ class BotEngine:
 
     @staticmethod
     def _extract_signal_confidence(signal: TradingSignal) -> Decimal:
-        """Extract raw ml_prediction confidence from signal metadata as Decimal."""
-        ml_raw = signal.metadata.get("ml_prediction", {})
-        if isinstance(ml_raw, dict):
-            return Decimal(str(ml_raw.get("confidence", "0")))
-        return Decimal("0")
+        """Thin wrapper delegating to SignalDecisionCoordinator for backwards compat."""
+        from core.signal_decision import SignalDecisionCoordinator
+
+        return SignalDecisionCoordinator._extract_signal_confidence(signal)
 
     async def _signal_qualifies_for_replacement(
         self,
         signal: TradingSignal,
         existing: Position,
     ) -> bool:
-        """Check whether *signal* is strong enough to replace *existing* position."""
-        # 1. Config gate
-        if not self._config.execution.signal_replacement_enabled:
-            return False
-
-        # 2. Confidence delta check
-        new_conf = self._extract_signal_confidence(signal)
-        min_delta = self._config.execution.signal_replacement_min_confidence_delta
-        if new_conf < existing.entry_confidence + min_delta:
-            return False
-
-        # 3. Minimum holding bars (backtest only — per-symbol bar index available)
-        if self._mode == TradingMode.BACKTEST and self._current_per_symbol_bar_index is not None:
-            min_bars = self._config.execution.signal_replacement_min_holding_bars
-            # Position.entry_bar_index now records the SIGNAL bar (leakage-safe
-            # for ML export).  The min-holding veto must keep counting bars held
-            # since the position OPENED (fill bar) — not since the signal fired —
-            # otherwise a fill delay would shift replacement timing and alter
-            # trading decisions.  The fill bar is preserved per-symbol by the
-            # backtest fill path; fall back to entry_bar_index only defensively.
-            position_fill_bar = self._backtest_fill_bar_by_symbol.get(
-                signal.symbol, existing.entry_bar_index,
-            )
-            bars_held = self._current_per_symbol_bar_index - position_fill_bar
-            logger.debug(
-                "replacement_min_bars_check",
-                symbol=signal.symbol,
-                bars_held=bars_held,
-                min_bars=min_bars,
-                would_block=(bars_held < min_bars),
-                current_per_symbol_bar_index=self._current_per_symbol_bar_index,
-                entry_bar_index=existing.entry_bar_index,
-                position_fill_bar=position_fill_bar,
-            )
-            if bars_held < min_bars:
-                logger.debug(
-                    "replacement_blocked_min_bars",
-                    symbol=signal.symbol,
-                    bars_held=bars_held,
-                    min_bars=min_bars,
-                )
-                return False
-
-        return True
+        """Thin wrapper delegating to SignalDecisionCoordinator for backwards compat."""
+        return await self._signal_decision.signal_qualifies_for_replacement(signal, existing)
 
     @staticmethod
     def _config_error_code() -> Any:  # noqa: ANN401 — ErrorCode import would create cycle
