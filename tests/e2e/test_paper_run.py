@@ -38,13 +38,11 @@ class TestPaperRun:
 
         config = N1V2Config(  # type: ignore[no-untyped-call]
             exchange={"api_key": "test", "api_secret": "test", "base_url": "https://test.exchange"},
-            trading={
-                "mode": TradingMode.PAPER,
-                "symbols": ["BTC/USDT"],
-                "timeframe": "1h",
-            },
+            trading={"mode": TradingMode.PAPER},
             strategy={
                 "enabled_strategies": [],
+                "symbols": ["BTC/USDT"],
+                "timeframes": ["1h"],
                 "max_signals_per_cycle": 5,
             },
             ml={

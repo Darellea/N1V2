@@ -51,7 +51,7 @@ class TestFactoryVenueConsistency:
         """LIVE: the poll loop fetches through the exact object ``LiveExecutor``
         submits orders on — not merely a same-class object."""
         config.trading.mode = TradingMode.LIVE
-        config.trading.symbols = ["BTC/USDT"]
+        config.strategy.symbols = ["BTC/USDT"]
         config.execution.ws_poll_interval_seconds = 0
         config.strategy.enabled_strategies = []
         config.api.api_key = "test-api-key"
@@ -80,7 +80,7 @@ class TestFactoryVenueConsistency:
                 await self._run_single_poll(engine)
 
             call_mock.assert_awaited_with(
-                "fetch_ohlcv", "BTC/USDT", config.trading.timeframe, None, 200,
+                "fetch_ohlcv", "BTC/USDT", config.strategy.timeframes[0], None, 200,
             )
         finally:
             await self._teardown(engine)
@@ -98,7 +98,7 @@ class TestFactoryVenueConsistency:
         monkeypatch.setenv("N1V2_EXCHANGE_API_KEY", "test_api_key")
         monkeypatch.setenv("N1V2_EXCHANGE_API_SECRET", "test_api_secret")
         config.trading.mode = TradingMode.PAPER
-        config.trading.symbols = ["BTC/USDT"]
+        config.strategy.symbols = ["BTC/USDT"]
         config.execution.ws_poll_interval_seconds = 0
         config.strategy.enabled_strategies = []
         config.api.api_key = "test-api-key"
@@ -126,7 +126,7 @@ class TestFactoryVenueConsistency:
                 await self._run_single_poll(engine)
 
             call_mock.assert_awaited_with(
-                "fetch_ohlcv", "BTC/USDT", config.trading.timeframe, None, 200,
+                "fetch_ohlcv", "BTC/USDT", config.strategy.timeframes[0], None, 200,
             )
         finally:
             await self._teardown(engine)

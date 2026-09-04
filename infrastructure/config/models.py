@@ -124,13 +124,11 @@ class ExchangeConfig(BaseModel):
 
 
 class TradingConfig(BaseModel):
-    """Runtime trading parameters."""
+    """Runtime trading parameters — roster/timeframe now owned by strategy.* (CFG-01/02)."""
 
     model_config = ConfigDict(extra="forbid")
 
     mode: TradingMode = DEFAULT_TRADING_MODE
-    symbols: list[str] = DEFAULT_TRADING_SYMBOLS
-    timeframe: Timeframe = DEFAULT_TRADING_TIMEFRAME
     max_open_positions: int = DEFAULT_TRADING_MAX_OPEN_POSITIONS
 
 

@@ -2,14 +2,6 @@
   "exchange": {},
   "trading": {
     "mode": "paper",
-    "symbols": [
-      "BTC/USDT",
-      "ETH/USDT",
-      "BNB/USDT",
-      "ADA/USDT",
-      "SOL/USDT"
-    ],
-    "timeframe": "4h",
     "max_open_positions": 10
   },
   "risk": {

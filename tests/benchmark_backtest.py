@@ -131,11 +131,12 @@ async def test_bench_process_bars_pipeline() -> None:
     # Shared mocks
     # ------------------------------------------------------------------
     # Minimal config stub — only fields accessed by _process_bars
-    config = MagicMock(spec_set=["risk", "ml", "trading", "backtest"])
+    config = MagicMock(spec_set=["risk", "ml", "trading", "backtest", "strategy"])
     config.trading = MagicMock()
     config.trading.mode = TradingMode.BACKTEST
-    config.trading.symbols = ["BTC/USDT"]
-    config.trading.timeframe = "4h"
+    config.strategy = MagicMock()
+    config.strategy.symbols = ["BTC/USDT"]
+    config.strategy.timeframes = [Timeframe.H4]
     config.ml = MagicMock()
     config.ml.max_inference_ms = 200
     config.ml.model_dir = "/tmp"

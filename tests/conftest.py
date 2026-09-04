@@ -74,7 +74,8 @@ def config() -> N1V2Config:
     """Return a fully populated test config with safe defaults."""
     return N1V2Config(
         exchange={"api_key": "test_key", "api_secret": "test_secret", "base_url": "https://test.exchange"},
-        trading={"mode": TradingMode.PAPER, "symbols": ["BTC/USDT"], "timeframe": "1h"},
+        trading={"mode": TradingMode.PAPER},
+        strategy={"symbols": ["BTC/USDT"], "timeframes": ["1h"]},
         ml={"model_dir": "tests/fixtures/models/"},
     )
 

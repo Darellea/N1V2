@@ -57,7 +57,8 @@ class TestAPIKeyMiddleware:
     def config(self):
         return N1V2Config(
             exchange={"api_key": "test_key", "api_secret": "test_secret", "base_url": "https://test.exchange"},
-            trading={"mode": "paper", "symbols": ["BTC/USDT"], "timeframe": "1h"},
+            trading={"mode": "paper"},
+            strategy={"symbols": ["BTC/USDT"], "timeframes": ["1h"]},
             ml={"model_dir": "tests/fixtures/models/"},
             api={"api_key": "valid-api-key-123"},
         )

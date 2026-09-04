@@ -571,124 +571,129 @@ class BarOrchestrator:
 
         exchange_client = self._exchange_client
         interval = float(self._config.execution.ws_poll_interval_seconds)
-        timeframe = self._config.trading.timeframe
+        symbols = self._config.strategy.symbols
+        timeframes = self._config.strategy.timeframes
 
         _RETRY_DELAYS_SECONDS: list[float] = [1.0, 2.0, 4.0]
 
         while not self._runtime._shutdown_event.is_set():
-            for symbol in self._config.trading.symbols:
-                raw_bars: list[dict[str, Any]] | None = None
-                last_exc_str = ""
-                for attempt, delay in enumerate([0.0, *_RETRY_DELAYS_SECONDS], start=0):
-                    if delay > 0.0:
-                        logger.warning(
-                            "bar_poll_retry",
-                            symbol=symbol,
-                            attempt=attempt,
-                            delay_seconds=delay,
-                            error=last_exc_str,
-                        )
-                        await asyncio.sleep(delay)
-                    try:
-                        raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 200)
-                        last_exc_str = ""
-                        break
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:  # ExecutionError etc
-                        # Mirror BotEngine retry classification for ExecutionError
-                        from infrastructure.exceptions import ExecutionError
-
-                        if isinstance(exc, ExecutionError) and not exc.retryable:
-                            last_exc_str = str(exc)
-                            raw_bars = None
-                            break
-                        last_exc_str = str(exc)
-                        continue
-                try:
-                    if raw_bars is None:
-                        raise RuntimeError(f"fetch_ohlcv failed for {symbol}: {last_exc_str}")
-                    if not raw_bars:
-                        continue
-
-                    ohlcv_list: list[OHLCV] = []
-                    for raw in raw_bars:
-                        try:
-                            ohlcv_list.append(OHLCV(
+            for symbol in symbols:
+                for timeframe in timeframes:
+                    raw_bars: list[dict[str, Any]] | None = None
+                    last_exc_str = ""
+                    for attempt, delay in enumerate([0.0, *_RETRY_DELAYS_SECONDS], start=0):
+                        if delay > 0.0:
+                            logger.warning(
+                                "bar_poll_retry",
                                 symbol=symbol,
-                                timeframe=Timeframe(timeframe),
-                                timestamp=datetime.fromtimestamp(raw["timestamp"] / 1000, tz=UTC),
-                                open=Decimal(str(raw["open"])),
-                                high=Decimal(str(raw["high"])),
-                                low=Decimal(str(raw["low"])),
-                                close=Decimal(str(raw["close"])),
-                                volume=Decimal(str(raw["volume"])),
-                            ))
-                        except ValueError as exc:
-                            logger.warning("bar_data_invalid", symbol=symbol, error=str(exc))
+                                timeframe=timeframe.value if isinstance(timeframe, Timeframe) else str(timeframe),
+                                attempt=attempt,
+                                delay_seconds=delay,
+                                error=last_exc_str,
+                            )
+                            await asyncio.sleep(delay)
+                        try:
+                            raw_bars = await exchange_client.fetch_ohlcv(symbol, timeframe, 200)
+                            last_exc_str = ""
+                            break
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:  # ExecutionError etc
+                            # Mirror BotEngine retry classification for ExecutionError
+                            from infrastructure.exceptions import ExecutionError
+
+                            if isinstance(exc, ExecutionError) and not exc.retryable:
+                                last_exc_str = str(exc)
+                                raw_bars = None
+                                break
+                            last_exc_str = str(exc)
+                            continue
+                    try:
+                        if raw_bars is None:
+                            raise RuntimeError(f"fetch_ohlcv failed for {symbol} {timeframe}: {last_exc_str}")
+                        if not raw_bars:
                             continue
 
-                    if ohlcv_list:
-                        await self._event_bus.publish(Event(
-                            name=EVENT_NEW_BAR,
-                            payload={"bars": ohlcv_list},
-                            timestamp=datetime.now(UTC),
-                            correlation_id=f"bar-poll-{symbol}",
-                        ))
-                        logger.debug("bar_poll_cycle", symbol=symbol, bar_count=len(ohlcv_list))
-
-                        if self._live_feed is not None:
+                        ohlcv_list: list[OHLCV] = []
+                        for raw in raw_bars:
                             try:
-                                await self._live_feed.push(ohlcv_list)
-                            except Exception as exc:
-                                logger.error("live_feed_push_failed", error=str(exc))
+                                tf = timeframe if isinstance(timeframe, Timeframe) else Timeframe(timeframe)
+                                ohlcv_list.append(OHLCV(
+                                    symbol=symbol,
+                                    timeframe=tf,
+                                    timestamp=datetime.fromtimestamp(raw["timestamp"] / 1000, tz=UTC),
+                                    open=Decimal(str(raw["open"])),
+                                    high=Decimal(str(raw["high"])),
+                                    low=Decimal(str(raw["low"])),
+                                    close=Decimal(str(raw["close"])),
+                                    volume=Decimal(str(raw["volume"])),
+                                ))
+                            except ValueError as exc:
+                                logger.warning("bar_data_invalid", symbol=symbol, error=str(exc))
+                                continue
 
-                        if self._is_disconnected:
-                            downtime_polls = self._consecutive_poll_failures
-                            self._consecutive_poll_failures = 0
-                            self._is_disconnected = False
-                            logger.warning(
-                                "exchange_reconnected",
-                                downtime_polls=downtime_polls,
-                                symbol=symbol,
+                        if ohlcv_list:
+                            tf_str = timeframe.value if isinstance(timeframe, Timeframe) else str(timeframe)
+                            await self._event_bus.publish(Event(
+                                name=EVENT_NEW_BAR,
+                                payload={"bars": ohlcv_list},
+                                timestamp=datetime.now(UTC),
+                                correlation_id=f"bar-poll-{symbol}-{tf_str}",
+                            ))
+                            logger.debug("bar_poll_cycle", symbol=symbol, timeframe=tf_str, bar_count=len(ohlcv_list))
+
+                            if self._live_feed is not None:
+                                try:
+                                    await self._live_feed.push(ohlcv_list)
+                                except Exception as exc:
+                                    logger.error("live_feed_push_failed", error=str(exc))
+
+                            if self._is_disconnected:
+                                downtime_polls = self._consecutive_poll_failures
+                                self._consecutive_poll_failures = 0
+                                self._is_disconnected = False
+                                logger.warning(
+                                    "exchange_reconnected",
+                                    downtime_polls=downtime_polls,
+                                    symbol=symbol,
+                                )
+                                self._fire_alert(
+                                    event_type="exchange_reconnected",
+                                    symbol=symbol,
+                                    equity=Decimal("0"),
+                                    extra_fields=[
+                                        {"name": "Downtime Polls", "value": str(downtime_polls), "inline": True},
+                                    ],
+                                    color=__import__("notifier.formatter", fromlist=["COLOR_SUCCESS"]).COLOR_SUCCESS,
+                                )
+                            else:
+                                self._consecutive_poll_failures = 0
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("bar_poll_error", symbol=symbol, error=str(exc))
+                        self._consecutive_poll_failures += 1
+                        if (
+                            not self._is_disconnected
+                            and self._consecutive_poll_failures >= _POLL_FAILURE_THRESHOLD
+                        ):
+                            self._is_disconnected = True
+                            logger.error(
+                                "exchange_disconnected",
+                                consecutive_failures=self._consecutive_poll_failures,
+                                threshold=_POLL_FAILURE_THRESHOLD,
+                                last_error=str(exc),
                             )
                             self._fire_alert(
-                                event_type="exchange_reconnected",
+                                event_type="exchange_disconnected",
                                 symbol=symbol,
                                 equity=Decimal("0"),
                                 extra_fields=[
-                                    {"name": "Downtime Polls", "value": str(downtime_polls), "inline": True},
+                                    {"name": "Consecutive Failures", "value": str(self._consecutive_poll_failures), "inline": True},
+                                    {"name": "Last Error", "value": str(exc)[:500], "inline": False},
                                 ],
-                                color=__import__("notifier.formatter", fromlist=["COLOR_SUCCESS"]).COLOR_SUCCESS,
+                                color=__import__("notifier.formatter", fromlist=["COLOR_CRITICAL"]).COLOR_CRITICAL,
                             )
-                        else:
-                            self._consecutive_poll_failures = 0
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("bar_poll_error", symbol=symbol, error=str(exc))
-                    self._consecutive_poll_failures += 1
-                    if (
-                        not self._is_disconnected
-                        and self._consecutive_poll_failures >= _POLL_FAILURE_THRESHOLD
-                    ):
-                        self._is_disconnected = True
-                        logger.error(
-                            "exchange_disconnected",
-                            consecutive_failures=self._consecutive_poll_failures,
-                            threshold=_POLL_FAILURE_THRESHOLD,
-                            last_error=str(exc),
-                        )
-                        self._fire_alert(
-                            event_type="exchange_disconnected",
-                            symbol=symbol,
-                            equity=Decimal("0"),
-                            extra_fields=[
-                                {"name": "Consecutive Failures", "value": str(self._consecutive_poll_failures), "inline": True},
-                                {"name": "Last Error", "value": str(exc)[:500], "inline": False},
-                            ],
-                            color=__import__("notifier.formatter", fromlist=["COLOR_CRITICAL"]).COLOR_CRITICAL,
-                        )
 
             try:
                 await asyncio.wait_for(

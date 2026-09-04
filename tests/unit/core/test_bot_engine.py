@@ -254,7 +254,7 @@ class TestBotEngine:
     ) -> None:
         """One symbol's poll error (publish fails) does not crash polling for other symbols."""
         config.execution.ws_poll_interval_seconds = 0
-        config.trading.symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+        config.strategy.symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
 
         client = MagicMock()
         client.fetch_ohlcv = AsyncMock(return_value=[
@@ -303,7 +303,7 @@ class TestBotEngine:
     ) -> None:
         """Retry exhaustion increments counter and trips disconnect at threshold."""
         config.execution.ws_poll_interval_seconds = 0
-        config.trading.symbols = ["BTC/USDT"]
+        config.strategy.symbols = ["BTC/USDT"]
 
         client = MagicMock()
         call_count: int = 0
@@ -377,7 +377,7 @@ class TestBotEngine:
     ) -> None:
         """One symbol's fetch retry exhaustion does not crash polling; other symbols still publish."""
         config.execution.ws_poll_interval_seconds = 0
-        config.trading.symbols = ["ETH/USDT", "BTC/USDT"]
+        config.strategy.symbols = ["ETH/USDT", "BTC/USDT"]
 
         client = MagicMock()
         async def _fetch_side_effect(symbol: str, timeframe: object, limit: int) -> object:
@@ -436,7 +436,7 @@ class TestBotEngine:
     ) -> None:
         """Non-retryable ExecutionError for one symbol does not crash polling for others."""
         config.execution.ws_poll_interval_seconds = 0
-        config.trading.symbols = ["ETH/USDT", "BTC/USDT", "SOL/USDT"]
+        config.strategy.symbols = ["ETH/USDT", "BTC/USDT", "SOL/USDT"]
 
         client = MagicMock()
         fetch_calls: list[str] = []
@@ -504,7 +504,7 @@ class TestBotEngine:
         The old ``_public_bar_client`` (hardcoded ``ccxt.binance``) is gone, and
         the configured client's ``fetch_ohlcv`` is what gets invoked."""
         config.execution.ws_poll_interval_seconds = 0
-        config.trading.symbols = ["BTC/USDT"]
+        config.strategy.symbols = ["BTC/USDT"]
 
         client = MagicMock()
         client.fetch_ohlcv = AsyncMock(return_value=[
@@ -522,7 +522,7 @@ class TestBotEngine:
         await self._run_single_poll(engine)
 
         client.fetch_ohlcv.assert_awaited_with(
-            "BTC/USDT", config.trading.timeframe, 200,
+            "BTC/USDT", config.strategy.timeframes[0], 200,
         )
 
     async def test_bar_polling_targets_bybit_in_live_mode(
@@ -533,7 +533,7 @@ class TestBotEngine:
         from execution.exchange.client import BybitClient
 
         config.trading.mode = TradingMode.LIVE
-        config.trading.symbols = ["BTC/USDT"]
+        config.strategy.symbols = ["BTC/USDT"]
         config.execution.ws_poll_interval_seconds = 0
 
         bybit = self._build_venue_client(config, BybitClient)
@@ -550,7 +550,7 @@ class TestBotEngine:
             await self._run_single_poll(engine)
 
         fetch_mock.assert_awaited_with(
-            "BTC/USDT", config.trading.timeframe, 200,
+            "BTC/USDT", config.strategy.timeframes[0], 200,
         )
         # Proves the injected client is a real Bybit-configured client.
         assert isinstance(bybit, BybitClient)
@@ -563,7 +563,7 @@ class TestBotEngine:
         from execution.exchange.client import BinanceClient
 
         config.trading.mode = TradingMode.PAPER
-        config.trading.symbols = ["BTC/USDT"]
+        config.strategy.symbols = ["BTC/USDT"]
         config.execution.ws_poll_interval_seconds = 0
 
         binance = self._build_venue_client(config, BinanceClient)
@@ -580,7 +580,7 @@ class TestBotEngine:
             await self._run_single_poll(engine)
 
         fetch_mock.assert_awaited_with(
-            "BTC/USDT", config.trading.timeframe, 200,
+            "BTC/USDT", config.strategy.timeframes[0], 200,
         )
         assert isinstance(binance, BinanceClient)
 

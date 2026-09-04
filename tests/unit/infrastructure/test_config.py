@@ -15,7 +15,7 @@ class TestN1V2Config:
     def test_loads_with_all_defaults(self) -> None:
         config = N1V2Config()
         assert config.trading.mode == TradingMode.PAPER
-        assert config.trading.symbols == ["BTC/USDT"]
+        assert config.strategy.symbols == ["BTC/USDT"]
 
     def test_risk_config_max_drawdown_pct_default(self) -> None:
         config = N1V2Config()

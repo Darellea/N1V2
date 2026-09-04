@@ -22,8 +22,6 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # Trading
     # ------------------------------------------------------------------
     "N1V2_TRADING_MODE": ("trading", "mode"),
-    "N1V2_TRADING_SYMBOLS": ("trading", "symbols"),
-    "N1V2_TRADING_TIMEFRAME": ("trading", "timeframe"),
     "N1V2_TRADING_MAX_OPEN_POSITIONS": ("trading", "max_open_positions"),
     # ------------------------------------------------------------------
     # Execution
@@ -61,8 +59,10 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     ),
     "N1V2_ML_USE_REGIME_SCALING": ("ml", "use_regime_scaling"),
     # ------------------------------------------------------------------
-    # Strategy
+    # Strategy — roster/timeframe canonical (CFG-01/02)
     # ------------------------------------------------------------------
+    "N1V2_STRATEGY_SYMBOLS": ("strategy", "symbols"),
+    "N1V2_STRATEGY_TIMEFRAMES": ("strategy", "timeframes"),
     "N1V2_STRATEGY_EMA_CROSS_FAST_PERIOD": ("strategy.ema_cross", "fast_period"),
     "N1V2_STRATEGY_EMA_CROSS_SLOW_PERIOD": ("strategy.ema_cross", "slow_period"),
     "N1V2_STRATEGY_EMA_CROSS_ML_WEIGHT": ("strategy.ema_cross", "ml_weight"),
@@ -153,7 +153,8 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
 
 # Fields whose Pydantic model expects a list type.
 _LIST_FIELDS: set[tuple[str, str]] = {
-    ("trading", "symbols"),
+    ("strategy", "symbols"),
+    ("strategy", "timeframes"),
 }
 
 

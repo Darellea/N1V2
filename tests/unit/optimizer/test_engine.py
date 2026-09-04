@@ -35,7 +35,7 @@ def _make_config(**overrides: Any) -> N1V2Config:
     """Minimal N1V2Config for testing."""
     kw = {
         "exchange": {"api_key": "k", "api_secret": "s", "base_url": "https://x.com"},
-        "trading": {"mode": "backtest", "symbols": ["BTC/USDT"], "timeframe": "1h"},
+        "trading": {"mode": "backtest"}, "strategy": {"symbols": ["BTC/USDT"], "timeframes": ["1h"]},
         "ml": {"model_dir": "models/"},
     }
     kw.update(overrides)

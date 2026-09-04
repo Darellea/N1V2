@@ -52,7 +52,8 @@ async def test_full_stack_repro() -> None:
     # --- Config ---
     config = N1V2Config(
         exchange={"api_key": "test_key", "api_secret": "test_secret", "base_url": "https://test.exchange"},
-        trading={"mode": TradingMode.PAPER, "symbols": ["BTC/USDT"], "timeframe": "1h"},
+        trading={"mode": TradingMode.PAPER},
+        strategy={"symbols": ["BTC/USDT"], "timeframes": ["1h"]},
         api={"api_key": "test-api-key", "host": "127.0.0.1", "port": 18998},
         backtest={"start_date": datetime(2024, 1, 1, tzinfo=UTC), "end_date": datetime(2024, 1, 10, tzinfo=UTC)},
     )
