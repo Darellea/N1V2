@@ -279,6 +279,9 @@ class BotEngine:
             on_backtest_start=lambda: self._signal_decision.on_backtest_start(),
             get_today_trades=lambda: self._position_lifecycle.today_trades,
             fire_paper_alert=lambda *a, **kw: self._fire_paper_alert(*a, **kw),
+            force_close_positions=lambda bar_buffers, snapshots: self._position_lifecycle.force_close_positions(
+                bar_buffers, snapshots
+            ),
         )
 
     # Alerting latches are owned by AlertingCoordinator but exposed as

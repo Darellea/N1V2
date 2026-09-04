@@ -21,15 +21,16 @@ class PositionLifecycleCoordinator:
 
     Owns ``_today_trades`` (appended inside ``evaluate_exits`` on PAPER,
     read via ``today_trades`` by ``AlertingCoordinator.maybe_fire_daily_summary``)
-    and three position-lifecycle methods:
+    and four position-lifecycle methods:
 
     * ``handle_pending_fills`` — pending fill + open_position + fill-bar anchor (dep 7)
     * ``evaluate_exits`` — stop-before-TP, ATR slippage vs maker-fee asymmetry, partial-TP
     * ``handle_trailing_and_prices`` — per-bar trailing ATR update + mark-to-market
+    * ``force_close_positions`` — backtest-end force-close at last bar close + terminal snapshot
 
     Composed by :class:`core.bot_engine.BotEngine` as ``self._position_lifecycle``;
     :class:`core.bar_orchestrator.BarOrchestrator` calls its methods via the
-    three injected callables set at ``BotEngine.__init__`` time.
+    four injected callables set at ``BotEngine.__init__`` time.
 
     ``_bar_buffers`` and ``_backtest_fill_bar_by_symbol`` are **not** owned here;
     both are passed explicitly into the respective methods (see
@@ -370,3 +371,71 @@ class PositionLifecycleCoordinator:
         bar_buffers: dict[tuple[str, str], Any] | None = None,
     ) -> None:
         await self.evaluate_exits(bar, bar_buffers)
+
+    # ------------------------------------------------------------------
+    # Force-close at backtest end (Phase 5)
+    # ------------------------------------------------------------------
+
+    async def force_close_positions(
+        self,
+        bar_buffers: dict[tuple[str, str], Any],
+        snapshots: list[Any],
+    ) -> None:
+        """Force-close all open positions at the last bar's close price.
+
+        Called once at backtest end, before report generation.  Mirrors the
+        Phase 5 loop that previously lived inline in ``BarOrchestrator``:
+
+        * iterates ``portfolio_tracker.get_open_positions()``
+        * finds the last bar per-symbol from ``bar_buffers`` (buf[-1])
+        * closes at ``last_bar.close`` with ``taker_fee_pct`` fee, reason
+          ``backtest_end``, then appends a terminal snapshot
+
+        ``bar_buffers`` and ``snapshots`` are the live objects owned by
+        ``BarOrchestrator`` (passed explicitly each call) — same pattern as
+        ``handle_pending_fills``/``evaluate_exits`` to avoid stale references.
+        No-ops if no open positions; skips a symbol if its buffer is missing.
+        """
+        open_positions = await self._portfolio_tracker.get_open_positions()
+        if not open_positions:
+            return
+        for symbol, position in open_positions.items():
+            last_bar: OHLCV | None = None
+            for (sym, _tf), buf in bar_buffers.items():
+                if sym == symbol and buf:
+                    last_bar = buf[-1]
+                    break
+            if last_bar is None:
+                logger.warning(
+                    "backtest_force_close_no_bar",
+                    symbol=symbol,
+                    reason="no_bar_buffer_found",
+                )
+                continue
+            fill_price = last_bar.close
+            close_fee = (
+                self._config.execution.taker_fee_pct
+                * position.quantity
+                * fill_price
+            )
+            await self._portfolio_tracker.close_position(
+                symbol=symbol,
+                fill_price=fill_price,
+                fee=close_fee,
+                reason="backtest_end",
+            )
+            logger.info(
+                "backtest_position_force_closed",
+                symbol=symbol,
+                fill_price=str(fill_price),
+                reason="backtest_end",
+            )
+        final_snapshot = await self._portfolio_tracker.snapshot()
+        snapshots.append(final_snapshot)
+
+    async def _force_close_positions(
+        self,
+        bar_buffers: dict[tuple[str, str], Any],
+        snapshots: list[Any],
+    ) -> None:
+        await self.force_close_positions(bar_buffers, snapshots)

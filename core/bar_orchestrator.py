@@ -71,6 +71,7 @@ class BarOrchestrator:
         on_backtest_start: Callable[[], Awaitable[None]] | None = None,
         get_today_trades: Callable[[], list[bool]] | None = None,
         fire_paper_alert: Callable[..., None] | None = None,
+        force_close_positions: Callable[[dict[tuple[str, str], Any], list[Any]], Awaitable[None]] | None = None,
     ) -> None:
         self._config = config
         self._mode = mode
@@ -92,6 +93,7 @@ class BarOrchestrator:
         self._on_backtest_start = on_backtest_start
         self._get_today_trades = get_today_trades
         self._fire_paper_alert = fire_paper_alert
+        self._force_close_positions = force_close_positions
 
         # --- The 9 owned EO fields ---
         self._warmup_complete: bool = False
@@ -119,6 +121,7 @@ class BarOrchestrator:
         on_backtest_start: Callable[[], Awaitable[None]] | None = None,
         get_today_trades: Callable[[], list[bool]] | None = None,
         fire_paper_alert: Callable[..., None] | None = None,
+        force_close_positions: Callable[[dict[tuple[str, str], Any], list[Any]], Awaitable[None]] | None = None,
     ) -> None:
         if handle_pending_fills is not None:
             self._handle_pending_fills = handle_pending_fills
@@ -134,6 +137,8 @@ class BarOrchestrator:
             self._get_today_trades = get_today_trades
         if fire_paper_alert is not None:
             self._fire_paper_alert = fire_paper_alert
+        if force_close_positions is not None:
+            self._force_close_positions = force_close_positions
         self._fire_paper_alert = fire_paper_alert
 
     # ------------------------------------------------------------------
@@ -472,41 +477,44 @@ class BarOrchestrator:
         # Phase 5 — Force-close open positions at backtest end
         if snapshots:
             try:
-                open_positions = await self._portfolio_tracker.get_open_positions()
-                if open_positions:
-                    for symbol, position in open_positions.items():
-                        last_bar: OHLCV | None = None
-                        for (sym, _tf), buf in bar_buffers.items():
-                            if sym == symbol and buf:
-                                last_bar = buf[-1]
-                                break
-                        if last_bar is None:
-                            logger.warning(
-                                "backtest_force_close_no_bar",
-                                symbol=symbol,
-                                reason="no_bar_buffer_found",
+                if self._force_close_positions is not None:
+                    await self._force_close_positions(bar_buffers, snapshots)
+                else:
+                    open_positions = await self._portfolio_tracker.get_open_positions()
+                    if open_positions:
+                        for symbol, position in open_positions.items():
+                            last_bar: OHLCV | None = None
+                            for (sym, _tf), buf in bar_buffers.items():
+                                if sym == symbol and buf:
+                                    last_bar = buf[-1]
+                                    break
+                            if last_bar is None:
+                                logger.warning(
+                                    "backtest_force_close_no_bar",
+                                    symbol=symbol,
+                                    reason="no_bar_buffer_found",
+                                )
+                                continue
+                            fill_price = last_bar.close
+                            close_fee = (
+                                self._config.execution.taker_fee_pct
+                                * position.quantity
+                                * fill_price
                             )
-                            continue
-                        fill_price = last_bar.close
-                        close_fee = (
-                            self._config.execution.taker_fee_pct
-                            * position.quantity
-                            * fill_price
-                        )
-                        await self._portfolio_tracker.close_position(
-                            symbol=symbol,
-                            fill_price=fill_price,
-                            fee=close_fee,
-                            reason="backtest_end",
-                        )
-                        logger.info(
-                            "backtest_position_force_closed",
-                            symbol=symbol,
-                            fill_price=str(fill_price),
-                            reason="backtest_end",
-                        )
-                    final_snapshot = await self._portfolio_tracker.snapshot()
-                    snapshots.append(final_snapshot)
+                            await self._portfolio_tracker.close_position(
+                                symbol=symbol,
+                                fill_price=fill_price,
+                                fee=close_fee,
+                                reason="backtest_end",
+                            )
+                            logger.info(
+                                "backtest_position_force_closed",
+                                symbol=symbol,
+                                fill_price=str(fill_price),
+                                reason="backtest_end",
+                            )
+                        final_snapshot = await self._portfolio_tracker.snapshot()
+                        snapshots.append(final_snapshot)
 
                 # Phase 6 — Report generation
                 from backtest.report import BacktestReportGenerator

@@ -328,3 +328,68 @@ class TestTodayTrades:
         # Getter still sees the same object
         getter_list2 = engine._bar_orchestrator._get_today_trades()  # type: ignore[operator]
         assert getter_list2 is engine._position_lifecycle.today_trades
+
+
+class TestForceClose:
+    async def test_force_close_closes_at_last_bar_and_appends_terminal_snapshot(self) -> None:
+        """Phase 5: closes each open position at its buffer's last close, fee=taker, reason=backtest_end."""
+        cfg = _make_config(TradingMode.BACKTEST)
+        cfg.execution.taker_fee_pct = Decimal("0.001")
+        tracker = AsyncMock()
+        pos_btc = _make_position(symbol="BTC/USDT", qty=Decimal("1"))
+        pos_eth = _make_position(symbol="ETH/USDT", qty=Decimal("2"))
+        tracker.get_open_positions = AsyncMock(return_value={"BTC/USDT": pos_btc, "ETH/USDT": pos_eth})
+        tracker.close_position = AsyncMock(return_value=Decimal("10"))
+        terminal = MagicMock(equity=Decimal("10100"))
+        tracker.snapshot = AsyncMock(return_value=terminal)
+        coord = _make_coordinator(cfg, tracker)
+
+        buf_btc = deque([_make_ohlcv(symbol="BTC/USDT", close=Decimal("50000")), _make_ohlcv(symbol="BTC/USDT", close=Decimal("51000"))])
+        buf_eth = deque([_make_ohlcv(symbol="ETH/USDT", close=Decimal("3000"))])
+        bar_buffers = {("BTC/USDT", "4h"): buf_btc, ("ETH/USDT", "4h"): buf_eth}
+        snapshots: list[MagicMock] = [MagicMock(equity=Decimal("10000"))]
+
+        await coord.force_close_positions(bar_buffers, snapshots)  # type: ignore[arg-type]
+
+        assert tracker.close_position.await_count == 2
+        # BTC closed at last close 51000, fee = 0.001*1*51000
+        btc_call = [c for c in tracker.close_position.await_args_list if c.kwargs["symbol"] == "BTC/USDT"][0]
+        assert btc_call.kwargs["fill_price"] == Decimal("51000")
+        assert btc_call.kwargs["fee"] == Decimal("0.001") * Decimal("1") * Decimal("51000")
+        assert btc_call.kwargs["reason"] == "backtest_end"
+        # ETH closed at 3000, fee = 0.001*2*3000
+        eth_call = [c for c in tracker.close_position.await_args_list if c.kwargs["symbol"] == "ETH/USDT"][0]
+        assert eth_call.kwargs["fill_price"] == Decimal("3000")
+        assert eth_call.kwargs["fee"] == Decimal("0.001") * Decimal("2") * Decimal("3000")
+        # Terminal snapshot appended exactly once, after closes
+        assert snapshots[-1] is terminal
+        assert len(snapshots) == 2
+
+    async def test_force_close_no_open_positions_no_snapshot_append(self) -> None:
+        cfg = _make_config(TradingMode.BACKTEST)
+        tracker = AsyncMock()
+        tracker.get_open_positions = AsyncMock(return_value={})
+        tracker.close_position = AsyncMock()
+        tracker.snapshot = AsyncMock()
+        coord = _make_coordinator(cfg, tracker)
+        snapshots: list[MagicMock] = [MagicMock()]
+        await coord.force_close_positions({}, snapshots)  # type: ignore[arg-type]
+        tracker.close_position.assert_not_awaited()
+        tracker.snapshot.assert_not_awaited()
+        assert len(snapshots) == 1
+
+    async def test_force_close_missing_buffer_skips_symbol(self) -> None:
+        cfg = _make_config(TradingMode.BACKTEST)
+        tracker = AsyncMock()
+        pos = _make_position(symbol="BTC/USDT", qty=Decimal("1"))
+        tracker.get_open_positions = AsyncMock(return_value={"BTC/USDT": pos})
+        tracker.close_position = AsyncMock(return_value=Decimal("0"))
+        terminal = MagicMock(equity=Decimal("10000"))
+        tracker.snapshot = AsyncMock(return_value=terminal)
+        coord = _make_coordinator(cfg, tracker)
+        # No buffer for BTC/USDT -> should skip close but still append terminal snapshot
+        snapshots: list[MagicMock] = [MagicMock()]
+        await coord.force_close_positions({}, snapshots)  # type: ignore[arg-type]
+        tracker.close_position.assert_not_awaited()
+        assert snapshots[-1] is terminal
+        assert len(snapshots) == 2
