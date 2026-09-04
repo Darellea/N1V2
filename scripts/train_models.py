@@ -19,12 +19,13 @@ import argparse
 import sys
 from pathlib import Path
 
-import joblib
+import joblib  # type: ignore[import-untyped]
 import structlog
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split  # type: ignore[import-untyped]
 
 from ml.training.dataset import DatasetBuilder, TrainingDataset
 from ml.training.evaluator import ModelEvaluator
+from ml.training.manifest import build_artifact_manifest, write_manifest
 from ml.training.trainer import ModelTrainer
 
 logger = structlog.get_logger(__name__)
@@ -137,7 +138,40 @@ def main() -> None:
     regime_metrics = evaluator.evaluate_regime(regime_model, X_reg_test, y_reg_test)
     signal_metrics = evaluator.evaluate_signal(signal_model, X_sig_test, y_sig_test)
 
-    # ── Step 4: Log structured summary ─────────────────────────────────
+    # ── Step 4: Write provenance manifests (sidecars) ─────────────────
+    # One JSON per artifact — hash, git commit, config, data source, metrics.
+    # Failures here must not fail training; manifests are auxiliary.
+    try:
+        # Use the builder's config if present, else load default config best-effort
+        cfg = getattr(builder, "_config", None)
+        if cfg is None:
+            try:
+                from infrastructure.config.loader import load_config
+
+                cfg = load_config()
+            except Exception:
+                cfg = None
+
+        for name, path in (
+            ("regime_classifier", result.regime_classifier_path),
+            ("signal_filter", result.signal_filter_path),
+        ):
+            manifest = build_artifact_manifest(
+                artifact_path=path,
+                artifact_name=name,
+                config=cfg,
+                dataset=dataset,
+                data_dir=data_dir,
+                timeframe=args.timeframe,
+                regime_metrics=regime_metrics,
+                signal_metrics=signal_metrics,
+            )
+            manifest_path = str(Path(path).parent / f"{name}.manifest.json")
+            write_manifest(manifest, manifest_path)
+    except Exception as exc:  # noqa: BLE001 — manifest is best-effort
+        logger.warning("model_manifest_write_failed", error=str(exc))
+
+    # ── Step 5: Log structured summary ─────────────────────────────────
     logger.info(
         "training_summary",
         timeframe=args.timeframe,

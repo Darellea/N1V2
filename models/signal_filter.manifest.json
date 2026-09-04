@@ -1,0 +1,61 @@
+{
+  "manifest_type": "model_artifact",
+  "manifest_version": 1,
+  "artifact": {
+    "name": "signal_filter",
+    "filename": "signal_filter.joblib",
+    "path": "models\\signal_filter.joblib",
+    "sha256": "432b93759c84512d5aae84b4449f31157bef004b5fba396632e0db962edfdba9",
+    "size_bytes": 2568877
+  },
+  "created_at": "2026-09-04T03:37:45.620071+00:00",
+  "git_commit": "6097a23",
+  "git_commit_full": "6097a23da1ccd96a9c1c8318fcd0be936b996c5b",
+  "environment": {
+    "numpy": "2.4.4",
+    "pandas": "3.0.2",
+    "scikit_learn": "1.8.0",
+    "pydantic": "2.13.3",
+    "pyarrow": "24.0.0",
+    "ccxt": "4.5.50",
+    "structlog": "25.5.0",
+    "ta": "0.11.0",
+    "scipy": "1.17.1",
+    "python_version": "3.14.3"
+  },
+  "config": {
+    "raw_file_sha256": null,
+    "resolved_sha256": null,
+    "resolved_sha256_definition": "SHA-256 of json.dumps(config.model_dump(mode='json'), sort_keys=True, indent=2, default=str)",
+    "ml": null,
+    "hyperparameters": {
+      "regime_classifier": {
+        "model": "RandomForestClassifier",
+        "n_estimators": 100,
+        "max_depth": 10,
+        "random_state": 42,
+        "n_jobs": -1
+      },
+      "signal_filter": {
+        "model": "RandomForestClassifier",
+        "n_estimators": 100,
+        "max_depth": 8,
+        "random_state": 42,
+        "n_jobs": -1,
+        "class_weight": "balanced"
+      }
+    }
+  },
+  "training_data": {
+    "timeframe": null,
+    "data_dir": null,
+    "symbol_count": null,
+    "sample_count": null,
+    "feature_count": 21,
+    "feature_names": null,
+    "files": null,
+    "note": "unknown -- cannot be recovered from artifact alone without retraining"
+  },
+  "evaluation": null,
+  "backfill_note": "Backfilled without retraining; training_data/evaluation are null (honest unknown). Artifact hash/git/env/hyperparams are factual."
+}

@@ -1,0 +1,96 @@
+# Agent directories
+.agents/
+.cline/
+.clineskills/
+.clinerules/
+
+# IDE & Tools
+.kilo/
+.opencode/
+.VSCodeCounter/
+
+# Python
+__pycache__/
+*.egg-info/
+*.py[cod]
+
+# Distribution
+dist/
+
+# Environment & Config
+.env
+.env.example
+config/prod.json
+
+# Data & Models
+*.parquet
+loc_analysis.json
+models/*.joblib
+models/**/*.joblib
+models/*.bak
+models/**/*.bak
+models/*.json
+models/**/*.json
+!models/*.manifest.json
+!models/**/*.manifest.json
+models_volume_confirmed/
+
+# Logs & Outputs
+*.log
+backtest.log
+backtest_*.log
+logs/
+optimize_output.log
+
+# Testing & Coverage
+.coverage
+.pytest_cache/
+htmlcov/
+
+# Linters & Type Checkers
+.mypy_cache/
+.ruff_cache/
+
+# Reports
+audit_reports/
+reports/
+AUDIT_FINDINGS.md
+AUDIT_FINANCE.md
+CB_FINDINGS.md
+
+# Paper trading state snapshots
+state/
+
+# Scripts
+scripts/
+
+# Config temp files
+config/_tmp_determinism.json
+config/_tmp_rsi.json
+
+# Temp files
+_solo_bt.py
+temp_analyze_trades.py
+temp_compare.py
+temp_determinism.py
+temp_run_control.py
+temp_trace
+
+# Other
+.gitignore
+AGENTS.md
+AUDIT_REPORT.md
+cache/
+COMBINED_PORTFOLIO_INVESTIGATION.md
+DIAGNOSTIC_REPORT.md
+graphify-out/
+N1V2_CONTEXT_FETCH_REPORT.md
+ponytail_audit_report.md
+PROJECT_ANALYSIS.md
+SSOT.md
+VERIFICATION_REPORT.md
+warning.txt
+node_modules/
+package.json
+package-lock.json
+AGENTS.md.bak
