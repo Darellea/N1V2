@@ -84,7 +84,6 @@ class TestBacktestLoop:
             "ml_confidence_filter": MagicMock(),
             "ml_predictor": ml_predictor,
             "data_loader": data_loader,
-            "data_cache": None,
             "live_feed": None,
             "watchdog": AsyncMock(),
             "health_registry": MagicMock(),

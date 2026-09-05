@@ -87,7 +87,6 @@ class TestBacktestPipeline:
             "ml_confidence_filter": MagicMock(),
             "ml_predictor": ml_predictor,
             "data_loader": AsyncMock(),
-            "data_cache": None,
             "live_feed": None,
             "watchdog": AsyncMock(),
             "health_registry": MagicMock(),

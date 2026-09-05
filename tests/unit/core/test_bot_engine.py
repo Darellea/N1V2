@@ -69,7 +69,6 @@ class TestBotEngine:
             "ml_confidence_filter": MagicMock(),
             "ml_predictor": AsyncMock(),
             "data_loader": None,
-            "data_cache": None,
             "live_feed": None,
             "watchdog": AsyncMock(),
             "health_registry": MagicMock(),

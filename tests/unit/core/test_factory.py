@@ -27,7 +27,6 @@ BASE_PATCHES = [
     "core.factory.KellySizer",
     "core.factory.ATRStopCalculator",
     "core.factory.ParquetDataLoader",
-    "core.factory.OHLCVCache",
     "core.factory.LiveDataFeed",
     "core.factory.SignalCombiner",
     "core.factory.MLConfidenceFilter",

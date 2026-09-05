@@ -12,7 +12,6 @@ from infrastructure.events import EventBus
 from infrastructure.exceptions import ConfigurationError, StrategyError
 from infrastructure.observability.health import HealthRegistry
 
-from data.cache import OHLCVCache
 from data.feed import LiveDataFeed
 from data.loader import ParquetDataLoader
 
@@ -194,7 +193,6 @@ class BotFactory:
 
         # 8. Data components (BACKTEST / PAPER)
         data_loader: ParquetDataLoader | None = None
-        data_cache: OHLCVCache | None = None
         if mode in (TradingMode.BACKTEST, TradingMode.PAPER, TradingMode.OPTIMIZE):
             if mode in (TradingMode.BACKTEST, TradingMode.OPTIMIZE):
                 data_root = Path(config.backtest.data_path)
@@ -203,10 +201,6 @@ class BotFactory:
             data_loader = ParquetDataLoader(data_root, config)
             self._container.register("data_loader", lambda: data_loader)  # type: ignore[arg-type]
             logger.info("wired", component="ParquetDataLoader", mode=mode.value)
-
-            data_cache = OHLCVCache(config)
-            self._container.register("data_cache", lambda: data_cache)
-            logger.info("wired", component="OHLCVCache", mode=mode.value)
 
         # 9. Live data feed (LIVE / PAPER)
         live_feed: LiveDataFeed | None = None
@@ -284,7 +278,6 @@ class BotFactory:
             ml_confidence_filter=ml_confidence_filter,
             ml_predictor=ml_predictor,
             data_loader=data_loader,
-            data_cache=data_cache,
             live_feed=live_feed,
             watchdog=watchdog,
             health_registry=health_registry,

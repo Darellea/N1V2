@@ -72,7 +72,6 @@ from core.watchdog import (
     EVENT_COMPONENT_UNHEALTHY,
 )
 
-from data.cache import OHLCVCache
 from data.feed import LiveDataFeed
 from data.loader import ParquetDataLoader
 
@@ -169,7 +168,6 @@ class BotEngine:
         ml_confidence_filter: MLConfidenceFilter,
         ml_predictor: MLPredictor,
         data_loader: ParquetDataLoader | None,
-        data_cache: OHLCVCache | None,
         live_feed: LiveDataFeed | None,
         watchdog: ComponentWatchdog,
         health_registry: HealthRegistry,
@@ -188,7 +186,6 @@ class BotEngine:
         self._ml_confidence_filter = ml_confidence_filter
         self._ml_predictor = ml_predictor
         self._data_loader = data_loader
-        self._data_cache = data_cache
         self._live_feed = live_feed
         self._watchdog = watchdog
         self._health_registry = health_registry

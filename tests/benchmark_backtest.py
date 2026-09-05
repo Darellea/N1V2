@@ -163,7 +163,6 @@ async def test_bench_process_bars_pipeline() -> None:
     ))
 
     data_loader = MagicMock()
-    data_cache = MagicMock()
     live_feed = MagicMock()
     watchdog = AsyncMock()
     health_registry = MagicMock()
@@ -220,7 +219,6 @@ async def test_bench_process_bars_pipeline() -> None:
         ml_confidence_filter=ml_confidence_filter,
         ml_predictor=ml_predictor,
         data_loader=data_loader,
-        data_cache=data_cache,
         live_feed=live_feed,
         watchdog=watchdog,
         health_registry=health_registry,
