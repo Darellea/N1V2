@@ -16,8 +16,6 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     "N1V2_EXCHANGE_API_KEY": ("exchange", "api_key"),
     "N1V2_EXCHANGE_API_SECRET": ("exchange", "api_secret"),
     "N1V2_EXCHANGE_BASE_URL": ("exchange", "base_url"),
-    "N1V2_EXCHANGE_TIMEOUT_MS": ("exchange", "timeout_ms"),
-    "N1V2_EXCHANGE_MAX_RETRIES": ("exchange", "max_retries"),
     # ------------------------------------------------------------------
     # Trading
     # ------------------------------------------------------------------
@@ -94,20 +92,12 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------
     "N1V2_BACKTEST_START_DATE": ("backtest", "start_date"),
     "N1V2_BACKTEST_END_DATE": ("backtest", "end_date"),
-    "N1V2_BACKTEST_SLIPPAGE_PCT": ("backtest", "slippage_pct"),
-    "N1V2_BACKTEST_DATA_PATH":    ("backtest", "data_path"),
-    "N1V2_BACKTEST_REPORTS_DIR":  ("backtest", "reports_dir"),
+    "N1V2_BACKTEST_DATA_PATH": ("backtest", "data_path"),
+    "N1V2_BACKTEST_REPORTS_DIR": ("backtest", "reports_dir"),
     # ------------------------------------------------------------------
     # Observability
     # ------------------------------------------------------------------
     "N1V2_OBSERVABILITY_LOG_LEVEL": ("observability", "log_level"),
-    "N1V2_OBSERVABILITY_PROMETHEUS_ENABLED": (
-        "observability",
-        "prometheus_enabled",
-    ),
-    "N1V2_OBSERVABILITY_PROMETHEUS_PORT": ("observability", "prometheus_port"),
-    "N1V2_OBSERVABILITY_OTEL_ENABLED": ("observability", "otel_enabled"),
-    "N1V2_OBSERVABILITY_OTEL_ENDPOINT": ("observability", "otel_endpoint"),
     # ------------------------------------------------------------------
     # Notifier
     # ------------------------------------------------------------------
@@ -119,15 +109,9 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------
     # API
     # ------------------------------------------------------------------
-    "N1V2_API_ENABLED": ("api", "enabled"),
     "N1V2_API_HOST": ("api", "host"),
     "N1V2_API_PORT": ("api", "port"),
     "N1V2_API_API_KEY": ("api", "api_key"),
-    # ------------------------------------------------------------------
-    # Security
-    # ------------------------------------------------------------------
-    "N1V2_SECURITY_SANITIZE_INPUTS": ("security", "sanitize_inputs"),
-    "N1V2_SECURITY_MAX_INPUT_LENGTH": ("security", "max_input_length"),
     # ------------------------------------------------------------------
     # Cache
     # ------------------------------------------------------------------
@@ -144,11 +128,9 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------
     # Optimizer
     # ------------------------------------------------------------------
-    "N1V2_OPTIMIZER_ENABLED": ("optimizer", "enabled"),
     "N1V2_OPTIMIZER_MAX_ITERATIONS": ("optimizer", "max_iterations"),
     "N1V2_OPTIMIZER_RANDOM_SEED": ("optimizer", "random_seed"),
     "N1V2_OPTIMIZER_TARGET_METRIC": ("optimizer", "target_metric"),
-    "N1V2_OPTIMIZER_SEARCH_STRATEGY": ("optimizer", "search_strategy"),
 }
 
 # Fields whose Pydantic model expects a list type.

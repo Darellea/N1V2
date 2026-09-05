@@ -115,27 +115,27 @@ class TestN1V2Config:
         """Integer-typed env-var fields must still work correctly."""
         from infrastructure.config.env_var_schema import parse_env_overrides
         import os
-        os.environ["N1V2_EXCHANGE_TIMEOUT_MS"] = "15000"
+        os.environ["N1V2_EXECUTION_IDEMPOTENCY_TTL_SECONDS"] = "600"
         try:
             overrides = parse_env_overrides()
             config = N1V2Config(**overrides)
-            assert config.exchange.timeout_ms == 15000
-            assert isinstance(config.exchange.timeout_ms, int)
+            assert config.execution.idempotency_ttl_seconds == 600
+            assert isinstance(config.execution.idempotency_ttl_seconds, int)
         finally:
-            del os.environ["N1V2_EXCHANGE_TIMEOUT_MS"]
+            del os.environ["N1V2_EXECUTION_IDEMPOTENCY_TTL_SECONDS"]
 
     def test_env_var_bool_still_coerces(self) -> None:
         """Boolean env-var fields must still work correctly."""
         from infrastructure.config.env_var_schema import parse_env_overrides
         import os
-        os.environ["N1V2_API_ENABLED"] = "false"
+        os.environ["N1V2_NOTIFIER_ENABLED"] = "false"
         try:
             overrides = parse_env_overrides()
             config = N1V2Config(**overrides)
-            assert config.api.enabled is False
-            assert isinstance(config.api.enabled, bool)
+            assert config.notifier.enabled is False
+            assert isinstance(config.notifier.enabled, bool)
         finally:
-            del os.environ["N1V2_API_ENABLED"]
+            del os.environ["N1V2_NOTIFIER_ENABLED"]
 
     def test_coerce_env_value_numeric_str_returns_string(self) -> None:
         """_coerce_env_value must return str for non-integer numeric strings (C-11)."""

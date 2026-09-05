@@ -34,7 +34,6 @@ JSON configuration files for the N1V2 trading framework. Loaded by `infrastructu
 |-------|------|---------|-------------|
 | `backtest.start_date` | string | `"2022-06-01T00:00:00Z"` | Backtest start (UTC ISO) |
 | `backtest.end_date` | string | `"2024-06-01T00:00:00Z"` | Backtest end (UTC ISO) |
-| `backtest.slippage_pct` | string | `"0.001"` | Slippage per trade |
 | `backtest.data_path` | string | `"historical_data"` | Parquet/CSV data directory |
 
 ### ML

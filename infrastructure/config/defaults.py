@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
 
 """Safe default constants for the N1V2 configuration system.
 
@@ -19,8 +18,6 @@ Pydantic v2 can coerce them automatically.
 DEFAULT_EXCHANGE_API_KEY: str = ""
 DEFAULT_EXCHANGE_API_SECRET: str = ""
 DEFAULT_EXCHANGE_BASE_URL: str = ""
-DEFAULT_EXCHANGE_TIMEOUT_MS: int = 30_000
-DEFAULT_EXCHANGE_MAX_RETRIES: int = 3
 
 # ---------------------------------------------------------------------------
 # Trading
@@ -40,7 +37,6 @@ DEFAULT_RISK_CIRCUIT_BREAKER_DRAWDOWN_PCT: Decimal = Decimal("0.10")
 DEFAULT_RISK_RISK_PER_TRADE_PCT: Decimal = Decimal("0.02")
 DEFAULT_RISK_TARGET_VOLATILITY: Decimal = Decimal("0.02")
 DEFAULT_RISK_ATR_MULTIPLIER: Decimal = Decimal("2.0")
-DEFAULT_RISK_REWARD_RISK_RATIO: Decimal = Decimal("2.0")
 DEFAULT_RISK_FIXED_STOP_PCT: Decimal = Decimal("0.02")
 DEFAULT_RISK_MAX_DAILY_LOSS_USDT: Decimal = Decimal("1000.00")
 DEFAULT_RISK_MIN_ML_CONFIDENCE: Decimal = Decimal("0.0")  # aligned with validated production config — see session handoff; 0.6 would create a dead zone with ml_contradiction_threshold=0.40 if config/default.json is ever absent
@@ -75,7 +71,6 @@ DEFAULT_ML_USE_REGIME_SCALING: bool = True
 # ---------------------------------------------------------------------------
 DEFAULT_BACKTEST_START_DATE: None = None
 DEFAULT_BACKTEST_END_DATE: None = None
-DEFAULT_BACKTEST_SLIPPAGE_PCT: str = "0.001"
 DEFAULT_BACKTEST_DATA_PATH: str = "historical_data"
 DEFAULT_BACKTEST_REPORTS_DIR: str = "reports"
 
@@ -83,10 +78,6 @@ DEFAULT_BACKTEST_REPORTS_DIR: str = "reports"
 # Observability
 # ---------------------------------------------------------------------------
 DEFAULT_OBSERVABILITY_LOG_LEVEL: str = "INFO"
-DEFAULT_OBSERVABILITY_PROMETHEUS_ENABLED: bool = False
-DEFAULT_OBSERVABILITY_PROMETHEUS_PORT: int = 9090
-DEFAULT_OBSERVABILITY_OTEL_ENABLED: bool = False
-DEFAULT_OBSERVABILITY_OTEL_ENDPOINT: str = ""
 
 # ---------------------------------------------------------------------------
 # Notifier
@@ -100,7 +91,6 @@ DEFAULT_NOTIFIER_RETRY_BASE_DELAY_SECONDS: float = 1.0
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
-DEFAULT_API_ENABLED: bool = True
 DEFAULT_API_HOST: str = "0.0.0.0"
 DEFAULT_API_PORT: int = 8080
 DEFAULT_API_API_KEY: str = ""
@@ -110,8 +100,7 @@ DEFAULT_API_SIGNAL_BUFFER_SIZE: int = 100
 # ---------------------------------------------------------------------------
 # Security
 # ---------------------------------------------------------------------------
-DEFAULT_SECURITY_SANITIZE_INPUTS: bool = True
-DEFAULT_SECURITY_MAX_INPUT_LENGTH: int = 1024
+# (no leaves — sanitizer uses per-call hardcoded limits; no config leaves remain)
 
 # ---------------------------------------------------------------------------
 # Cache
@@ -151,11 +140,9 @@ DEFAULT_EXECUTION_SIGNAL_REPLACEMENT_MIN_HOLDING_BARS: int = 4
 # ---------------------------------------------------------------------------
 # Optimizer
 # ---------------------------------------------------------------------------
-DEFAULT_OPTIMIZER_ENABLED: bool = False
 DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 50
 DEFAULT_OPTIMIZER_RANDOM_SEED: int = 42
 DEFAULT_OPTIMIZER_TARGET_METRIC: str = "sharpe_ratio"
-DEFAULT_OPTIMIZER_SEARCH_STRATEGY: str = "random"
 DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS: int = 1
 
 # ---------------------------------------------------------------------------
@@ -163,17 +150,3 @@ DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS: int = 1
 # ---------------------------------------------------------------------------
 DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS: int = 30
 DEFAULT_CORE_MAX_RESTART_ATTEMPTS: int = 3
-
-# ---------------------------------------------------------------------------
-# Strategy
-# ---------------------------------------------------------------------------
-DEFAULT_STRATEGY: dict[str, Any] = {
-    "ema_cross": {"fast_period": 12, "slow_period": 26, "ml_weight": Decimal("0.3")},
-    "rsi": {"period": 14, "oversold": Decimal("30"), "overbought": Decimal("70"), "ml_weight": Decimal("0.3")},
-    "macd": {"fast_period": 12, "slow_period": 26, "signal_period": 9, "ml_weight": Decimal("0.3")},
-    "bollinger": {"period": 20, "num_std": Decimal("2.0"), "ml_weight": Decimal("0.3")},
-    "atr_breakout": {"atr_period": 14, "lookback": 20, "atr_multiplier": Decimal("1.5"), "ml_weight": Decimal("0.3")},
-    "donchian": {"period": 20, "ml_weight": Decimal("0.3")},
-    "vwap_pullback": {"vwap_period": 20, "pullback_threshold": Decimal("0.005"), "extension_threshold": Decimal("0.01"), "ml_weight": Decimal("0.3")},
-    "obv": {"obv_ema_period": 20, "ml_weight": Decimal("0.3")},
-}
