@@ -18,8 +18,8 @@ Historical: IHistoricalDataProvider.fetch(symbol, timeframe, start, end) → lis
   ├── CSV fallback — reads from historical_data/ if no parquet exists
   └── CCXT-backed fetcher — live exchange API (for warmup/refresh)
 
-Live: ILiveDataProvider.subscribe(symbol, timeframe, callback)
-  └── LiveDataFeed — pub/sub via EventBus (NewBarEvent)
+Live: EventBus(EVENT_NEW_BAR) — BarOrchestrator polls exchange, publishes bars
+  └── LiveDataFeed — retained as no-op push() for backwards compat (registry removed)
 
 Caching: OHLCVCache — TTL-based bar cache
 FeatureStore: versioned, TTL-aware feature cache with typed FeatureResult objects
@@ -29,13 +29,13 @@ FeatureStore: versioned, TTL-aware feature cache with typed FeatureResult object
 
 | File | Purpose |
 |------|---------|
-| `interfaces.py` | `IHistoricalDataProvider`, `ILiveDataProvider` protocols |
-| `fetcher.py` | CCXT-backed implementations of both data provider interfaces |
+| `interfaces.py` | `IHistoricalDataProvider` protocol |
+| `fetcher.py` | (empty — historical CCXT fetcher removed) |
 | `historical.py` | Parquet-preferred file loader with CSV fallback and pagination |
 | `loader.py` | `ParquetDataLoader` — optimized parquet reader via `pd.read_parquet` in `asyncio.to_thread` |
 | `cache.py` | `OHLCVCache` — TTL-based in-memory bar cache |
 | `feature_store.py` | Versioned, TTL-aware feature cache with typed `FeatureResult` objects |
-| `feed.py` | `LiveDataFeed` — live bar pub/sub via EventBus |
+| `feed.py` | `LiveDataFeed` — no-op push() (bars flow via EventBus) |
 | `timeframe.py` | Multi-timeframe alignment, resampling, and bar synchronization |
 | `exceptions.py` | `DataUnavailableError`, `StaleDataError`, `RateLimitError` |
 

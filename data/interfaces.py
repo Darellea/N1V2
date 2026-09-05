@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Awaitable, Callable, List, Protocol, runtime_checkable
+from typing import List, Protocol, runtime_checkable
 
 from infrastructure.enums import Timeframe
 from infrastructure.types import OHLCV
@@ -41,31 +41,3 @@ class IHistoricalDataProvider(Protocol):
         ...  # pragma: no cover
 
 
-@runtime_checkable
-class ILiveDataProvider(Protocol):
-    """Protocol for subscribing to live OHLCV data."""
-
-    async def subscribe(
-        self,
-        symbol: str,
-        timeframe: Timeframe,
-        callback: Callable[[List[OHLCV]], Awaitable[None]],
-    ) -> None:
-        """Register *callback* to receive new bars for *symbol* / *timeframe*.
-
-        Args:
-            symbol: Trading pair to subscribe to.
-            timeframe: Candle granularity.
-            callback: Async callable invoked with new bars.
-
-        Raises:
-            DataFetchError: If *symbol* is already subscribed.
-        """
-        ...  # pragma: no cover
-
-    async def unsubscribe(self, symbol: str) -> None:
-        """Remove the subscription for *symbol*.
-
-        No-op if *symbol* is not subscribed.
-        """
-        ...  # pragma: no cover
