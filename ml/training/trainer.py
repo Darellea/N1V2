@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-"""Model training pipeline for regime classifier and signal filter.
+"""Model training pipeline for the signal filter.
 
 This module provides the ``TrainingResult`` frozen dataclass and
-``ModelTrainer`` class for fitting scikit-learn RandomForest models
-on a ``TrainingDataset`` and serialising the fitted artifacts as
-joblib dumps.
+``ModelTrainer`` class for fitting a scikit-learn RandomForest model
+on a ``TrainingDataset`` and serialising the fitted artifact as a
+joblib dump.
+
+The regime classifier RF was retired (serving uses a direct
+ADX/volatility rule — see ``ml/models/regime.py`` — and no comparison
+harness exists, so training it was pure wasted compute/storage).
+Its historical artifact is left on disk, untouched.
 
 Training is offline only — never imported during LIVE or PAPER trading.
 """
@@ -31,37 +36,30 @@ class TrainingResult:
     """Frozen container for the output of a training run.
 
     Attributes:
-        regime_classifier_path: Absolute path to the saved
-            ``regime_classifier.joblib`` artifact.
         signal_filter_path: Absolute path to the saved
             ``signal_filter.joblib`` artifact.
-        regime_train_samples: Number of training samples used for the
-            regime classifier.
         signal_train_samples: Number of training samples used for the
             signal filter.
         training_timestamp: ISO 8601 UTC timestamp of when training
             completed.
     """
 
-    regime_classifier_path: str
     signal_filter_path: str
-    regime_train_samples: int
     signal_train_samples: int
     training_timestamp: str
 
 
 class ModelTrainer:
-    """Fits and serialises regime and signal-filter Random Forest models.
+    """Fits and serialises the signal-filter Random Forest model.
 
     The training pipeline:
 
     1. Validates the dataset is non-empty.
     2. Consumes ``DatasetBuilder``'s per-symbol 80/20 train/test split
        (temporal order preserved; see ``TrainingDataset``).
-    3. Fits ``_train_regime_classifier()`` and
-       ``_train_signal_filter()`` on the train split.
-    4. Saves each fitted model via ``_save_artifact()``.
-    5. Returns a ``TrainingResult`` with paths and metadata.
+    3. Fits ``_train_signal_filter()`` on the train split.
+    4. Saves the fitted model via ``_save_artifact()``.
+    5. Returns a ``TrainingResult`` with path and metadata.
 
     Evaluation metrics are the responsibility of ``ModelEvaluator``
     (Phase 3) — only sample counts are logged here.
@@ -85,7 +83,7 @@ class ModelTrainer:
                 labels.
 
         Returns:
-            A ``TrainingResult`` with paths to the saved artifacts and
+            A ``TrainingResult`` with the path to the saved artifact and
             metadata.
 
         Raises:
@@ -100,21 +98,6 @@ class ModelTrainer:
             symbol_count=dataset.symbol_count,
             timeframe=dataset.timeframe,
         )
-
-        # ── Regime classifier ──────────────────────────────────────────
-        # Per-symbol split already applied by DatasetBuilder
-        regime_model = self._train_regime_classifier(
-            dataset.features_train, dataset.regime_labels_train,
-        )
-
-        logger.info(
-            "model_trained",
-            model_name="regime_classifier",
-            train_samples=len(dataset.features_train),
-            test_samples=len(dataset.features_test),
-        )
-
-        regime_path = self._save_artifact(regime_model, "regime_classifier")
 
         # ── Signal filter ──────────────────────────────────────────────
         # Per-symbol split already applied by DatasetBuilder
@@ -132,35 +115,10 @@ class ModelTrainer:
         signal_path = self._save_artifact(signal_model, "signal_filter")
 
         return TrainingResult(
-            regime_classifier_path=regime_path,
             signal_filter_path=signal_path,
-            regime_train_samples=len(dataset.regime_labels_train),
             signal_train_samples=len(dataset.signal_labels_train),
             training_timestamp=datetime.now(UTC).isoformat(),
         )
-
-    def _train_regime_classifier(
-        self,
-        X_train: np.ndarray,
-        y_train: np.ndarray,
-    ) -> RandomForestClassifier:
-        """Fit a Random Forest for regime classification.
-
-        Args:
-            X_train: Training feature matrix, shape ``(N, 21)``.
-            y_train: Training regime labels, shape ``(N,)``.
-
-        Returns:
-            A fitted ``RandomForestClassifier``.
-        """
-        model = RandomForestClassifier(
-            n_estimators=100,
-            max_depth=10,
-            random_state=42,
-            n_jobs=-1,
-        )
-        model.fit(X_train, y_train)
-        return model
 
     def _train_signal_filter(
         self,
@@ -202,7 +160,7 @@ class ModelTrainer:
 
         Args:
             model: A fitted scikit-learn estimator.
-            name: Base name for the file (e.g. ``"regime_classifier"``).
+            name: Base name for the file (e.g. ``"signal_filter"``).
                 The extension ``.joblib`` is appended automatically.
 
         Returns:

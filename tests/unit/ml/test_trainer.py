@@ -97,31 +97,16 @@ class TestTrainingResult:
     def test_training_result_frozen(self) -> None:
         """Verify ``TrainingResult`` cannot be mutated after creation."""
         result = TrainingResult(
-            regime_classifier_path="/tmp/reg.joblib",
             signal_filter_path="/tmp/sig.joblib",
-            regime_train_samples=100,
             signal_train_samples=100,
             training_timestamp=datetime.now(UTC).isoformat(),
         )
         with pytest.raises(FrozenInstanceError):
-            result.regime_classifier_path = "/new/path"  # type: ignore[misc]
+            result.signal_filter_path = "/new/path"  # type: ignore[misc]
 
 
 class TestModelTrainer:
     """Tests for the ``ModelTrainer`` class."""
-
-    def test_trainer_produces_regime_joblib(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """Training saves ``regime_classifier.joblib`` on disk."""
-        dataset = _make_dataset(n=200)
-        trainer = ModelTrainer(models_dir=str(tmp_path))
-        result = trainer.train(dataset)
-
-        saved_path = Path(result.regime_classifier_path)
-        assert saved_path.exists()
-        assert saved_path.name == "regime_classifier.joblib"
 
     def test_trainer_produces_signal_filter_joblib(
         self,
@@ -145,13 +130,9 @@ class TestModelTrainer:
         trainer = ModelTrainer(models_dir=str(tmp_path))
         result = trainer.train(dataset)
 
-        artifact = joblib.load(result.regime_classifier_path)
+        artifact = joblib.load(result.signal_filter_path)
         assert isinstance(artifact, dict)
         assert "model" in artifact
-
-        artifact2 = joblib.load(result.signal_filter_path)
-        assert isinstance(artifact2, dict)
-        assert "model" in artifact2
 
     def test_artifact_has_model_version_string(
         self,
@@ -162,26 +143,12 @@ class TestModelTrainer:
         trainer = ModelTrainer(models_dir=str(tmp_path))
         result = trainer.train(dataset)
 
-        artifact = joblib.load(result.regime_classifier_path)
+        artifact = joblib.load(result.signal_filter_path)
         version = artifact["model_version"]
         assert isinstance(version, str)
         assert len(version) > 0
         # Verify it is parseable as an ISO timestamp
         datetime.fromisoformat(version)
-
-    def test_regime_model_has_predict_method(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """Loaded regime model responds to ``.predict()``."""
-        dataset = _make_dataset(n=200)
-        trainer = ModelTrainer(models_dir=str(tmp_path))
-        result = trainer.train(dataset)
-
-        artifact = joblib.load(result.regime_classifier_path)
-        model = artifact["model"]
-        assert hasattr(model, "predict")
-        assert callable(model.predict)
 
     def test_signal_model_has_predict_proba_method(
         self,
@@ -240,7 +207,7 @@ class TestModelTrainer:
         result = trainer.train(dataset)
 
         # Training set max should be <= test set min (monotonic feature)
-        assert features_train.shape[0] == result.regime_train_samples
+        assert features_train.shape[0] == result.signal_train_samples
         assert features_train[-1, 0] <= features_test[0, 0], (
             "Train samples appear after test samples — time ordering violated"
         )
@@ -269,8 +236,8 @@ class TestModelTrainer:
         trainer.train(dataset)
 
         assert models_dir.exists()
-        assert (models_dir / "regime_classifier.joblib").exists()
         assert (models_dir / "signal_filter.joblib").exists()
+        assert not (models_dir / "regime_classifier.joblib").exists()
 
     def test_training_result_timestamp_utc_iso(
         self,
@@ -299,7 +266,6 @@ class TestModelTrainer:
         result = trainer.train(dataset)
 
         expected_train = int(n * 0.8)
-        assert result.regime_train_samples == expected_train
         assert result.signal_train_samples == expected_train
         assert isinstance(result.training_timestamp, str)
         assert len(result.training_timestamp) > 0

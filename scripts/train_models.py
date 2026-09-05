@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Standalone CLI entry point for training regime classifier and signal filter models.
+"""Standalone CLI entry point for training the signal filter model.
 
 Usage:
     python scripts/train_models.py
@@ -9,10 +9,13 @@ Usage:
 
 This script:
     1. Builds a TrainingDataset from parquet files
-    2. Trains both models via ModelTrainer
-    3. Evaluates both models via ModelEvaluator on held-out test split
+    2. Trains the signal filter via ModelTrainer
+    3. Evaluates the signal filter via ModelEvaluator on held-out test split
     4. Logs a structured summary of results
     5. Exits with code 0 on success, 1 on any failure
+
+(The regime classifier RF was retired — serving uses a direct rule;
+see ``ml/training/trainer.py``. Only the signal filter is trained here.)
 """
 
 import argparse
@@ -32,7 +35,7 @@ logger = structlog.get_logger(__name__)
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Train regime classifier and signal filter models.",
+        description="Train the signal filter model.",
     )
     parser.add_argument(
         "--timeframe",
@@ -97,35 +100,29 @@ def main() -> None:
         timeframe=dataset.timeframe,
     )
 
-    # ── Step 2: Train models ───────────────────────────────────────────
+    # ── Step 2: Train model ────────────────────────────────────────────
     trainer = ModelTrainer(models_dir=models_dir)
     result = trainer.train(dataset)
 
     logger.info(
         "script_training_complete",
-        regime_classifier_path=result.regime_classifier_path,
         signal_filter_path=result.signal_filter_path,
-        regime_train_samples=result.regime_train_samples,
         signal_train_samples=result.signal_train_samples,
     )
 
-    # ── Step 3: Evaluate models ────────────────────────────────────────
+    # ── Step 3: Evaluate model ─────────────────────────────────────────
     # Consume DatasetBuilder's per-symbol 80/20 splits directly (dataset.py).
-    X_reg_test, y_reg_test = dataset.features_test, dataset.regime_labels_test
     X_sig_test, y_sig_test = dataset.features_test, dataset.signal_labels_test
 
-    # Load saved artifacts
-    regime_artifact = joblib.load(result.regime_classifier_path)
+    # Load saved artifact
     signal_artifact = joblib.load(result.signal_filter_path)
-    regime_model = regime_artifact["model"]
     signal_model = signal_artifact["model"]
 
     evaluator = ModelEvaluator()
-    regime_metrics = evaluator.evaluate_regime(regime_model, X_reg_test, y_reg_test)
     signal_metrics = evaluator.evaluate_signal(signal_model, X_sig_test, y_sig_test)
 
-    # ── Step 4: Write provenance manifests (sidecars) ─────────────────
-    # One JSON per artifact — hash, git commit, config, data source, metrics.
+    # ── Step 4: Write provenance manifest (sidecar) ──────────────────
+    # One JSON for the artifact — hash, git commit, config, data source, metrics.
     # Failures here must not fail training; manifests are auxiliary.
     try:
         # Use the builder's config if present, else load default config best-effort
@@ -138,22 +135,17 @@ def main() -> None:
             except Exception:
                 cfg = None
 
-        for name, path in (
-            ("regime_classifier", result.regime_classifier_path),
-            ("signal_filter", result.signal_filter_path),
-        ):
-            manifest = build_artifact_manifest(
-                artifact_path=path,
-                artifact_name=name,
-                config=cfg,
-                dataset=dataset,
-                data_dir=data_dir,
-                timeframe=args.timeframe,
-                regime_metrics=regime_metrics,
-                signal_metrics=signal_metrics,
-            )
-            manifest_path = str(Path(path).parent / f"{name}.manifest.json")
-            write_manifest(manifest, manifest_path)
+        manifest = build_artifact_manifest(
+            artifact_path=result.signal_filter_path,
+            artifact_name="signal_filter",
+            config=cfg,
+            dataset=dataset,
+            data_dir=data_dir,
+            timeframe=args.timeframe,
+            signal_metrics=signal_metrics,
+        )
+        manifest_path = str(Path(result.signal_filter_path).parent / "signal_filter.manifest.json")
+        write_manifest(manifest, manifest_path)
     except Exception as exc:  # noqa: BLE001 — manifest is best-effort
         logger.warning("model_manifest_write_failed", error=str(exc))
 
@@ -163,11 +155,8 @@ def main() -> None:
         timeframe=args.timeframe,
         sample_count=dataset.sample_count,
         symbol_count=dataset.symbol_count,
-        regime_accuracy=regime_metrics.accuracy,
-        regime_roc_auc=regime_metrics.roc_auc_ovr,
         signal_accuracy=signal_metrics.accuracy,
         signal_roc_auc=signal_metrics.roc_auc,
-        regime_model_path=result.regime_classifier_path,
         signal_model_path=result.signal_filter_path,
     )
 

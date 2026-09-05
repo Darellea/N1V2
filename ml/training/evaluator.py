@@ -72,6 +72,12 @@ class ModelEvaluator:
     ) -> RegimeMetrics:
         """Evaluate a fitted regime classifier on held-out test data.
 
+        .. note::
+            Dormant — retained as a generic offline utility only. The
+            regime classifier RF was retired (no caller trains it anymore;
+            serving uses a direct rule), so nothing invokes this method in
+            the current pipeline.
+
         Args:
             model: A fitted scikit-learn estimator with ``.predict()``
                 and ``.predict_proba()`` methods.
