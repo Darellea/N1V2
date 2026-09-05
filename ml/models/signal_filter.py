@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Signal filter wrapping a scikit-learn GradientBoostingClassifier."""
+"""Signal filter wrapping a scikit-learn RandomForestClassifier."""
 
 import asyncio
 import warnings
@@ -37,7 +37,7 @@ def _predict_proba_safe(model: object, X: np.ndarray) -> np.ndarray:
 
 
 class SignalFilterModel(SignalFilterProtocol):
-    """Wraps a ``GradientBoostingClassifier`` for signal confidence scoring.
+    """Wraps a ``RandomForestClassifier`` for signal confidence scoring.
 
     Cold start: if no model is loaded, ``filter()`` returns ``0.0`` and logs
     a warning.

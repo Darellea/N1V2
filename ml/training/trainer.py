@@ -18,7 +18,6 @@ import joblib
 import numpy as np
 import structlog
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import train_test_split
 
 from ml.training.dataset import TrainingDataset
 
@@ -57,10 +56,10 @@ class ModelTrainer:
     The training pipeline:
 
     1. Validates the dataset is non-empty.
-    2. Splits data into 80 % train / 20 % test (time-ordered,
-       ``shuffle=False``).
+    2. Consumes ``DatasetBuilder``'s per-symbol 80/20 train/test split
+       (temporal order preserved; see ``TrainingDataset``).
     3. Fits ``_train_regime_classifier()`` and
-       ``_train_signal_filter()``.
+       ``_train_signal_filter()`` on the train split.
     4. Saves each fitted model via ``_save_artifact()``.
     5. Returns a ``TrainingResult`` with paths and metadata.
 

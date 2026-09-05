@@ -37,10 +37,6 @@ OHLCV bars → FeatureEngineer.compute()
 | `models/signal_filter.py` | `SignalFilterModel` — signal quality prediction (RandomForest) |
 | `serving/predictor.py` | `MLPredictor` — central inference entry point with caching, timeouts, semaphore |
 | `serving/cache.py` | `PredictionCache` — TTL-based cache keyed by `feature_hash` |
-| `trainer.py` | Training orchestration and experiment tracking |
-| `model_loader.py` | Load persisted models from disk |
-| `model_monitor.py` | Performance and latency monitoring |
-| `pipeline.py` | End-to-end ML pipeline composition |
 
 ## Feature Engineering
 

@@ -64,9 +64,10 @@ class MLPredictor:
         features = await asyncio.to_thread(self._engineer.compute, bars)
         last_features = features[-1, :] if features.shape[0] > 0 else features
 
-        # 2. Feature hash
+        # 2. Feature hash — byte-stable contract: raw float32 bytes, not
+        # ``str()`` repr, so the key is independent of float formatting.
         feature_hash = hashlib.sha256(
-            str(last_features.tolist()).encode("utf-8")
+            np.ascontiguousarray(last_features, dtype=np.float32).tobytes()
         ).hexdigest()
 
         # 3. Check cache

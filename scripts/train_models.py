@@ -21,7 +21,6 @@ from pathlib import Path
 
 import joblib  # type: ignore[import-untyped]
 import structlog
-from sklearn.model_selection import train_test_split  # type: ignore[import-untyped]
 
 from ml.training.dataset import DatasetBuilder, TrainingDataset
 from ml.training.evaluator import ModelEvaluator
@@ -29,8 +28,6 @@ from ml.training.manifest import build_artifact_manifest, write_manifest
 from ml.training.trainer import ModelTrainer
 
 logger = structlog.get_logger(__name__)
-
-_TRAIN_TEST_SPLIT: float = 0.2
 
 
 def _parse_args() -> argparse.Namespace:
@@ -113,20 +110,9 @@ def main() -> None:
     )
 
     # ── Step 3: Evaluate models ────────────────────────────────────────
-    # Reconstruct test split using the same logic as ModelTrainer
-    # (train_test_split with shuffle=False, test_size=0.2).
-    _, X_reg_test, _, y_reg_test = train_test_split(
-        dataset.features,
-        dataset.regime_labels,
-        test_size=_TRAIN_TEST_SPLIT,
-        shuffle=False,
-    )
-    _, X_sig_test, _, y_sig_test = train_test_split(
-        dataset.features,
-        dataset.signal_labels,
-        test_size=_TRAIN_TEST_SPLIT,
-        shuffle=False,
-    )
+    # Consume DatasetBuilder's per-symbol 80/20 splits directly (dataset.py).
+    X_reg_test, y_reg_test = dataset.features_test, dataset.regime_labels_test
+    X_sig_test, y_sig_test = dataset.features_test, dataset.signal_labels_test
 
     # Load saved artifacts
     regime_artifact = joblib.load(result.regime_classifier_path)

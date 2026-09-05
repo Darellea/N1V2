@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import numpy as np
+
 from infrastructure.config.models import N1V2Config
 from infrastructure.enums import RegimeLabel, SignalType, SignalStrength, Timeframe
 from infrastructure.signals import TradingSignal
@@ -92,7 +94,7 @@ class TestMLPredictor:
         bars = OHLCVFactory.build_sequence(n=50)
         features = predictor._engineer.compute(bars)
         last_features = features[-1, :]
-        feature_hash = hashlib.sha256(str(last_features.tolist()).encode("utf-8")).hexdigest()
+        feature_hash = hashlib.sha256(np.ascontiguousarray(last_features, dtype=np.float32).tobytes()).hexdigest()
         cached = MLPrediction(direction=1, confidence=0.95, regime="trending_up", model_version="v3.0", feature_hash=feature_hash)
         await prediction_cache.put(feature_hash, cached)
         result = await predictor.predict(bars, self._signal())
@@ -113,7 +115,7 @@ class TestMLPredictor:
         bars = OHLCVFactory.build_sequence(n=50)
         features = predictor._engineer.compute(bars)
         last_features = features[-1, :]
-        expected_hash = hashlib.sha256(str(last_features.tolist()).encode("utf-8")).hexdigest()
+        expected_hash = hashlib.sha256(np.ascontiguousarray(last_features, dtype=np.float32).tobytes()).hexdigest()
         with patch.object(predictor._regime_classifier, "detect", new_callable=AsyncMock), \
              patch.object(predictor._signal_filter, "filter", new_callable=AsyncMock):
             predictor._regime_classifier.detect.return_value = RegimeLabel.TRENDING_UP
@@ -121,11 +123,24 @@ class TestMLPredictor:
             result = await predictor.predict(bars, self._signal())
             assert result.feature_hash == expected_hash
 
+    async def test_feature_hash_stable_across_dtype_and_repr(self, predictor: MLPredictor) -> None:
+        """Byte contract: float64 copy of the same values must key identically (no repr dependence)."""
+        bars = OHLCVFactory.build_sequence(n=50)
+        features = predictor._engineer.compute(bars)
+        f64_copy = np.array(features[-1, :], dtype=np.float64)
+        pinned = hashlib.sha256(np.ascontiguousarray(f64_copy, dtype=np.float32).tobytes()).hexdigest()
+        with patch.object(predictor._regime_classifier, "detect", new_callable=AsyncMock), \
+             patch.object(predictor._signal_filter, "filter", new_callable=AsyncMock):
+            predictor._regime_classifier.detect.return_value = RegimeLabel.TRENDING_UP
+            predictor._signal_filter.filter.return_value = 0.8
+            result = await predictor.predict(bars, self._signal())
+            assert result.feature_hash == pinned
+
     async def test_timeout_on_regime_classifier_falls_back_to_cached(self, predictor: MLPredictor, prediction_cache: PredictionCache) -> None:
         bars = OHLCVFactory.build_sequence(n=50)
         features = predictor._engineer.compute(bars)
         last_features = features[-1, :]
-        fh = hashlib.sha256(str(last_features.tolist()).encode("utf-8")).hexdigest()
+        fh = hashlib.sha256(np.ascontiguousarray(last_features, dtype=np.float32).tobytes()).hexdigest()
         cached = MLPrediction(direction=0, confidence=0.5, regime="ranging", model_version="v3.0", feature_hash=fh)
         await prediction_cache.put(fh, cached)
         with patch.object(predictor._regime_classifier, "detect", side_effect=asyncio.TimeoutError()):
@@ -151,7 +166,7 @@ class TestMLPredictor:
         bars = OHLCVFactory.build_sequence(n=50)
         features = predictor._engineer.compute(bars)
         last_features = features[-1, :]
-        fh = hashlib.sha256(str(last_features.tolist()).encode("utf-8")).hexdigest()
+        fh = hashlib.sha256(np.ascontiguousarray(last_features, dtype=np.float32).tobytes()).hexdigest()
         cached = MLPrediction(direction=1, confidence=0.9, regime="trending_up", model_version="v3.0", feature_hash=fh)
         await prediction_cache.put(fh, cached)
         with patch.object(predictor._regime_classifier, "detect", new_callable=AsyncMock) as mock_detect, \

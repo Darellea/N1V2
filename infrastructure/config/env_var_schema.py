@@ -50,11 +50,6 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     "N1V2_ML_DATA_PATH": ("ml", "data_path"),
     "N1V2_ML_MODEL_PATH": ("ml", "model_path"),
     "N1V2_ML_MAX_INFERENCE_MS": ("ml", "max_inference_ms"),
-    "N1V2_ML_CONFIDENCE_THRESHOLD": ("ml", "confidence_threshold"),
-    "N1V2_ML_REGIME_CONFIDENCE_THRESHOLD": (
-        "ml",
-        "regime_confidence_threshold",
-    ),
     "N1V2_ML_USE_REGIME_SCALING": ("ml", "use_regime_scaling"),
     # ------------------------------------------------------------------
     # Strategy — roster/timeframe canonical (CFG-01/02)
