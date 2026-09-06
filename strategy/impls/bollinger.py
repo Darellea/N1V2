@@ -12,6 +12,7 @@ from infrastructure.events import EventBus
 from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import MarketTime, SignalContext, WallClockTime
+from ml.serving.blending import blend_confidence
 from strategy.base import BaseStrategy
 from strategy.indicators import sma, std_dev
 
@@ -148,11 +149,9 @@ class BollingerStrategy(BaseStrategy):
             technical_confidence *= regime_penalty
 
             # -- blend with ML confidence ------------------------------------
-            confidence = (
-                technical_confidence * (Decimal("1") - self._ml_weight)
-                + ml_confidence * self._ml_weight
+            confidence = blend_confidence(
+                technical_confidence, ml_confidence, self._ml_weight
             )
-            confidence = max(Decimal("0.0"), min(confidence, Decimal("1.0")))
 
             if confidence == Decimal("0.0"):
                 return []
