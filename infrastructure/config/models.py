@@ -46,11 +46,15 @@ from infrastructure.config.defaults import (
     DEFAULT_EXECUTION_SIGNAL_REPLACEMENT_MIN_HOLDING_BARS,
     DEFAULT_ML_DATA_PATH,
     DEFAULT_ML_FEATURE_STORE_TTL_SECONDS,
+    DEFAULT_ML_LABEL_FORWARD_BARS,
+    DEFAULT_ML_LABEL_RETURN_THRESHOLD,
     DEFAULT_ML_MAX_INFERENCE_MS,
     DEFAULT_ML_MODEL_DIR,
     DEFAULT_ML_MODEL_PATH,
     DEFAULT_ML_PREDICTION_CACHE_MAX_SIZE,
     DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS,
+    DEFAULT_ML_REGIME_ADX_THRESHOLD,
+    DEFAULT_ML_REGIME_VOLATILITY_THRESHOLD,
     DEFAULT_ML_USE_REGIME_SCALING,
     DEFAULT_NOTIFIER_COOLDOWN_SECONDS,
     DEFAULT_NOTIFIER_DISCORD_WEBHOOK_URL,
@@ -83,10 +87,14 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT,
     DEFAULT_RISK_MIN_REWARD_RISK_RATIO,
     DEFAULT_RISK_RR_TOLERANCE,
+    DEFAULT_RISK_SIZING_ALGORITHM,
+    DEFAULT_RISK_STOP_CALCULATOR,
+    DEFAULT_RISK_MIN_STOP_DISTANCE_PCT,
     DEFAULT_RISK_PARTIAL_TAKE_PROFIT_ENABLED,
     DEFAULT_RISK_PARTIAL_TAKE_PROFIT_FRACTION,
     DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT,
     DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER,
+    DEFAULT_STRATEGY_MAX_SIGNALS_PER_CYCLE,
     DEFAULT_TRADING_MAX_OPEN_POSITIONS,
     DEFAULT_TRADING_MODE,
     DEFAULT_TRADING_SYMBOLS,
@@ -137,9 +145,9 @@ class RiskConfig(BaseModel):
     max_total_exposure_pct: Decimal = DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT
     min_reward_risk_ratio: Decimal = DEFAULT_RISK_MIN_REWARD_RISK_RATIO
     rr_tolerance: Decimal = DEFAULT_RISK_RR_TOLERANCE
-    sizing_algorithm: str = "kelly"
-    stop_calculator: str = "atr"
-    min_stop_distance_pct: Decimal = Decimal("0.005")
+    sizing_algorithm: str = DEFAULT_RISK_SIZING_ALGORITHM
+    stop_calculator: str = DEFAULT_RISK_STOP_CALCULATOR
+    min_stop_distance_pct: Decimal = DEFAULT_RISK_MIN_STOP_DISTANCE_PCT
     trailing_stop_activation_pct: Decimal = DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT
     trailing_stop_atr_multiplier: Decimal = DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER
     partial_take_profit_enabled: bool = DEFAULT_RISK_PARTIAL_TAKE_PROFIT_ENABLED
@@ -177,10 +185,10 @@ class MLConfig(BaseModel):
     prediction_cache_max_size: int = DEFAULT_ML_PREDICTION_CACHE_MAX_SIZE
     model_dir: Path = Path(DEFAULT_ML_MODEL_DIR)
     use_regime_scaling: bool = DEFAULT_ML_USE_REGIME_SCALING
-    regime_adx_threshold: float = 25.0
-    regime_volatility_threshold: float = 0.03
-    label_forward_bars: int = 5
-    label_return_threshold: float = 0.008
+    regime_adx_threshold: float = DEFAULT_ML_REGIME_ADX_THRESHOLD
+    regime_volatility_threshold: float = DEFAULT_ML_REGIME_VOLATILITY_THRESHOLD
+    label_forward_bars: int = DEFAULT_ML_LABEL_FORWARD_BARS
+    label_return_threshold: float = DEFAULT_ML_LABEL_RETURN_THRESHOLD
 
 
 class BacktestConfig(BaseModel):
@@ -410,7 +418,7 @@ class StrategyConfig(BaseModel):
                 raise ValueError(f"Cannot coerce {type(item)} to Timeframe")
         return result
 
-    max_signals_per_cycle: int = 10
+    max_signals_per_cycle: int = DEFAULT_STRATEGY_MAX_SIGNALS_PER_CYCLE
 
     # Per-strategy parameter sub-configs
     ema_cross: EMACrossConfig = EMACrossConfig()

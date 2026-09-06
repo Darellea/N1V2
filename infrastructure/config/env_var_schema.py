@@ -24,6 +24,17 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     # ------------------------------------------------------------------
     # Execution
     # ------------------------------------------------------------------
+    "N1V2_EXECUTION_TAKER_FEE_PCT": ("execution", "taker_fee_pct"),
+    "N1V2_EXECUTION_MAKER_FEE_PCT": ("execution", "maker_fee_pct"),
+    "N1V2_EXECUTION_PAPER_SLIPPAGE_PCT": ("execution", "paper_slippage_pct"),
+    "N1V2_EXECUTION_BACKTEST_SLIPPAGE_ATR_MULTIPLIER": (
+        "execution",
+        "backtest_slippage_atr_multiplier",
+    ),
+    "N1V2_EXECUTION_WS_POLL_INTERVAL_SECONDS": (
+        "execution",
+        "ws_poll_interval_seconds",
+    ),
     "N1V2_EXECUTION_IDEMPOTENCY_TTL_SECONDS": (
         "execution",
         "idempotency_ttl_seconds",
@@ -120,6 +131,7 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
         "portfolio",
         "snapshot_interval_seconds",
     ),
+    "N1V2_PORTFOLIO_INITIAL_CASH": ("portfolio", "initial_cash"),
     # ------------------------------------------------------------------
     # Optimizer
     # ------------------------------------------------------------------

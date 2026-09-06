@@ -27,13 +27,13 @@ class PredictionCache:
         self._max_size: int = (
             max_size
             if max_size is not None
-            else int(getattr(config.ml, "prediction_cache_max_size", 1000))
+            else int(config.ml.prediction_cache_max_size)
         )
         self._store: OrderedDict[str, tuple[MLPrediction, datetime]] = OrderedDict()
         logger.info(
             "prediction_cache_init",
             max_size=self._max_size,
-            ttl_seconds=getattr(config.ml, "prediction_cache_ttl_seconds", 3600),
+            ttl_seconds=config.ml.prediction_cache_ttl_seconds,
         )
 
     async def put(self, feature_hash: str, prediction: MLPrediction) -> None:

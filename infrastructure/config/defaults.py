@@ -47,6 +47,9 @@ DEFAULT_RISK_MAX_SYMBOL_EXPOSURE_PCT: Decimal = Decimal("0.20")
 DEFAULT_RISK_MAX_TOTAL_EXPOSURE_PCT: Decimal = Decimal("0.80")
 DEFAULT_RISK_MIN_REWARD_RISK_RATIO: Decimal = Decimal("1.5")
 DEFAULT_RISK_RR_TOLERANCE: Decimal = Decimal("0.05")
+DEFAULT_RISK_SIZING_ALGORITHM: str = "kelly"
+DEFAULT_RISK_STOP_CALCULATOR: str = "atr"
+DEFAULT_RISK_MIN_STOP_DISTANCE_PCT: Decimal = Decimal("0.005")
 DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT: Decimal = Decimal("0.01")
 DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER: Decimal = Decimal("2.0")
 DEFAULT_RISK_PARTIAL_TAKE_PROFIT_ENABLED: bool = False
@@ -63,6 +66,10 @@ DEFAULT_ML_PREDICTION_CACHE_TTL_SECONDS: int = 3600
 DEFAULT_ML_PREDICTION_CACHE_MAX_SIZE: int = 1000
 DEFAULT_ML_MODEL_DIR: str = "models/"
 DEFAULT_ML_USE_REGIME_SCALING: bool = True
+DEFAULT_ML_REGIME_ADX_THRESHOLD: float = 25.0
+DEFAULT_ML_REGIME_VOLATILITY_THRESHOLD: float = 0.03
+DEFAULT_ML_LABEL_FORWARD_BARS: int = 5
+DEFAULT_ML_LABEL_RETURN_THRESHOLD: float = 0.008
 
 # ---------------------------------------------------------------------------
 # Backtest
@@ -142,6 +149,11 @@ DEFAULT_OPTIMIZER_MAX_ITERATIONS: int = 50
 DEFAULT_OPTIMIZER_RANDOM_SEED: int = 42
 DEFAULT_OPTIMIZER_TARGET_METRIC: str = "sharpe_ratio"
 DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS: int = 1
+
+# ---------------------------------------------------------------------------
+# Strategy
+# ---------------------------------------------------------------------------
+DEFAULT_STRATEGY_MAX_SIGNALS_PER_CYCLE: int = 10
 
 # ---------------------------------------------------------------------------
 # Core

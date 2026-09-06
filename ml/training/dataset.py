@@ -18,6 +18,12 @@ import pandas as pd
 import structlog
 
 from ml.features.engineer import FeatureEngineer
+from infrastructure.config.defaults import (
+    DEFAULT_ML_LABEL_FORWARD_BARS,
+    DEFAULT_ML_LABEL_RETURN_THRESHOLD,
+    DEFAULT_ML_REGIME_ADX_THRESHOLD,
+    DEFAULT_ML_REGIME_VOLATILITY_THRESHOLD,
+)
 from infrastructure.config.models import N1V2Config
 
 logger = structlog.get_logger(__name__)
@@ -34,8 +40,6 @@ _REQUIRED_COLUMNS: set[str] = {
 }
 
 _WARMUP_DROP_ROWS: int = 50
-_FORWARD_BARS: int = 5  # deprecated: use config.ml.label_forward_bars
-_SIGNAL_RETURN_THRESHOLD: float = 0.008  # deprecated: use config.ml.label_return_threshold
 _MIN_USABLE_ROWS: int = 100
 _FEATURE_COUNT: int = 21
 _TRAIN_TEST_SPLIT: float = 0.2
@@ -385,8 +389,8 @@ class DatasetBuilder:
         close_pct_change = np.zeros(n, dtype=np.float64)
         close_pct_change[20:] = (close[20:] - close[:-20]) / close[:-20]
 
-        adx_threshold = self._config.ml.regime_adx_threshold if self._config else 25.0
-        vol_threshold = self._config.ml.regime_volatility_threshold if self._config else 0.03
+        adx_threshold = self._config.ml.regime_adx_threshold if self._config else DEFAULT_ML_REGIME_ADX_THRESHOLD
+        vol_threshold = self._config.ml.regime_volatility_threshold if self._config else DEFAULT_ML_REGIME_VOLATILITY_THRESHOLD
 
         # Priority 1 & 2: TRENDING (ADX > threshold)
         adx_mask = adx > adx_threshold
@@ -427,8 +431,8 @@ class DatasetBuilder:
             ``usable_length = len(close) - 5`` elements.
         """
         n = len(close)
-        forward_bars = self._config.ml.label_forward_bars if self._config else _FORWARD_BARS
-        return_threshold = self._config.ml.label_return_threshold if self._config else _SIGNAL_RETURN_THRESHOLD
+        forward_bars = self._config.ml.label_forward_bars if self._config else DEFAULT_ML_LABEL_FORWARD_BARS
+        return_threshold = self._config.ml.label_return_threshold if self._config else DEFAULT_ML_LABEL_RETURN_THRESHOLD
 
         usable_len = n - forward_bars
 
