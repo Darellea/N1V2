@@ -11,7 +11,7 @@ from infrastructure.enums import SignalType, SignalStrength
 from infrastructure.exceptions import StrategyError
 from infrastructure.signals import TradingSignal
 from infrastructure.types import MLPrediction
-from strategy.signals.filter import MLConfidenceFilter
+from ml.serving.confidence_filter import MLConfidenceFilter
 from tests.factories import TradingSignalFactory
 
 
@@ -64,7 +64,7 @@ class TestMLConfidenceFilter:
         assert result[0].symbol == "BTC/USDT"
 
     # NOTE: The ``DIAG_signal_dropped_ml_confidence`` log call in
-    # ``strategy/signals/filter.py`` (around the ``continue`` for low-confidence
+    # ``ml/serving/confidence_filter.py`` (around the ``continue`` for low-confidence
     # signals) is intentionally commented out — the filter drops silently in
     # production. The previous ``test_dropped_signals_logged_at_debug`` asserted
     # a ``signal_dropped`` event with a ``confidence`` key that the code never

@@ -89,7 +89,8 @@ from risk.manager import RiskManager
 from strategy.base import BaseStrategy
 from strategy.context import SignalContextBuilder
 from strategy.signals.combiner import SignalCombiner
-from strategy.signals.filter import MLConfidenceFilter
+
+from ml.serving.confidence_filter import MLConfidenceFilter
 
 logger = structlog.get_logger(__name__)
 

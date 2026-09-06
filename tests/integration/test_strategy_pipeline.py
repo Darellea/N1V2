@@ -12,7 +12,7 @@ from infrastructure.signals import TradingSignal
 from infrastructure.types import MLPrediction, OHLCV, AccountSnapshot
 from strategy.context import SignalContextBuilder
 from strategy.regime.detector import RuleBasedRegimeDetector
-from strategy.signals.filter import MLConfidenceFilter
+from ml.serving.confidence_filter import MLConfidenceFilter
 from strategy.signals.combiner import SignalCombiner
 from tests.factories import OHLCVFactory, AccountSnapshotFactory, TradingSignalFactory, MLPredictionFactory
 

@@ -26,6 +26,7 @@ from ml.features.engineer import FeatureEngineer
 from ml.models.regime import RegimeClassifier
 from ml.models.signal_filter import SignalFilterModel
 from ml.serving.cache import PredictionCache
+from ml.serving.confidence_filter import MLConfidenceFilter
 from ml.serving.predictor import MLPredictor
 
 from risk.circuit_breaker import CircuitBreaker
@@ -43,7 +44,6 @@ from risk.stops import (
 
 from strategy.base import BaseStrategy
 from strategy.signals.combiner import SignalCombiner
-from strategy.signals.filter import MLConfidenceFilter
 
 from core.watchdog import ComponentWatchdog
 from core.bot_engine import BotEngine
