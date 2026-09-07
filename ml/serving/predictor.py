@@ -182,7 +182,7 @@ class MLPredictor:
     ) -> tuple[RegimeLabel, float]:
         """Run regime detection and signal filtering with per-step timeout."""
         timeout_s = self._config.ml.max_inference_ms / 1000.0
-        regime = await asyncio.wait_for(self._regime_classifier.detect(bars), timeout=timeout_s)
+        regime = await asyncio.wait_for(self._regime_classifier.detect(bars, features), timeout=timeout_s)
 
         # Inject the 21-column feature vector into signal metadata for the signal filter.
         # This is the only use of the enriched signal — the original signal is unchanged.

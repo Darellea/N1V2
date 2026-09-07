@@ -13,8 +13,14 @@ from infrastructure.types import OHLCV
 class RegimeDetectorProtocol(Protocol):
     """Protocol for regime detection models."""
 
-    async def detect(self, bars: list[OHLCV]) -> RegimeLabel:
-        """Classify the current market regime from OHLCV bars."""
+    async def detect(self, bars: list[OHLCV], features: np.ndarray) -> RegimeLabel:
+        """Classify the current market regime from OHLCV bars.
+
+        ``features`` is the already-computed ``FeatureEngineer`` matrix for
+        *bars* (shape ``(len(bars), n_features)``); the detector must not
+        recompute it.  ``bars`` is still passed for close-price history
+        (20-bar pct change) not present in the matrix.
+        """
         ...
 
 

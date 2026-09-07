@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -70,15 +69,12 @@ class TestRuleRegimeClassifier:
         self, classifier: RegimeClassifier
     ) -> None:
         bars = _bars()
-        with patch.object(classifier._engineer, "compute", return_value=np.zeros((0, 21))):
-            assert await classifier.detect(bars) == RegimeLabel.UNKNOWN
+        assert await classifier.detect(bars, np.zeros((0, 21))) == RegimeLabel.UNKNOWN
 
     async def test_detect_trending_up(self, classifier: RegimeClassifier) -> None:
         bars = _bars()  # last close (110) > close[-21] (100) -> pct > 0
-        with patch.object(
-            classifier._engineer, "compute", return_value=_crafted_features(30, adx=30.0, vol=0.01)
-        ):
-            assert await classifier.detect(bars) == RegimeLabel.TRENDING_UP
+        features = _crafted_features(30, adx=30.0, vol=0.01)
+        assert await classifier.detect(bars, features) == RegimeLabel.TRENDING_UP
 
     async def test_detect_trending_down(self, classifier: RegimeClassifier) -> None:
         bars = _bars()
@@ -86,36 +82,28 @@ class TestRuleRegimeClassifier:
         bars[-1] = bars[-1].__class__(
             **{**vars(bars[-1]), "close": Decimal("90.0")}  # type: ignore[arg-type]
         )
-        with patch.object(
-            classifier._engineer, "compute", return_value=_crafted_features(30, adx=30.0, vol=0.01)
-        ):
-            assert await classifier.detect(bars) == RegimeLabel.TRENDING_DOWN
+        features = _crafted_features(30, adx=30.0, vol=0.01)
+        assert await classifier.detect(bars, features) == RegimeLabel.TRENDING_DOWN
 
     async def test_detect_volatile_not_trending(self, classifier: RegimeClassifier) -> None:
         bars = _bars()
         # ADX below threshold -> not trending; vol above threshold -> VOLATILE.
-        with patch.object(
-            classifier._engineer, "compute", return_value=_crafted_features(30, adx=10.0, vol=0.05)
-        ):
-            assert await classifier.detect(bars) == RegimeLabel.VOLATILE
+        features = _crafted_features(30, adx=10.0, vol=0.05)
+        assert await classifier.detect(bars, features) == RegimeLabel.VOLATILE
 
     async def test_detect_ranging(self, classifier: RegimeClassifier) -> None:
         bars = _bars()
         # Both below thresholds -> RANGING.
-        with patch.object(
-            classifier._engineer, "compute", return_value=_crafted_features(30, adx=10.0, vol=0.01)
-        ):
-            assert await classifier.detect(bars) == RegimeLabel.RANGING
+        features = _crafted_features(30, adx=10.0, vol=0.01)
+        assert await classifier.detect(bars, features) == RegimeLabel.RANGING
 
     async def test_detect_trending_takes_priority_over_volatile(
         self, classifier: RegimeClassifier
     ) -> None:
         bars = _bars()  # pct > 0
         # High ADX and high vol -> TRENDING_UP wins (ADX takes priority over VOLATILE).
-        with patch.object(
-            classifier._engineer, "compute", return_value=_crafted_features(30, adx=30.0, vol=0.05)
-        ):
-            assert await classifier.detect(bars) == RegimeLabel.TRENDING_UP
+        features = _crafted_features(30, adx=30.0, vol=0.05)
+        assert await classifier.detect(bars, features) == RegimeLabel.TRENDING_UP
 
     async def test_detect_insufficient_history_is_not_trending(
         self, classifier: RegimeClassifier
@@ -123,10 +111,8 @@ class TestRuleRegimeClassifier:
         # Fewer than 21 bars -> pct forced to 0 and adx zeroed regardless of the
         # crafted column, so high ADX must NOT yield a trending label.
         bars = _bars(n=15)
-        with patch.object(
-            classifier._engineer, "compute", return_value=_crafted_features(15, adx=30.0, vol=0.01)
-        ):
-            assert await classifier.detect(bars) == RegimeLabel.RANGING
+        features = _crafted_features(15, adx=30.0, vol=0.01)
+        assert await classifier.detect(bars, features) == RegimeLabel.RANGING
 
     async def test_detect_matches_label_regime_rule(
         self, config: N1V2Config, engineer: FeatureEngineer
@@ -149,4 +135,4 @@ class TestRuleRegimeClassifier:
             2: RegimeLabel.TRENDING_DOWN,
             3: RegimeLabel.VOLATILE,
         }[rule_int]
-        assert await classifier.detect(bars) == expected
+        assert await classifier.detect(bars, feats) == expected

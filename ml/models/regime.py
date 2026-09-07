@@ -57,12 +57,13 @@ class RegimeClassifier(RegimeDetectorProtocol):
         """Return the rule version (no model artifact is loaded)."""
         return RULE_MODEL_VERSION
 
-    async def detect(self, bars: list[OHLCV]) -> RegimeLabel:
+    async def detect(self, bars: list[OHLCV], features: np.ndarray) -> RegimeLabel:
         """Classify the current market regime via the direct ADX/vol rule.
 
-        Returns ``RegimeLabel.UNKNOWN`` only for an empty feature matrix.
+        ``features`` is the caller-computed ``FeatureEngineer`` matrix for
+        *bars* — this method never recomputes it.  Returns
+        ``RegimeLabel.UNKNOWN`` only for an empty feature matrix.
         """
-        features = self._engineer.compute(bars)
         if features.shape[0] == 0:
             return RegimeLabel.UNKNOWN
 

@@ -13,7 +13,7 @@ from ml.interfaces import (
 class TestRegimeDetectorProtocol:
     async def test_isinstance_check_passes_for_compliant_class(self) -> None:
         class Compliant:
-            async def detect(self, bars: object) -> object:
+            async def detect(self, bars: object, features: object) -> object:
                 ...
 
         assert isinstance(Compliant(), RegimeDetectorProtocol)
