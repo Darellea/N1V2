@@ -6,15 +6,16 @@ import asyncio
 import dataclasses
 import hashlib
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import numpy as np
 import structlog
 
 from infrastructure.config.models import N1V2Config
-from infrastructure.enums import RegimeLabel, SignalType
+from infrastructure.enums import RegimeLabel, SignalStrength, SignalType
 from infrastructure.exceptions import MLError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import MLPrediction, OHLCV
+from infrastructure.types import MarketTime, MLPrediction, OHLCV, WallClockTime
 from ml.features.engineer import FeatureEngineer
 from ml.models.regime import RegimeClassifier
 from ml.models.signal_filter import SignalFilterModel
@@ -146,6 +147,35 @@ class MLPredictor:
         )
 
         return prediction
+
+    def build_dummy_signal(self, bars: list[OHLCV]) -> TradingSignal:
+        """Build the NEUTRAL trigger signal used to run inference for a bar set.
+
+        ``predict`` scores signal quality (P(up)) rather than direction, so the
+        pipeline feeds it a directionless placeholder derived from ``bars[-1]``.
+        Relocated verbatim from ``core/signal_decision.py`` — the coordinator
+        calls this instead of constructing the dummy inline.
+        """
+        bar = bars[-1]
+        return TradingSignal(
+            symbol=bar.symbol,
+            timeframe=bar.timeframe,
+            signal_type=SignalType.NEUTRAL,
+            strength=SignalStrength.WEAK,
+            bar_timestamp=MarketTime(bar.timestamp),
+            created_at=WallClockTime(datetime.now(timezone.utc)),
+            strategy_id="_predictor",
+            idempotency_key=TradingSignal.generate_idempotency_key(
+                symbol=bar.symbol,
+                timeframe=bar.timeframe,
+                bar_timestamp=bar.timestamp,
+                signal_type=SignalType.NEUTRAL,
+                strategy_id="_predictor",
+            ),
+            amount=Decimal("1"),
+            current_price=bar.close,
+            metadata={"ml_prediction": {"direction": 0, "confidence": 0.0, "regime": "unknown", "model_version": "0", "feature_hash": ""}},
+        )
 
     async def _run_inference(
         self, bars: list[OHLCV], signal: TradingSignal, features: np.ndarray

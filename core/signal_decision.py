@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -13,7 +12,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import TradingMode
 from infrastructure.exceptions import DataFetchError, ExecutionError, MLError, RiskCalculationError, StrategyError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import BarIndex, ExecutionReport, MarketTime, OHLCV, StopLevels, WallClockTime
+from infrastructure.types import BarIndex, ExecutionReport, OHLCV, StopLevels
 from notifier.formatter import COLOR_CRITICAL, COLOR_SUCCESS, COLOR_WARNING
 from strategy.context import SignalContextBuilder
 
@@ -166,25 +165,7 @@ class SignalDecisionCoordinator:
             account = await self._portfolio_tracker.snapshot()
 
             # Get ML prediction
-            dummy_signal = TradingSignal(
-                symbol=symbol,
-                timeframe=timeframe,
-                signal_type=self._config_strategy_signal_type(),
-                strength=self._config_strategy_strength(),
-                bar_timestamp=MarketTime(bar.timestamp),
-                created_at=WallClockTime(datetime.now(UTC)),
-                strategy_id="_predictor",
-                idempotency_key=TradingSignal.generate_idempotency_key(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    bar_timestamp=bar.timestamp,
-                    signal_type=self._config_strategy_signal_type(),
-                    strategy_id="_predictor",
-                ),
-                amount=Decimal("1"),
-                current_price=bar.close,
-                metadata={"ml_prediction": {"direction": 0, "confidence": 0.0, "regime": "unknown", "model_version": "0", "feature_hash": ""}},
-            )
+            dummy_signal = self._ml_predictor.build_dummy_signal(bars)
             prediction = await self._ml_predictor.predict(bars, dummy_signal)
 
             context = (
@@ -572,13 +553,3 @@ class SignalDecisionCoordinator:
     def _config_error_code() -> Any:  # noqa: ANN401
         from infrastructure.exceptions import ErrorCode
         return ErrorCode.CONFIGURATION_ERROR
-
-    @staticmethod
-    def _config_strategy_signal_type() -> Any:  # noqa: ANN401
-        from infrastructure.enums import SignalType
-        return SignalType.NEUTRAL
-
-    @staticmethod
-    def _config_strategy_strength() -> Any:  # noqa: ANN401
-        from infrastructure.enums import SignalStrength
-        return SignalStrength.WEAK

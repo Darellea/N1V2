@@ -216,3 +216,36 @@ class TestMLPredictor:
             assert isinstance(injected_features, list), "features must be a list"
             assert all(isinstance(f, float) for f in injected_features), "all elements must be float"
             assert len(injected_features) == 21, f"expected 21 features, got {len(injected_features)}"
+
+    def test_build_dummy_signal_derives_fields_from_last_bar(self, predictor: MLPredictor) -> None:
+        bars = OHLCVFactory.build_sequence(n=5)
+        dummy = predictor.build_dummy_signal(bars)
+        last = bars[-1]
+        assert dummy.symbol == last.symbol
+        assert dummy.timeframe == last.timeframe
+        assert dummy.signal_type == SignalType.NEUTRAL
+        assert dummy.strength == SignalStrength.WEAK
+        assert dummy.strategy_id == "_predictor"
+        assert dummy.current_price == last.close
+        assert dummy.amount == Decimal("1")
+
+    def test_build_dummy_signal_carries_zeroed_ml_metadata_and_valid_key(self, predictor: MLPredictor) -> None:
+        bars = OHLCVFactory.build_sequence(n=5)
+        dummy = predictor.build_dummy_signal(bars)
+        assert dummy.metadata["ml_prediction"] == {"direction": 0, "confidence": 0.0, "regime": "unknown", "model_version": "0", "feature_hash": ""}
+        expected_key = TradingSignal.generate_idempotency_key(
+            symbol=bars[-1].symbol, timeframe=bars[-1].timeframe,
+            bar_timestamp=bars[-1].timestamp,
+            signal_type=SignalType.NEUTRAL, strategy_id="_predictor",
+        )
+        assert dummy.idempotency_key == expected_key
+
+    async def test_dummy_signal_pins_predict_direction_to_minus_one(self, predictor: MLPredictor) -> None:
+        """NEUTRAL dummy takes the else branch in predict → direction -1 (existing engine behavior)."""
+        bars = OHLCVFactory.build_sequence(n=50)
+        with patch.object(predictor._regime_classifier, "detect", new_callable=AsyncMock) as mock_detect, \
+             patch.object(predictor._signal_filter, "filter", new_callable=AsyncMock) as mock_filter:
+            mock_detect.return_value = RegimeLabel.TRENDING_UP
+            mock_filter.return_value = 0.8
+            result = await predictor.predict(bars, predictor.build_dummy_signal(bars))
+            assert result.direction == -1 and result.confidence == 0.8
