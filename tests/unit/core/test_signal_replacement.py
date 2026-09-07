@@ -43,7 +43,6 @@ def bot_engine(mock_config: MagicMock) -> MagicMock:
         ml_confidence_filter=MagicMock(),
         ml_predictor=MagicMock(),
         data_loader=MagicMock(),
-        live_feed=MagicMock(),
         watchdog=MagicMock(),
         health_registry=MagicMock(),
         portfolio_tracker=MagicMock(),

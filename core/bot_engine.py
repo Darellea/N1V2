@@ -72,7 +72,6 @@ from core.watchdog import (
     EVENT_COMPONENT_UNHEALTHY,
 )
 
-from data.feed import LiveDataFeed
 from data.loader import ParquetDataLoader
 
 from execution.exchange.client import BaseExchangeClient
@@ -169,7 +168,6 @@ class BotEngine:
         ml_confidence_filter: MLConfidenceFilter,
         ml_predictor: MLPredictor,
         data_loader: ParquetDataLoader | None,
-        live_feed: LiveDataFeed | None,
         watchdog: ComponentWatchdog,
         health_registry: HealthRegistry,
         portfolio_tracker: PortfolioTracker,
@@ -187,7 +185,6 @@ class BotEngine:
         self._ml_confidence_filter = ml_confidence_filter
         self._ml_predictor = ml_predictor
         self._data_loader = data_loader
-        self._live_feed = live_feed
         self._watchdog = watchdog
         self._health_registry = health_registry
         self._portfolio_tracker = portfolio_tracker
@@ -217,7 +214,6 @@ class BotEngine:
             event_bus=event_bus,
             data_loader=data_loader,
             exchange_client=exchange_client,
-            live_feed=live_feed,
             portfolio_tracker=portfolio_tracker,
             executor=executor,
             alerting=self._alerting,

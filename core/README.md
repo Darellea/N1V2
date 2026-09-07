@@ -60,7 +60,7 @@ The `_live_paper_loop()` processes bars through the full pipeline:
 3. ExchangeClient (BybitClient for LIVE, BinanceClient for PAPER)
 4. ML: FeatureEngineer, PredictionCache, RegimeClassifier, SignalFilterModel, MLPredictor
 5. Risk: CircuitBreaker, PositionSizer (Kelly/Fixed/Volatility), StopCalculator, RiskManager
-6. Data: ParquetDataLoader, OHLCVCache, LiveDataFeed (LIVE/PAPER only)
+6. Data: ParquetDataLoader (BACKTEST/PAPER/OPTIMIZE)
 7. Strategies (dynamic import from config.strategy.enabled_strategies)
 8. SignalCombiner + MLConfidenceFilter
 9. Executor (BacktestExecutor/PaperExecutor/LiveExecutor by mode)
@@ -75,8 +75,8 @@ BotEngine supports 4 modes, each with different component wiring:
 | Mode | Data Source | Executor | Exchange Client |
 |------|-------------|----------|-----------------|
 | BACKTEST | ParquetDataLoader | BacktestExecutor | None |
-| PAPER | ParquetDataLoader + LiveDataFeed | PaperExecutor | BinanceClient (testnet) |
-| LIVE | LiveDataFeed | LiveExecutor | BybitClient |
+| PAPER | ParquetDataLoader (bars via exchange poll → EventBus) | PaperExecutor | BinanceClient (testnet) |
+| LIVE | Exchange poll → EventBus | LiveExecutor | BybitClient |
 | OPTIMIZE | ParquetDataLoader | BacktestExecutor | None |
 
 ## Known Issues

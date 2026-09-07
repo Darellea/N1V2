@@ -57,7 +57,6 @@ class BarOrchestrator:
         event_bus: Any,
         data_loader: Any | None,
         exchange_client: Any | None,
-        live_feed: Any | None,
         portfolio_tracker: Any,
         executor: Any,
         alerting: Any,
@@ -78,7 +77,6 @@ class BarOrchestrator:
         self._event_bus = event_bus
         self._data_loader = data_loader
         self._exchange_client = exchange_client
-        self._live_feed = live_feed
         self._portfolio_tracker = portfolio_tracker
         self._executor = executor
         self._alerting = alerting
@@ -561,10 +559,6 @@ class BarOrchestrator:
         Preserves _consecutive_poll_failures / _is_disconnected latch
         and retry semantics exactly as in BotEngine._bar_polling_loop.
         """
-        if self._live_feed is None:
-            logger.warning("bar_poll_skipped", reason="live_feed_not_initialized")
-            return
-
         if self._exchange_client is None:
             logger.warning("bar_poll_skipped", reason="no_exchange_client")
             return
@@ -641,12 +635,6 @@ class BarOrchestrator:
                                 correlation_id=f"bar-poll-{symbol}-{tf_str}",
                             ))
                             logger.debug("bar_poll_cycle", symbol=symbol, timeframe=tf_str, bar_count=len(ohlcv_list))
-
-                            if self._live_feed is not None:
-                                try:
-                                    await self._live_feed.push(ohlcv_list)
-                                except Exception as exc:
-                                    logger.error("live_feed_push_failed", error=str(exc))
 
                             if self._is_disconnected:
                                 downtime_polls = self._consecutive_poll_failures

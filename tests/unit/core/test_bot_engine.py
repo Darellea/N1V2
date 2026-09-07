@@ -69,7 +69,6 @@ class TestBotEngine:
             "ml_confidence_filter": MagicMock(),
             "ml_predictor": AsyncMock(),
             "data_loader": None,
-            "live_feed": None,
             "watchdog": AsyncMock(),
             "health_registry": MagicMock(),
             "portfolio_tracker": AsyncMock(),
@@ -262,7 +261,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=AsyncMock(),
         )
 
         # ETH/USDT publish raises; BTC and SOL publish succeed
@@ -315,7 +313,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=AsyncMock(),
         )
         engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
         assert not engine._is_disconnected
@@ -351,7 +348,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=MagicMock(),
         )
         engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
         assert not engine._is_disconnected
@@ -388,7 +384,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=AsyncMock(),
         )
         engine._consecutive_poll_failures = _POLL_FAILURE_THRESHOLD - 1
 
@@ -450,7 +445,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=AsyncMock(),
         )
 
         published: list[str] = []
@@ -512,7 +506,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=AsyncMock(),
         )
 
         # The hardcoded public-client bypass must no longer exist.
@@ -540,7 +533,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=client,
-            live_feed=AsyncMock(),
         )
 
         await self._run_single_poll(engine)
@@ -571,7 +563,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=bybit,
-            live_feed=AsyncMock(),
         )
 
         with patch.object(bybit, "fetch_ohlcv", new=fetch_mock):
@@ -601,7 +592,6 @@ class TestBotEngine:
         engine = self._make_engine(
             config, event_bus,
             exchange_client=binance,
-            live_feed=AsyncMock(),
         )
 
         with patch.object(binance, "fetch_ohlcv", new=fetch_mock):

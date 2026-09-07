@@ -303,7 +303,6 @@ class TestTodayTrades:
             ml_confidence_filter=MagicMock(),
             ml_predictor=AsyncMock(),
             data_loader=None,
-            live_feed=None,
             watchdog=AsyncMock(),
             health_registry=MagicMock(),
             portfolio_tracker=tracker,

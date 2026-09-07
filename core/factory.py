@@ -12,7 +12,6 @@ from infrastructure.events import EventBus
 from infrastructure.exceptions import ConfigurationError, StrategyError
 from infrastructure.observability.health import HealthRegistry
 
-from data.feed import LiveDataFeed
 from data.loader import ParquetDataLoader
 
 from execution.exchange.client import BaseExchangeClient, BinanceClient, BybitClient
@@ -202,13 +201,6 @@ class BotFactory:
             self._container.register("data_loader", lambda: data_loader)  # type: ignore[arg-type]
             logger.info("wired", component="ParquetDataLoader", mode=mode.value)
 
-        # 9. Live data feed (LIVE / PAPER)
-        live_feed: LiveDataFeed | None = None
-        if mode in (TradingMode.LIVE, TradingMode.PAPER):
-            live_feed = LiveDataFeed()
-            self._container.register("live_feed", lambda: live_feed)
-            logger.info("wired", component="LiveDataFeed", mode=mode.value)
-
         # 10. Strategies
         strategies = await self._load_strategies(config, event_bus)
         self._container.register("strategies", lambda: strategies)
@@ -278,7 +270,6 @@ class BotFactory:
             ml_confidence_filter=ml_confidence_filter,
             ml_predictor=ml_predictor,
             data_loader=data_loader,
-            live_feed=live_feed,
             watchdog=watchdog,
             health_registry=health_registry,
             portfolio_tracker=portfolio_tracker,
