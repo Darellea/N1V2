@@ -10,9 +10,9 @@
 
 | Metric | Count | Detail |
 |---|---|---|
-| **Total schema leaf keys** (dotted `namespace.field`, excluding root `N1V2Config` and 8 `StrategyConfig` object wrappers) | **128** | 5 exchange + 4 trading + 25 risk + 14 ml + 5 backtest + 5 observability + 5 notifier + 6 api + 2 security + 2 cache + 4 portfolio + 13 execution + 6 optimizer + 4 strategy scalars + 26 strategy sub-leaves (8 strategies) + 2 core |
-| **Leaves explicit in `config/default.json`** | **58** | 45% of schema; remaining 70 rely purely on `defaults.py` / `ENV_VAR_MAP` |
-| **Leaves with `ENV_VAR_MAP` override** (`N1V2_*`) | **80** | 62% mappable via env; **48 leaves have no ENV var** (see §3.3) |
+| **Total schema leaf keys** (dotted `namespace.field`, excluding root `N1V2Config` and 8 `StrategyConfig` object wrappers) | **126** | 5 exchange + 4 trading + 25 risk + 14 ml + 5 backtest + 5 observability + 5 notifier + 6 api + 2 security + 4 portfolio + 13 execution + 6 optimizer + 4 strategy scalars + 26 strategy sub-leaves (8 strategies) + 2 core (`cache` 2 leaves removed as orphaned — see §2.10) |
+| **Leaves explicit in `config/default.json`** | **57** | 45% of schema; remaining 69 rely purely on `defaults.py` / `ENV_VAR_MAP` |
+| **Leaves with `ENV_VAR_MAP` override** (`N1V2_*`) | **78** | 62% mappable via env; **48 leaves have no ENV var** (see §3.3) |
 | **Namespaces entirely absent from `default.json`** | 4 | `notifier` (5), `api` (6), `security` (2), `core` (2); `exchange` present but empty `{}` |
 | **Exactly one runtime consumer** | **~63** | Per-strategy leaf params (26 leaves each read by exactly one `strategy/impls/*.py`) + narrow coordinators |
 | **Legitimate multi-consumer sharing** | **~12** | Single semantic value read in multiple places that *should* agree (capital, fees, exposure limits) — not drift |
@@ -158,7 +158,9 @@
 | `security.sanitize_inputs` | `bool` | `True` | ∅ | `N1V2_SECURITY_SANITIZE_INPUTS` | **0 prod `config.security.*` hits** (sanitizer `infrastructure/security/sanitizer.py:28` uses hardcoded `max_length=1024` per call; no `config` wiring) | **dead** | Flag defined + env-mappable but never read |
 | `security.max_input_length` | `int` | `1024` | ∅ | `N1V2_SECURITY_MAX_INPUT_LENGTH` | **0 prod hits** | **dead** | Hardcoded 1024/20/2048 in sanitizer, not `config` |
 
-### 2.10 `cache` (2 leaves) — `CacheConfig` `models.py:277-283`
+### 2.10 `cache` (2 leaves) — REMOVED (orphaned `CacheConfig` deleted; 0 production reads)
+
+> **Removal record:** `CacheConfig` (`models.py`), `DEFAULT_CACHE_TTL_SECONDS`/`DEFAULT_CACHE_MAX_SIZE` (`defaults.py`), `N1V2_CACHE_*` (`env_var_schema.py`), and the `default.json` `cache` block were deleted after direct-grep verification of 0 production reads (`data/cache.py` was already gone since `b8587d5`). The table below is the historical audit record.
 
 | Config path | Type | Default | `default.json` | ENV var | Consumer(s) | Status | Notes |
 |---|---|---|---|---|---|---|---|

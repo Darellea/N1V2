@@ -24,8 +24,6 @@ from infrastructure.config.defaults import (
     DEFAULT_BACKTEST_END_DATE,
     DEFAULT_BACKTEST_REPORTS_DIR,
     DEFAULT_BACKTEST_START_DATE,
-    DEFAULT_CACHE_MAX_SIZE,
-    DEFAULT_CACHE_TTL_SECONDS,
     DEFAULT_CORE_MAX_RESTART_ATTEMPTS,
     DEFAULT_CORE_WATCHDOG_INTERVAL_SECONDS,
     DEFAULT_EXCHANGE_API_KEY,
@@ -95,6 +93,32 @@ from infrastructure.config.defaults import (
     DEFAULT_RISK_TRAILING_STOP_ACTIVATION_PCT,
     DEFAULT_RISK_TRAILING_STOP_ATR_MULTIPLIER,
     DEFAULT_STRATEGY_MAX_SIGNALS_PER_CYCLE,
+    DEFAULT_STRATEGY_EMA_CROSS_FAST_PERIOD,
+    DEFAULT_STRATEGY_EMA_CROSS_SLOW_PERIOD,
+    DEFAULT_STRATEGY_EMA_CROSS_ML_WEIGHT,
+    DEFAULT_STRATEGY_RSI_PERIOD,
+    DEFAULT_STRATEGY_RSI_OVERSOLD,
+    DEFAULT_STRATEGY_RSI_OVERBOUGHT,
+    DEFAULT_STRATEGY_RSI_ML_WEIGHT,
+    DEFAULT_STRATEGY_MACD_FAST_PERIOD,
+    DEFAULT_STRATEGY_MACD_SLOW_PERIOD,
+    DEFAULT_STRATEGY_MACD_SIGNAL_PERIOD,
+    DEFAULT_STRATEGY_MACD_ML_WEIGHT,
+    DEFAULT_STRATEGY_BOLLINGER_PERIOD,
+    DEFAULT_STRATEGY_BOLLINGER_NUM_STD,
+    DEFAULT_STRATEGY_BOLLINGER_ML_WEIGHT,
+    DEFAULT_STRATEGY_ATR_BREAKOUT_ATR_PERIOD,
+    DEFAULT_STRATEGY_ATR_BREAKOUT_LOOKBACK,
+    DEFAULT_STRATEGY_ATR_BREAKOUT_ATR_MULTIPLIER,
+    DEFAULT_STRATEGY_ATR_BREAKOUT_ML_WEIGHT,
+    DEFAULT_STRATEGY_DONCHIAN_PERIOD,
+    DEFAULT_STRATEGY_DONCHIAN_ML_WEIGHT,
+    DEFAULT_STRATEGY_VWAP_PULLBACK_VWAP_PERIOD,
+    DEFAULT_STRATEGY_VWAP_PULLBACK_PULLBACK_THRESHOLD,
+    DEFAULT_STRATEGY_VWAP_PULLBACK_EXTENSION_THRESHOLD,
+    DEFAULT_STRATEGY_VWAP_PULLBACK_ML_WEIGHT,
+    DEFAULT_STRATEGY_OBV_OBV_EMA_PERIOD,
+    DEFAULT_STRATEGY_OBV_ML_WEIGHT,
     DEFAULT_TRADING_MAX_OPEN_POSITIONS,
     DEFAULT_TRADING_MODE,
     DEFAULT_TRADING_SYMBOLS,
@@ -251,15 +275,6 @@ class SecurityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class CacheConfig(BaseModel):
-    """In-memory / ephemeral cache settings."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS
-    max_size: int = DEFAULT_CACHE_MAX_SIZE
-
-
 class PortfolioConfig(BaseModel):
     """Portfolio tracking and snapshot behaviour."""
 
@@ -311,9 +326,9 @@ class EMACrossConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    fast_period: int = 12
-    slow_period: int = 26
-    ml_weight: Decimal = Decimal("0.3")
+    fast_period: int = DEFAULT_STRATEGY_EMA_CROSS_FAST_PERIOD
+    slow_period: int = DEFAULT_STRATEGY_EMA_CROSS_SLOW_PERIOD
+    ml_weight: Decimal = DEFAULT_STRATEGY_EMA_CROSS_ML_WEIGHT
 
 
 class RSIConfig(BaseModel):
@@ -321,10 +336,10 @@ class RSIConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    period: int = 14
-    oversold: Decimal = Decimal("30")
-    overbought: Decimal = Decimal("70")
-    ml_weight: Decimal = Decimal("0.3")
+    period: int = DEFAULT_STRATEGY_RSI_PERIOD
+    oversold: Decimal = DEFAULT_STRATEGY_RSI_OVERSOLD
+    overbought: Decimal = DEFAULT_STRATEGY_RSI_OVERBOUGHT
+    ml_weight: Decimal = DEFAULT_STRATEGY_RSI_ML_WEIGHT
 
 
 class MACDConfig(BaseModel):
@@ -332,10 +347,10 @@ class MACDConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    fast_period: int = 12
-    slow_period: int = 26
-    signal_period: int = 9
-    ml_weight: Decimal = Decimal("0.3")
+    fast_period: int = DEFAULT_STRATEGY_MACD_FAST_PERIOD
+    slow_period: int = DEFAULT_STRATEGY_MACD_SLOW_PERIOD
+    signal_period: int = DEFAULT_STRATEGY_MACD_SIGNAL_PERIOD
+    ml_weight: Decimal = DEFAULT_STRATEGY_MACD_ML_WEIGHT
 
 
 class BollingerConfig(BaseModel):
@@ -343,9 +358,9 @@ class BollingerConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    period: int = 20
-    num_std: Decimal = Decimal("2.0")
-    ml_weight: Decimal = Decimal("0.3")
+    period: int = DEFAULT_STRATEGY_BOLLINGER_PERIOD
+    num_std: Decimal = DEFAULT_STRATEGY_BOLLINGER_NUM_STD
+    ml_weight: Decimal = DEFAULT_STRATEGY_BOLLINGER_ML_WEIGHT
 
 
 class ATRBreakoutConfig(BaseModel):
@@ -353,10 +368,10 @@ class ATRBreakoutConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    atr_period: int = 14
-    lookback: int = 20
-    atr_multiplier: Decimal = Decimal("1.5")
-    ml_weight: Decimal = Decimal("0.3")
+    atr_period: int = DEFAULT_STRATEGY_ATR_BREAKOUT_ATR_PERIOD
+    lookback: int = DEFAULT_STRATEGY_ATR_BREAKOUT_LOOKBACK
+    atr_multiplier: Decimal = DEFAULT_STRATEGY_ATR_BREAKOUT_ATR_MULTIPLIER
+    ml_weight: Decimal = DEFAULT_STRATEGY_ATR_BREAKOUT_ML_WEIGHT
 
 
 class DonchianConfig(BaseModel):
@@ -364,8 +379,8 @@ class DonchianConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    period: int = 20
-    ml_weight: Decimal = Decimal("0.3")
+    period: int = DEFAULT_STRATEGY_DONCHIAN_PERIOD
+    ml_weight: Decimal = DEFAULT_STRATEGY_DONCHIAN_ML_WEIGHT
 
 
 class VWAPPullbackConfig(BaseModel):
@@ -373,10 +388,10 @@ class VWAPPullbackConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    vwap_period: int = 20
-    pullback_threshold: Decimal = Decimal("0.005")
-    extension_threshold: Decimal = Decimal("0.01")
-    ml_weight: Decimal = Decimal("0.3")
+    vwap_period: int = DEFAULT_STRATEGY_VWAP_PULLBACK_VWAP_PERIOD
+    pullback_threshold: Decimal = DEFAULT_STRATEGY_VWAP_PULLBACK_PULLBACK_THRESHOLD
+    extension_threshold: Decimal = DEFAULT_STRATEGY_VWAP_PULLBACK_EXTENSION_THRESHOLD
+    ml_weight: Decimal = DEFAULT_STRATEGY_VWAP_PULLBACK_ML_WEIGHT
 
 
 class OBVConfig(BaseModel):
@@ -384,8 +399,8 @@ class OBVConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    obv_ema_period: int = 20
-    ml_weight: Decimal = Decimal("0.3")
+    obv_ema_period: int = DEFAULT_STRATEGY_OBV_OBV_EMA_PERIOD
+    ml_weight: Decimal = DEFAULT_STRATEGY_OBV_ML_WEIGHT
 
 
 class StrategyConfig(BaseModel):
@@ -455,7 +470,6 @@ class N1V2Config(BaseModel):
     notifier: NotifierConfig = Field(default_factory=NotifierConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
-    cache: CacheConfig = Field(default_factory=CacheConfig)
     portfolio: PortfolioConfig = Field(default_factory=PortfolioConfig)
     optimizer: OptimizerConfig = Field(default_factory=OptimizerConfig)
     strategy: StrategyConfig = Field(default_factory=StrategyConfig)

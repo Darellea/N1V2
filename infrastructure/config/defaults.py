@@ -108,12 +108,6 @@ DEFAULT_API_SIGNAL_BUFFER_SIZE: int = 100
 # (no leaves — sanitizer uses per-call hardcoded limits; no config leaves remain)
 
 # ---------------------------------------------------------------------------
-# Cache
-# ---------------------------------------------------------------------------
-DEFAULT_CACHE_TTL_SECONDS: int = 300
-DEFAULT_CACHE_MAX_SIZE: int = 1000
-
-# ---------------------------------------------------------------------------
 # Portfolio
 # ---------------------------------------------------------------------------
 DEFAULT_PORTFOLIO_TRACKING_ENABLED: bool = True
@@ -154,6 +148,35 @@ DEFAULT_OPTIMIZER_MAX_PARALLEL_TRIALS: int = 1
 # Strategy
 # ---------------------------------------------------------------------------
 DEFAULT_STRATEGY_MAX_SIGNALS_PER_CYCLE: int = 10
+
+# Per-strategy parameter sub-leaves (CFG-08 remainder — values identical to
+# the former inline literals in models.py; config/default.json repeats them)
+DEFAULT_STRATEGY_EMA_CROSS_FAST_PERIOD: int = 12
+DEFAULT_STRATEGY_EMA_CROSS_SLOW_PERIOD: int = 26
+DEFAULT_STRATEGY_EMA_CROSS_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_RSI_PERIOD: int = 14
+DEFAULT_STRATEGY_RSI_OVERSOLD: Decimal = Decimal("30")
+DEFAULT_STRATEGY_RSI_OVERBOUGHT: Decimal = Decimal("70")
+DEFAULT_STRATEGY_RSI_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_MACD_FAST_PERIOD: int = 12
+DEFAULT_STRATEGY_MACD_SLOW_PERIOD: int = 26
+DEFAULT_STRATEGY_MACD_SIGNAL_PERIOD: int = 9
+DEFAULT_STRATEGY_MACD_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_BOLLINGER_PERIOD: int = 20
+DEFAULT_STRATEGY_BOLLINGER_NUM_STD: Decimal = Decimal("2.0")
+DEFAULT_STRATEGY_BOLLINGER_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_ATR_BREAKOUT_ATR_PERIOD: int = 14
+DEFAULT_STRATEGY_ATR_BREAKOUT_LOOKBACK: int = 20
+DEFAULT_STRATEGY_ATR_BREAKOUT_ATR_MULTIPLIER: Decimal = Decimal("1.5")
+DEFAULT_STRATEGY_ATR_BREAKOUT_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_DONCHIAN_PERIOD: int = 20
+DEFAULT_STRATEGY_DONCHIAN_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_VWAP_PULLBACK_VWAP_PERIOD: int = 20
+DEFAULT_STRATEGY_VWAP_PULLBACK_PULLBACK_THRESHOLD: Decimal = Decimal("0.005")
+DEFAULT_STRATEGY_VWAP_PULLBACK_EXTENSION_THRESHOLD: Decimal = Decimal("0.01")
+DEFAULT_STRATEGY_VWAP_PULLBACK_ML_WEIGHT: Decimal = Decimal("0.3")
+DEFAULT_STRATEGY_OBV_OBV_EMA_PERIOD: int = 20
+DEFAULT_STRATEGY_OBV_ML_WEIGHT: Decimal = Decimal("0.3")
 
 # ---------------------------------------------------------------------------
 # Core

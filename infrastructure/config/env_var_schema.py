@@ -119,11 +119,6 @@ ENV_VAR_MAP: dict[str, tuple[str, str]] = {
     "N1V2_API_PORT": ("api", "port"),
     "N1V2_API_API_KEY": ("api", "api_key"),
     # ------------------------------------------------------------------
-    # Cache
-    # ------------------------------------------------------------------
-    "N1V2_CACHE_TTL_SECONDS": ("cache", "ttl_seconds"),
-    "N1V2_CACHE_MAX_SIZE": ("cache", "max_size"),
-    # ------------------------------------------------------------------
     # Portfolio
     # ------------------------------------------------------------------
     "N1V2_PORTFOLIO_TRACKING_ENABLED": ("portfolio", "tracking_enabled"),

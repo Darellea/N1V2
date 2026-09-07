@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -523,6 +523,35 @@ class TestBotEngine:
         client.fetch_ohlcv.assert_awaited_with(
             "BTC/USDT", config.strategy.timeframes[0], 200,
         )
+
+    async def test_bar_polling_fetches_all_symbol_timeframe_pairs(
+        self, config: N1V2Config, event_bus: FakeEventBus,
+    ) -> None:
+        """Multi-timeframe polling: the nested for-symbol/for-timeframe loop
+        fetches every (symbol, timeframe) pair exactly once per cycle."""
+        config.execution.ws_poll_interval_seconds = 60
+        config.strategy.symbols = ["BTC/USDT", "ETH/USDT"]
+        config.strategy.timeframes = [Timeframe.H1, Timeframe.H4]
+
+        client = MagicMock()
+        client.fetch_ohlcv = AsyncMock(return_value=[
+            {"timestamp": 1_000_000.0, "open": 1.0, "high": 2.0, "low": 1.0, "close": 1.5, "volume": 100.0},
+        ])
+        engine = self._make_engine(
+            config, event_bus,
+            exchange_client=client,
+            live_feed=AsyncMock(),
+        )
+
+        await self._run_single_poll(engine)
+
+        assert client.fetch_ohlcv.await_count == 4
+        client.fetch_ohlcv.assert_has_awaits([
+            call("BTC/USDT", Timeframe.H1, 200),
+            call("BTC/USDT", Timeframe.H4, 200),
+            call("ETH/USDT", Timeframe.H1, 200),
+            call("ETH/USDT", Timeframe.H4, 200),
+        ])
 
     async def test_bar_polling_targets_bybit_in_live_mode(
         self, config: N1V2Config, event_bus: FakeEventBus,

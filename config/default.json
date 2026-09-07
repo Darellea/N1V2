@@ -110,9 +110,6 @@
     "paper_slippage_pct": "0.0005",
     "ws_poll_interval_seconds": 30
   },
-  "cache": {
-    "ttl_seconds": 300
-  },
   "optimizer": {
     "max_iterations": 250,
     "random_seed": 13,
