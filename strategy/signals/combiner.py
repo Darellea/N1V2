@@ -127,3 +127,25 @@ class SignalCombiner:
         except (AttributeError, ValueError, TypeError):
             pass
         return 10
+
+
+def tied_signal_keys(signals: list[TradingSignal]) -> frozenset[str]:
+    """OQ-4 instrumentation: keys of signals in an exact-confidence tie.
+
+    Returns the ``idempotency_key`` of every signal whose combiner
+    confidence (``SignalCombiner._extract_confidence``, exact ``Decimal``
+    equality) occurs more than once in *signals*. Pure function —
+    no effect on combining, sorting, or capping.
+    """
+    by_confidence: dict[Decimal, list[str]] = {}
+    for signal in signals:
+        confidence = SignalCombiner._extract_confidence(signal)
+        by_confidence.setdefault(confidence, []).append(
+            signal.idempotency_key
+        )
+    return frozenset(
+        key
+        for keys in by_confidence.values()
+        if len(keys) > 1
+        for key in keys
+    )

@@ -23,6 +23,8 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
 
 import argparse
 import asyncio
+import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,7 +39,7 @@ from infrastructure.observability.health import get_health_registry
 from infrastructure.observability.logger import configure_logging
 
 from api.server import create_app, run_server
-from core.bot_engine import install_signal_handlers
+from core.bot_engine import BotEngine, install_signal_handlers
 from core.factory import BotFactory
 from notifier.discord import DiscordWebhookNotifier
 from notifier.dispatcher import NotificationDispatcher
@@ -199,6 +201,61 @@ async def _run_optimize(
     return result
 
 
+def _write_oq4_attribution_sidecar(
+    config: N1V2Config,
+    args: argparse.Namespace,
+    bot_engine: BotEngine,
+) -> None:
+    """OQ-4 instrumentation: persist rejection attribution as JSON.
+
+    Backtest-mode only. Purely additive — reads the risk manager's
+    diagnostic records and writes one sidecar file. Never raises: any
+    failure is logged and the backtest result stands as-is.
+    """
+    try:
+        records = bot_engine._risk_manager.get_rejection_attribution()
+        reports_dir = Path(config.backtest.reports_dir)
+        out_dir = reports_dir / "oq4_symbol_order"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # Correlate with this run's report artifact: newest backtest_*.json
+        # excluding manifests and prior sidecars (runs are sequential).
+        candidates = [
+            p
+            for p in reports_dir.glob("backtest_*.json")
+            if not p.name.endswith(
+                ("_data_manifest.json", "_attribution.json")
+            )
+        ]
+        stem = (
+            max(candidates, key=lambda p: p.stat().st_mtime).stem
+            if candidates
+            else "unknown"
+        )
+        start = config.backtest.start_date
+        end = config.backtest.end_date
+        payload = {
+            "metadata": {
+                "report_stem": stem,
+                "config_overlay": args.config,
+                "symbols": list(config.strategy.symbols),
+                "start": start.isoformat() if start is not None else None,
+                "end": end.isoformat() if end is not None else None,
+                "created_at": datetime.now(UTC).isoformat(),
+                "record_count": len(records),
+            },
+            "attribution": [asdict(record) for record in records],
+        }
+        out_path = out_dir / f"{stem}_attribution.json"
+        out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        logger.info(
+            "oq4_attribution_written",
+            path=str(out_path),
+            record_count=len(records),
+        )
+    except Exception:  # noqa: BLE001 — sidecar must never fail a backtest
+        logger.exception("oq4_attribution_dump_failed")
+
+
 async def main() -> None:
     """Top-level async entrypoint — wired once, runs until shutdown."""
     args = _parse_args()
@@ -291,6 +348,7 @@ async def main() -> None:
         bot_engine = await factory.create(mode, config)
         logger.info("backtest_started", mode=mode.value)
         await bot_engine.start()
+        _write_oq4_attribution_sidecar(config, args, bot_engine)
         clear_contextvars()
         logger.info(
             "n1v2_backtest_finished",

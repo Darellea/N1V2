@@ -9,7 +9,7 @@ from infrastructure.config.models import N1V2Config
 from infrastructure.enums import SignalType
 from infrastructure.exceptions import RiskCalculationError
 from infrastructure.signals import TradingSignal
-from infrastructure.types import AccountSnapshot, CircuitBreakerResult, OHLCV, RiskDecision, StopLevels
+from infrastructure.types import AccountSnapshot, CircuitBreakerResult, OHLCV, RejectionAttribution, RiskDecision, StopLevels
 
 from risk.circuit_breaker import CircuitBreaker
 from risk.interfaces import PositionSizerProtocol, RiskManagerInterface, StopCalculatorProtocol
@@ -36,6 +36,23 @@ class RiskManager(RiskManagerInterface):
         self._stop_calculator = stop_calculator
         self._circuit_breaker = circuit_breaker
         self._config = config
+        # OQ-4 instrumentation (additive only): per-rejection attribution
+        # records plus the current tick's exact-confidence tie set. Neither
+        # is read by any decision path — diagnostics only.
+        self._rejection_attribution: list[RejectionAttribution] = []
+        self._tick_tied_keys: frozenset[str] = frozenset()
+
+    def set_tick_tied_keys(self, keys: frozenset[str]) -> None:
+        """OQ-4 instrumentation: publish this tick's tied-signal keys.
+
+        Called once per tick by the signal pipeline before the sequential
+        evaluation loop. Additive only — stored, never used in decisions.
+        """
+        self._tick_tied_keys = keys
+
+    def get_rejection_attribution(self) -> list[RejectionAttribution]:
+        """OQ-4 instrumentation: snapshot of per-rejection records."""
+        return list(self._rejection_attribution)
 
     async def evaluate(
         self,
@@ -83,6 +100,14 @@ class RiskManager(RiskManagerInterface):
                     risk_score=0.5,
                 )
                 self._log_decision(signal, decision)
+                self._rejection_attribution.append(
+                    RejectionAttribution(
+                        reason="max_total_exposure",
+                        symbol=signal.symbol,
+                        strategy_id=signal.strategy_id,
+                        tied=signal.idempotency_key in self._tick_tied_keys,
+                    )
+                )
                 return decision
 
             # 4. Max open positions
@@ -106,6 +131,14 @@ class RiskManager(RiskManagerInterface):
                     risk_score=0.5,
                 )
                 self._log_decision(signal, decision)
+                self._rejection_attribution.append(
+                    RejectionAttribution(
+                        reason="max_open_positions",
+                        symbol=signal.symbol,
+                        strategy_id=signal.strategy_id,
+                        tied=signal.idempotency_key in self._tick_tied_keys,
+                    )
+                )
                 return decision
 
             # 5. Per-symbol exposure limit
@@ -129,6 +162,14 @@ class RiskManager(RiskManagerInterface):
                     risk_score=0.5,
                 )
                 self._log_decision(signal, decision)
+                self._rejection_attribution.append(
+                    RejectionAttribution(
+                        reason="max_symbol_exposure",
+                        symbol=signal.symbol,
+                        strategy_id=signal.strategy_id,
+                        tied=signal.idempotency_key in self._tick_tied_keys,
+                    )
+                )
                 return decision
 
             # 6. R:R quality check

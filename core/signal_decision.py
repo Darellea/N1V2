@@ -15,6 +15,7 @@ from infrastructure.signals import TradingSignal
 from infrastructure.types import BarIndex, ExecutionReport, OHLCV, StopLevels
 from notifier.formatter import COLOR_CRITICAL, COLOR_SUCCESS, COLOR_WARNING
 from strategy.context import SignalContextBuilder
+from strategy.signals.combiner import tied_signal_keys
 
 logger = structlog.get_logger(__name__)
 
@@ -198,6 +199,16 @@ class SignalDecisionCoordinator:
             # 3. Filter then combine signals (F-03: filter before combine)
             filtered = self._ml_confidence_filter.filter(all_signals)
             combined = self._signal_combiner.combine(filtered)
+
+            # OQ-4 instrumentation: publish this tick's exact-confidence
+            # ties for rejection attribution. Additive only — no effect on
+            # ordering, gating, or sizing. The awaitable guard tolerates
+            # async test doubles; the production method is synchronous.
+            maybe_coro = self._risk_manager.set_tick_tied_keys(
+                tied_signal_keys(combined)
+            )
+            if asyncio.iscoroutine(maybe_coro):
+                await maybe_coro
 
             # DIAG: count signals entering pipeline
             self._diag_signals_generated += len(all_signals)

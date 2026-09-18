@@ -243,6 +243,22 @@ class RiskDecision:
 
 
 @dataclass(frozen=True)
+class RejectionAttribution:
+    """OQ-4 instrumentation: one risk-gate rejection with order context.
+
+    Purely additive diagnostic record — never feeds a trading decision.
+    ``tied`` marks whether this signal's confidence exactly tied with
+    another signal evaluated in the same tick (see
+    ``strategy.signals.combiner.tied_signal_keys``).
+    """
+
+    reason: str
+    symbol: str
+    strategy_id: str
+    tied: bool
+
+
+@dataclass(frozen=True)
 class StopLevels:
     """Stop-loss and take-profit prices computed by the risk layer."""
 
