@@ -485,7 +485,7 @@ class N1V2Config(BaseModel):
             if not self.api.api_key:
                 raise ConfigError(
                     f"api.api_key is required for {mode.value.upper()} mode — "
-                    "set a non-empty value or disable auth explicitly"
+                    "set a non-empty value via N1V2_API_API_KEY"
                 )
 
         if mode == TradingMode.LIVE:
