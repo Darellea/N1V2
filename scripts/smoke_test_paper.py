@@ -14,6 +14,9 @@ Required env vars:
     N1V2_EXCHANGE_API_KEY      - Binance testnet API key
     N1V2_EXCHANGE_API_SECRET   - Binance testnet API secret
     N1V2_EXCHANGE_BASE_URL     - Binance testnet base URL
+    N1V2_API_API_KEY           - Internal REST API auth token (validate_for_mode requires
+                                 a non-empty value for PAPER even though this script never
+                                 starts the API server)
 
 Optional env vars:
     N1V2_NOTIFIER_DISCORD_WEBHOOK_URL  - If set, Test 7 sends a real alert.
@@ -455,6 +458,10 @@ async def test_4_exit_simulation(report: Any) -> None:
             take_profit=entry * Decimal("1.06"),
             opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=Decimal("0"),
+            # R-multiple is computed from the ORIGINAL risk taken at open
+            # (set by open_position(), which this test bypasses).
+            original_quantity=report.filled_quantity,
+            original_stop_loss=entry * Decimal("0.97"),
         )
         tracker._positions[report.symbol] = position
         tracker._cash -= entry * report.filled_quantity
@@ -463,6 +470,7 @@ async def test_4_exit_simulation(report: Any) -> None:
             symbol=report.symbol,
             fill_price=profit_exit,
             fee=Decimal("0.01"),
+            reason="take_profit",
         )
 
         r_history_after_profit = tracker.get_r_history()
@@ -497,6 +505,8 @@ async def test_4_exit_simulation(report: Any) -> None:
             take_profit=entry * Decimal("1.06"),
             opened_at=WallClockTime(datetime.now(UTC)),
             entry_fee=Decimal("0"),
+            original_quantity=report.filled_quantity,
+            original_stop_loss=entry * Decimal("0.97"),
         )
         tracker2._positions[report.symbol] = position2
         tracker2._cash -= entry * report.filled_quantity
@@ -504,6 +514,7 @@ async def test_4_exit_simulation(report: Any) -> None:
             symbol=report.symbol,
             fill_price=loss_exit,
             fee=Decimal("0.01"),
+            reason="stop_loss",
         )
 
         r_history_after_loss = tracker2.get_r_history()
@@ -527,7 +538,10 @@ async def test_4_exit_simulation(report: Any) -> None:
         tracker3 = PortfolioTracker(config=cfg, event_bus=event_bus, client=None)
         tracker3._cash = Decimal("10000.00")
         tracker3._peak_equity = Decimal("10000.00")
-        for exit_price in (profit_exit, loss_exit):
+        for exit_price, reason in (
+            (profit_exit, "take_profit"),
+            (loss_exit, "stop_loss"),
+        ):
             pos = Position(
                 symbol=report.symbol,
                 side=SignalType.LONG,
@@ -539,6 +553,8 @@ async def test_4_exit_simulation(report: Any) -> None:
                 take_profit=entry * Decimal("1.06"),
                 opened_at=WallClockTime(datetime.now(UTC)),
                 entry_fee=Decimal("0"),
+                original_quantity=report.filled_quantity,
+                original_stop_loss=entry * Decimal("0.97"),
             )
             tracker3._positions[report.symbol] = pos
             tracker3._cash -= entry * report.filled_quantity
@@ -546,6 +562,7 @@ async def test_4_exit_simulation(report: Any) -> None:
                 symbol=report.symbol,
                 fill_price=exit_price,
                 fee=Decimal("0.01"),
+                reason=reason,
             )
 
         combined_r = tracker3.get_r_history()
@@ -1003,7 +1020,7 @@ async def test_9_circuit_breaker(config: Any) -> None:
 
         # ---- Case 1: trip on consecutive losses ----
         cb = CircuitBreaker(cfg)
-        max_losses = int(cfg.risk.max_consecutive_losses)
+        max_losses = int(cfg.risk.circuit_breaker_loss_streak)
         account = AccountSnapshot(
             balance=Decimal("10000.00"),
             equity=Decimal("10000.00"),
@@ -1302,6 +1319,12 @@ async def main() -> int:
         print(
             "[SMOKE] FAIL — N1V2_EXCHANGE_API_SECRET is not set. "
             "Binance testnet credentials required."
+        )
+        return 1
+    if not os.environ.get("N1V2_API_API_KEY"):
+        print(
+            "[SMOKE] FAIL — N1V2_API_API_KEY is not set (empty values in .env count "
+            "as unset here). PAPER validation requires a non-empty internal API key."
         )
         return 1
 
