@@ -312,12 +312,6 @@ class SignalDecisionCoordinator:
                     self._diag_dropped_exposure += 1
                 elif "ml confidence" in reason_lower:
                     self._diag_dropped_ml_confidence += 1
-                logger.debug(
-                    "DIAG_signal_rejected_by_risk",
-                    symbol=signal.symbol,
-                    strategy_id=signal.strategy_id,
-                    reason=decision.reason,
-                )
                 return
 
             # 2. Inject stop prices into signal metadata so the position
@@ -344,14 +338,6 @@ class SignalDecisionCoordinator:
             )
             if size <= Decimal("0"):
                 self._diag_dropped_zero_size += 1
-                logger.info(
-                    "DIAG_zero_size_increment",
-                    size_returned=str(size),
-                    signal_symbol=signal.symbol,
-                    signal_strategy=signal.strategy_id,
-                    path="size_position_returned_zero",
-                    signal_type=signal.signal_type.value,
-                )
                 return
 
             # 3a. Guard: skip or replace if position already open for this symbol
@@ -402,12 +388,6 @@ class SignalDecisionCoordinator:
                     # Fall through to open new position
                 else:
                     self._diag_dropped_existing_position += 1
-                    logger.debug(
-                        "DIAG_dropped_existing_position",
-                        symbol=signal.symbol,
-                        strategy_id=signal.strategy_id,
-                        reason="replacement_not_stronger",
-                    )
                     return
 
             # 3b. Submit order (C-04) — bounded retry on retryable failures.

@@ -197,25 +197,6 @@ class FixedFractionalSizer(BasePositionSizer):
         stop_price = Decimal(str(stop_price_str))
 
         risk_distance = abs(entry_price - stop_price)
-        logger.info(
-            "DIAG_stop_price_parsed",
-            stop_price_parsed=str(stop_price),
-            risk_distance_computed=str(risk_distance),
-            position_size_computed=str(risk_amount / risk_distance) if risk_distance > Decimal("0") else "INF",
-            signal_symbol=signal.symbol,
-        )
-        logger.info(
-            "DIAG_sizer_inputs",
-            account_equity=str(account.equity),
-            account_balance=str(account.balance),
-            account_win_count=account.win_count,
-            account_loss_count=account.loss_count,
-            stop_price_raw=str(signal.metadata.get("stop_price")),
-            entry_price=str(signal.current_price),
-            risk_per_trade_pct=str(effective_risk_per_trade),
-            risk_amount=str(risk_amount),
-            risk_distance=str(risk_distance),
-        )
         if risk_distance <= Decimal("0"):
             raise RiskCalculationError(
                 f"entry_price ({entry_price}) must != stop_price ({stop_price})",
@@ -227,18 +208,6 @@ class FixedFractionalSizer(BasePositionSizer):
         notional_cap = (decision.max_position_size * self._config.portfolio.initial_cash) / entry_price
         # Fixed capital base — decouples sizing from trade-sequence path-dependence (see sequence-of-returns analysis). Revisit before Phase 4 live deployment — a live account should size relative to real account growth, not a permanently fixed reference.
         position_size = min(position_size, notional_cap)
-        # logger.info(
-        #     "DIAG_size_transform",
-        #     stage="after_notional_cap",
-        #     position_size_before_cap=str(risk_amount / risk_distance),
-        #     notional_cap=str(notional_cap),
-        #     position_size_after_cap=str(position_size),
-        #     signal_symbol=signal.symbol,
-        #     decision_max_position_size=str(decision.max_position_size),
-        #     decision_size_multiplier=str(decision.size_multiplier),
-        #     account_equity=str(account.equity),
-        #     entry_price=str(entry_price),
-        # )
 
         return max(position_size, Decimal("0"))
 
