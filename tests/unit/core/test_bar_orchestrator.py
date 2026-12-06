@@ -450,3 +450,30 @@ class TestBarOrchestratorDependencies:
         with patch("core.bar_orchestrator.BACKTEST_WARMUP_BARS", 0), patch.object(BacktestReportGenerator, "generate", new=AsyncMock(return_value=MagicMock(total_return_pct=Decimal("0"), max_drawdown_pct=Decimal("0"), sharpe_ratio=Decimal("0"), win_rate=Decimal("0"), total_trades=0))):
             await orch.backtest_loop()
         assert max_concurrent == 1, f"FCFS violated: max concurrent {max_concurrent}"
+
+    # ------------------------------------------------------------------
+    # P03: _fire_alert wiring (no self-recursion, no None-clobber)
+    # ------------------------------------------------------------------
+
+    def test_fire_alert_delegates_when_wired(self, config: N1V2Config) -> None:
+        orch, _, _, _ = self._make_orchestrator(config)
+        spy = MagicMock()
+        orch.set_callables(fire_paper_alert=spy)
+        orch._fire_alert("position_closed", symbol="BTC/USDT")
+        spy.assert_called_once_with("position_closed", symbol="BTC/USDT")
+
+    def test_fire_alert_unwired_does_not_recurse(self, config: N1V2Config) -> None:
+        orch, _, _, _ = self._make_orchestrator(config)
+        assert orch._fire_paper_alert is None
+        with patch("core.bar_orchestrator.logger") as mock_logger:
+            orch._fire_alert("position_closed")  # must return, not RecursionError
+        mock_logger.debug.assert_called_once_with("fire_alert_unwired")
+
+    def test_set_callables_none_does_not_clobber_fire_paper_alert(
+        self, config: N1V2Config
+    ) -> None:
+        orch, _, _, _ = self._make_orchestrator(config)
+        spy = MagicMock()
+        orch.set_callables(fire_paper_alert=spy)
+        orch.set_callables(process_signals=AsyncMock())  # fire_paper_alert omitted
+        assert orch._fire_paper_alert is spy

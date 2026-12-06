@@ -137,7 +137,6 @@ class BarOrchestrator:
             self._fire_paper_alert = fire_paper_alert
         if force_close_positions is not None:
             self._force_close_positions = force_close_positions
-        self._fire_paper_alert = fire_paper_alert
 
     # ------------------------------------------------------------------
     # Live / paper loop
@@ -715,7 +714,7 @@ class BarOrchestrator:
         if self._fire_paper_alert is not None:
             self._fire_paper_alert(*args, **kwargs)
         else:
-            self._fire_alert(*args, **kwargs)
+            logger.debug("fire_alert_unwired")
 
     @staticmethod
     def _config_error_code() -> Any:  # noqa: ANN401
